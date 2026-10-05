@@ -8,12 +8,14 @@ const {
   DERIVED_FIELD,
   FROZEN_INDEX,
   MIGRATION_CONNECTION_OPTIONS,
+  PRODUCTION_DATABASE_NAME,
   analyzeIndexes,
   deriveImageUrlIsPublicHttps,
   migrateRecipeRankingIndex,
   parseCommandFlags,
   assertCommandTarget,
   runMigrationCommand,
+  logCommandFailure,
 } = require('../scripts/migrate-recipe-ranking-index');
 
 const silentLogger = { log() {} };
@@ -281,12 +283,22 @@ test('index creation failure reports a completed derived-field partial apply', a
   assert.equal(recipes.documents[0].imageUrlIsPublicHttps, false);
 });
 
-test('CLI is dry-run by default and apply accepts only isolated rank1 test identities', () => {
-  assert.deepEqual(parseCommandFlags([]), { apply: false });
-  assert.deepEqual(parseCommandFlags(['--apply']), { apply: true });
+test('CLI is dry-run by default and preserves isolated non-production apply safety', () => {
+  assert.deepEqual(parseCommandFlags([]), { apply: false, allowProduction: false });
+  assert.deepEqual(parseCommandFlags(['--apply']), { apply: true, allowProduction: false });
+  assert.deepEqual(parseCommandFlags(['--allow-production']), {
+    apply: false,
+    allowProduction: true,
+  });
+  assert.deepEqual(parseCommandFlags(['--apply', '--allow-production']), {
+    apply: true,
+    allowProduction: true,
+  });
   assert.throws(() => parseCommandFlags(['--force']));
+  assert.throws(() => parseCommandFlags(['--allow-production', '--allow-production']));
   assert.doesNotThrow(() => assertCommandTarget('mongodb://x/wecooked-rank1-test', { apply: true }));
   assert.doesNotThrow(() => assertCommandTarget('mongodb://x/rank1-isolated-proof', { apply: true }));
+  assert.doesNotThrow(() => assertCommandTarget('mongodb://x/wecooked-dev'));
   for (const uri of [
     '',
     'mongodb://x/wecooked-production-rank1-test',
@@ -298,14 +310,160 @@ test('CLI is dry-run by default and apply accepts only isolated rank1 test ident
   }
 });
 
-test('a rejected command target never connects', async () => {
+test('production is denied without explicit approval and never connects', async () => {
   let connected = false;
   await assert.rejects(() => runMigrationCommand({
-    argv: ['--apply'],
-    uri: 'mongodb://x/wecooked-production-rank1-test',
+    uri: `mongodb://x/${PRODUCTION_DATABASE_NAME}`,
     connect: async () => { connected = true; },
-  }), /Refusing/);
+  }), /non-production database binding/);
   assert.equal(connected, false);
+});
+
+test('production approval rejects every database name except the exact production identity', async () => {
+  for (const name of [
+    'wecooked-production-copy',
+    'wecooked-prod',
+    'WECOOKED-PRODUCTION',
+    'wecooked-rank1-test',
+  ]) {
+    let connected = false;
+    await assert.rejects(() => runMigrationCommand({
+      argv: ['--allow-production'],
+      uri: `mongodb://x/${name}`,
+      nodeEnv: 'production',
+      connect: async () => { connected = true; },
+    }), new RegExp(PRODUCTION_DATABASE_NAME));
+    assert.equal(connected, false);
+  }
+});
+
+test('production approval requires NODE_ENV=production before connecting', async () => {
+  let connected = false;
+  await assert.rejects(() => runMigrationCommand({
+    argv: ['--allow-production'],
+    uri: `mongodb://x/${PRODUCTION_DATABASE_NAME}`,
+    nodeEnv: 'test',
+    connect: async () => { connected = true; },
+  }), /NODE_ENV=production/);
+  assert.equal(connected, false);
+});
+
+test('CLI derives production authorization from process.env.NODE_ENV without injection', async (t) => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  t.after(() => {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+  });
+
+  process.env.NODE_ENV = 'test';
+  let connected = false;
+  await assert.rejects(() => runMigrationCommand({
+    argv: ['--allow-production'],
+    uri: `mongodb://x/${PRODUCTION_DATABASE_NAME}`,
+    connect: async () => { connected = true; },
+  }), /NODE_ENV=production/);
+  assert.equal(connected, false);
+
+  process.env.NODE_ENV = 'production';
+  const recipes = collection([exactIndex()]);
+  const report = await runMigrationCommand({
+    argv: ['--allow-production'],
+    uri: `mongodb://x/${PRODUCTION_DATABASE_NAME}`,
+    connect: async () => {},
+    disconnect: async () => {},
+    getConnectedDatabaseName: () => PRODUCTION_DATABASE_NAME,
+    getCollection: () => recipes,
+    logger: silentLogger,
+  });
+  assert.equal(report.mode, 'dry-run');
+});
+
+test('executable failure logging suppresses raw MongoDB connection errors and secrets', async () => {
+  const sentinel = 'RANK1_SENTINEL_SECRET';
+  let connectionError;
+  try {
+    await runMigrationCommand({
+      argv: ['--allow-production'],
+      uri: `mongodb://x/${PRODUCTION_DATABASE_NAME}`,
+      nodeEnv: 'production',
+      connect: async () => {
+        throw new Error(
+          `connection failed mongodb+srv://operator:${sentinel}@cluster.example/${PRODUCTION_DATABASE_NAME} password=${sentinel} token: "${sentinel}"`
+        );
+      },
+    });
+  } catch (error) {
+    connectionError = error;
+  }
+
+  const lines = [];
+  logCommandFailure(connectionError, { error: (line) => lines.push(line) });
+  assert.deepEqual(lines, ['[recipe-ranking-index] failed: Recipe ranking migration failed.']);
+  assert.doesNotMatch(lines[0], /mongodb(?:\+srv)?:\/\/|operator|cluster\.example|RANK1_SENTINEL_SECRET/);
+});
+
+test('production dry-run reports the exact connected database before a read-only preflight', async () => {
+  const recipes = collection(undefined, [{ _id: 'needs-backfill' }]);
+  const logs = [];
+  await runMigrationCommand({
+    argv: ['--allow-production'],
+    uri: `mongodb://x/${PRODUCTION_DATABASE_NAME}`,
+    nodeEnv: 'production',
+    connect: async () => {},
+    disconnect: async () => {},
+    getConnectedDatabaseName: () => PRODUCTION_DATABASE_NAME,
+    getCollection: () => recipes,
+    logger: { log: (line) => logs.push(line) },
+  });
+  assert.equal(logs[0], `[recipe-ranking-index] connectedDatabase=${PRODUCTION_DATABASE_NAME}`);
+  assert.match(logs[1], /\"mode\":\"dry-run\"/);
+  assert.ok(logs.every((line) => !line.includes('mongodb://')));
+  assert.equal(recipes.calls.creates.length, 0);
+  assert.equal(recipes.calls.writes.length, 0);
+});
+
+test('production apply requires both explicit flags and reports the connected database first', async () => {
+  let connectedWithoutApproval = false;
+  await assert.rejects(() => runMigrationCommand({
+    argv: ['--apply'],
+    uri: `mongodb://x/${PRODUCTION_DATABASE_NAME}`,
+    nodeEnv: 'production',
+    connect: async () => { connectedWithoutApproval = true; },
+  }), /non-production database binding/);
+  assert.equal(connectedWithoutApproval, false);
+
+  const recipes = collection([exactIndex()]);
+  const logs = [];
+  const report = await runMigrationCommand({
+    argv: ['--apply', '--allow-production'],
+    uri: `mongodb://x/${PRODUCTION_DATABASE_NAME}`,
+    nodeEnv: 'production',
+    connect: async () => {},
+    disconnect: async () => {},
+    getConnectedDatabaseName: () => PRODUCTION_DATABASE_NAME,
+    getCollection: () => recipes,
+    logger: { log: (line) => logs.push(line) },
+  });
+  assert.equal(report.mode, 'apply');
+  assert.equal(logs[0], `[recipe-ranking-index] connectedDatabase=${PRODUCTION_DATABASE_NAME}`);
+  assert.match(logs[1], /\"mode\":\"apply\"/);
+  assert.ok(logs.every((line) => !line.includes('mongodb://')));
+});
+
+test('a production URI is rejected when the actual connected database name differs', async () => {
+  let disconnected = false;
+  let collectionRequested = false;
+  await assert.rejects(() => runMigrationCommand({
+    argv: ['--allow-production'],
+    uri: `mongodb://x/${PRODUCTION_DATABASE_NAME}`,
+    nodeEnv: 'production',
+    connect: async () => {},
+    disconnect: async () => { disconnected = true; },
+    getConnectedDatabaseName: () => 'wecooked-production-copy',
+    getCollection: () => { collectionRequested = true; },
+  }), new RegExp(PRODUCTION_DATABASE_NAME));
+  assert.equal(disconnected, true);
+  assert.equal(collectionRequested, false);
 });
 
 test('command connection disables automatic model index and collection creation', async () => {
@@ -315,11 +473,26 @@ test('command connection disables automatic model index and collection creation'
     uri: 'mongodb://x/wecooked-rank1-test',
     connect: async (...args) => { connection = args; },
     disconnect: async () => {},
+    getConnectedDatabaseName: () => 'wecooked-rank1-test',
     getCollection: () => recipes,
     logger: silentLogger,
   });
   assert.deepEqual(MIGRATION_CONNECTION_OPTIONS, { autoIndex: false, autoCreate: false });
   assert.deepEqual(connection, ['mongodb://x/wecooked-rank1-test', MIGRATION_CONNECTION_OPTIONS]);
+});
+
+test('non-production isolated apply still requires only the existing --apply flag', async () => {
+  const recipes = collection([exactIndex()]);
+  const report = await runMigrationCommand({
+    argv: ['--apply'],
+    uri: 'mongodb://x/wecooked-rank1-test',
+    connect: async () => {},
+    disconnect: async () => {},
+    getConnectedDatabaseName: () => 'wecooked-rank1-test',
+    getCollection: () => recipes,
+    logger: silentLogger,
+  });
+  assert.equal(report.mode, 'apply');
 });
 
 test('index analyzer accepts exactly one aligned index and blocks every other text index', () => {

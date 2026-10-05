@@ -5,6 +5,7 @@ const { isPublicHttpsUrl } = require('../src/shared/validation/public-https-url'
 
 const MIGRATION_CONNECTION_OPTIONS = Object.freeze({ autoIndex: false, autoCreate: false });
 const DERIVED_FIELD = 'imageUrlIsPublicHttps';
+const PRODUCTION_DATABASE_NAME = 'wecooked-production';
 
 const FROZEN_INDEX = Object.freeze({
   key: Object.freeze({ title: 'text', description: 'text' }),
@@ -254,10 +255,16 @@ async function migrateRecipeRankingIndex({ collection, apply = false, logger = c
 }
 
 function parseCommandFlags(argv) {
-  if (argv.some((argument) => argument !== '--apply') || new Set(argv).size !== argv.length) {
-    throw new Error('Usage: npm run migrate:recipe-ranking-index -- [--apply]');
+  const allowed = new Set(['--apply', '--allow-production']);
+  if (argv.some((argument) => !allowed.has(argument)) || new Set(argv).size !== argv.length) {
+    throw new Error(
+      'Usage: npm run migrate:recipe-ranking-index -- [--apply] [--allow-production]'
+    );
   }
-  return { apply: argv.includes('--apply') };
+  return {
+    apply: argv.includes('--apply'),
+    allowProduction: argv.includes('--allow-production'),
+  };
 }
 
 function databaseName(uri) {
@@ -265,8 +272,21 @@ function databaseName(uri) {
   return match ? decodeURIComponent(match[1]) : '';
 }
 
-function assertCommandTarget(uri, { apply = false } = {}) {
-  const name = databaseName(uri);
+function assertDatabaseTarget(name, {
+  apply = false,
+  allowProduction = false,
+  nodeEnv = process.env.NODE_ENV,
+} = {}) {
+  if (allowProduction) {
+    if (nodeEnv !== 'production') {
+      throw new Error('Refusing production recipe ranking migration unless NODE_ENV=production.');
+    }
+    if (name !== PRODUCTION_DATABASE_NAME) {
+      throw new Error(`Refusing production recipe ranking migration outside ${PRODUCTION_DATABASE_NAME}.`);
+    }
+    return;
+  }
+
   if (!name || /prod(?:uction)?/i.test(name)) {
     throw new Error('Refusing recipe ranking migration access without a non-production database binding.');
   }
@@ -275,29 +295,52 @@ function assertCommandTarget(uri, { apply = false } = {}) {
   }
 }
 
+function assertCommandTarget(uri, options = {}) {
+  const name = databaseName(uri);
+  assertDatabaseTarget(name, options);
+  return name;
+}
+
 async function runMigrationCommand({
   argv = process.argv.slice(2),
   uri = process.env.RECIPE_RANKING_MONGO_URI,
   connect = (value, options) => mongoose.connect(value, options),
   disconnect = () => mongoose.disconnect(),
   getCollection = () => Recipe.collection,
+  getConnectedDatabaseName = () => mongoose.connection.db?.databaseName,
+  nodeEnv = process.env.NODE_ENV,
   logger = console,
 } = {}) {
   const flags = parseCommandFlags(argv);
-  assertCommandTarget(uri, flags);
+  const options = { ...flags, nodeEnv };
+  const selectedDatabaseName = assertCommandTarget(uri, options);
   let connected = false;
   try {
     await connect(uri, MIGRATION_CONNECTION_OPTIONS);
     connected = true;
+    const connectedDatabaseName = getConnectedDatabaseName();
+    assertDatabaseTarget(connectedDatabaseName, options);
+    if (connectedDatabaseName !== selectedDatabaseName) {
+      throw new Error('Refusing recipe ranking migration because the connected database differs from the selected database.');
+    }
+    logger.log(`[recipe-ranking-index] connectedDatabase=${connectedDatabaseName}`);
     return await migrateRecipeRankingIndex({ collection: getCollection(), apply: flags.apply, logger });
   } finally {
     if (connected) await disconnect();
   }
 }
 
+function secretSafeErrorMessage() {
+  return 'Recipe ranking migration failed.';
+}
+
+function logCommandFailure(error, logger = console) {
+  logger.error(`[recipe-ranking-index] failed: ${secretSafeErrorMessage(error)}`);
+}
+
 if (require.main === module) {
   runMigrationCommand().catch((error) => {
-    console.error(`[recipe-ranking-index] failed: ${error.message}`);
+    logCommandFailure(error);
     process.exitCode = 1;
   });
 }
@@ -306,6 +349,7 @@ module.exports = {
   DERIVED_FIELD,
   FROZEN_INDEX,
   MIGRATION_CONNECTION_OPTIONS,
+  PRODUCTION_DATABASE_NAME,
   MigrationConflictError,
   MigrationWriteError,
   deriveImageUrlIsPublicHttps,
@@ -317,6 +361,9 @@ module.exports = {
   migrateRecipeRankingIndex,
   parseCommandFlags,
   databaseName,
+  assertDatabaseTarget,
   assertCommandTarget,
   runMigrationCommand,
+  secretSafeErrorMessage,
+  logCommandFailure,
 };
