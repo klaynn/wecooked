@@ -44,7 +44,10 @@ export const RECIPE_UNITS = [
   'toTaste',
 ];
 
-export const RECIPE_SORTS = ['titleAsc', 'titleDesc', 'newest', 'oldest', 'prepTimeAsc', 'prepTimeDesc'];
+export const RECIPE_SORTS = [
+  'titleAsc', 'titleDesc', 'newest', 'oldest', 'prepTimeAsc',
+  'prepTimeDesc', 'relevance', 'topRated',
+];
 
 export const DISCOVER_SORT_OPTIONS = [
   { value: 'titleAsc', label: 'Title: A-Z' },
@@ -53,6 +56,8 @@ export const DISCOVER_SORT_OPTIONS = [
   { value: 'oldest', label: 'Oldest added' },
   { value: 'prepTimeAsc', label: 'Prep time: low to high' },
   { value: 'prepTimeDesc', label: 'Prep time: high to low' },
+  { value: 'relevance', label: 'Relevance' },
+  { value: 'topRated', label: 'Top Rated' },
 ];
 
 const DIFFICULTY_LABELS = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };

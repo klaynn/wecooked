@@ -1,5 +1,26 @@
 const Recipe = require('./recipe.model');
+const Review = require('../reviews/review.model');
+const Ingredient = require('../ingredients/ingredient.model');
 const { consumerPublicationFilter } = require('./recipe.visibility');
+
+const {
+  DIFFICULTIES,
+  UNITS,
+  DIETARY_TAGS,
+  REGIONS,
+  CATEGORIES,
+  MAX_TITLE_LENGTH,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_PREP_TIME_MINUTES,
+  MAX_COOK_TIME_MINUTES,
+  MAX_SERVINGS,
+  MAX_INGREDIENTS,
+  MAX_INSTRUCTIONS,
+  MAX_INSTRUCTION_LENGTH,
+  MAX_INGREDIENT_NOTE_LENGTH,
+  MAX_IMAGE_URL_LENGTH,
+  MAX_IMAGE_ASSET_ID_LENGTH,
+} = Recipe;
 
 // Only the fields a populated ingredient summary is allowed to expose (see
 // recipe.serializer.js) plus isActive, which the service needs to decide
@@ -42,7 +63,9 @@ function updateById(id, update, { expectedUpdatedAt } = {}) {
   );
 }
 
-function publishById(id, { actorId, publishedAt, expectedUpdatedAt }) {
+function publishById(id, {
+  actorId, publishedAt, expectedUpdatedAt, imageUrlIsPublicHttps,
+}) {
   return withIngredientSummaries(
     Recipe.findOneAndUpdate(
       {
@@ -56,6 +79,7 @@ function publishById(id, { actorId, publishedAt, expectedUpdatedAt }) {
           publishedBy: actorId,
           publishedAt,
           updatedBy: actorId,
+          imageUrlIsPublicHttps,
         },
       },
       { returnDocument: 'after', runValidators: true }
@@ -71,8 +95,8 @@ function archiveById(id, { actorId, expectedUpdatedAt } = {}) {
   );
 }
 
-function restoreById(id, { actorId, expectedUpdatedAt } = {}) {
-  const update = { isActive: true };
+function restoreById(id, { actorId, expectedUpdatedAt, imageUrlIsPublicHttps } = {}) {
+  const update = { isActive: true, imageUrlIsPublicHttps };
   if (actorId) update.updatedBy = actorId;
   return withIngredientSummaries(
     Recipe.findOneAndUpdate(mutationFilter(id, expectedUpdatedAt), { $set: update }, { returnDocument: 'after' })
@@ -80,7 +104,330 @@ function restoreById(id, { actorId, expectedUpdatedAt } = {}) {
 }
 
 function findMany({ filter, sort, skip, limit }) {
-  return withIngredientSummaries(Recipe.find(filter).sort(sort).skip(skip).limit(limit));
+  let query = Recipe.find(filter).sort(sort);
+  if (skip !== undefined) query = query.skip(skip);
+  if (limit !== undefined) query = query.limit(limit);
+  return withIngredientSummaries(query);
+}
+
+function aggregateFilter(filter) {
+  const result = { ...filter };
+  if (typeof result['ingredients.ingredientId'] === 'string') {
+    result['ingredients.ingredientId'] = new Recipe.base.Types.ObjectId(result['ingredients.ingredientId']);
+  }
+  if (typeof result._id?.$ne === 'string') {
+    result._id = { ...result._id, $ne: new Recipe.base.Types.ObjectId(result._id.$ne) };
+  }
+  return result;
+}
+
+function typeIs(path, type) {
+  return { $eq: [{ $type: path }, type] };
+}
+
+function safeString(path) {
+  return { $cond: [typeIs(path, 'string'), path, ''] };
+}
+
+function trimmedString(path) {
+  return { $trim: { input: safeString(path) } };
+}
+
+function stringLengthBetween(path, minimum, maximum) {
+  const length = { $strLenCP: trimmedString(path) };
+  return {
+    $and: [
+      typeIs(path, 'string'),
+      { $gte: [length, minimum] },
+      { $lte: [length, maximum] },
+    ],
+  };
+}
+
+function safeArray(path) {
+  return { $cond: [{ $isArray: path }, path, []] };
+}
+
+function integerBetween(path, minimum, maximum) {
+  const value = { $cond: [{ $isNumber: path }, path, null] };
+  return {
+    $and: [
+      { $isNumber: path },
+      { $eq: [value, { $trunc: value }] },
+      { $gte: [value, minimum] },
+      { $lte: [value, maximum] },
+    ],
+  };
+}
+
+function optionalIntegerBetween(path, minimum, maximum) {
+  return { $or: [typeIs(path, 'missing'), integerBetween(path, minimum, maximum)] };
+}
+
+function optionalEnum(path, values) {
+  return {
+    $or: [
+      typeIs(path, 'missing'),
+      typeIs(path, 'null'),
+      { $in: [path, values] },
+    ],
+  };
+}
+
+function consumerCompletenessExpression() {
+  const ingredients = safeArray('$ingredients');
+  const instructions = safeArray('$instructions');
+  const dietaryTags = safeArray('$dietaryTags');
+  const imageUrlType = { $type: '$imageUrl' };
+  const imageAssetIdType = { $type: '$imageAssetId' };
+
+  return {
+    $and: [
+      stringLengthBetween('$title', 1, MAX_TITLE_LENGTH),
+      stringLengthBetween('$description', 1, MAX_DESCRIPTION_LENGTH),
+      optionalEnum('$region', [...REGIONS, 'tondo', 'bicol', 'mangaldan']),
+      optionalEnum('$category', [...CATEGORIES, 'fine-dining-restaurant', 'medium']),
+      { $in: ['$difficulty', DIFFICULTIES] },
+      optionalIntegerBetween('$prepTimeMinutes', 0, MAX_PREP_TIME_MINUTES),
+      integerBetween('$cookTimeMinutes', 0, MAX_COOK_TIME_MINUTES),
+      integerBetween('$servings', 1, MAX_SERVINGS),
+      { $isArray: '$ingredients' },
+      { $gte: [{ $size: ingredients }, 1] },
+      { $lte: [{ $size: ingredients }, MAX_INGREDIENTS] },
+      {
+        $allElementsTrue: [{
+          $map: {
+            input: ingredients,
+            as: 'usage',
+            in: {
+              $and: [
+                typeIs('$$usage.ingredientId', 'objectId'),
+                { $in: ['$$usage.unit', UNITS] },
+                {
+                  $in: [
+                    { $type: '$$usage.optional' },
+                    ['missing', 'null', 'bool'],
+                  ],
+                },
+                {
+                  $or: [
+                    {
+                      $and: [
+                        { $eq: ['$$usage.unit', 'toTaste'] },
+                        { $in: [{ $type: '$$usage.quantity' }, ['missing', 'null']] },
+                      ],
+                    },
+                    {
+                      $and: [
+                        { $ne: ['$$usage.unit', 'toTaste'] },
+                        { $isNumber: '$$usage.quantity' },
+                        { $gt: ['$$usage.quantity', 0] },
+                        { $lte: ['$$usage.quantity', Number.MAX_VALUE] },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  $or: [
+                    { $in: [{ $type: '$$usage.note' }, ['missing', 'null']] },
+                    stringLengthBetween('$$usage.note', 0, MAX_INGREDIENT_NOTE_LENGTH),
+                  ],
+                },
+              ],
+            },
+          },
+        }],
+      },
+      { $isArray: '$instructions' },
+      { $gte: [{ $size: instructions }, 1] },
+      { $lte: [{ $size: instructions }, MAX_INSTRUCTIONS] },
+      {
+        $allElementsTrue: [{
+          $map: {
+            input: instructions,
+            as: 'instruction',
+            in: stringLengthBetween('$$instruction', 1, MAX_INSTRUCTION_LENGTH),
+          },
+        }],
+      },
+      {
+        $or: [
+          { $in: [{ $type: '$dietaryTags' }, ['missing', 'null']] },
+          {
+            $and: [
+              { $isArray: '$dietaryTags' },
+              { $lte: [{ $size: dietaryTags }, DIETARY_TAGS.length] },
+              { $setIsSubset: [dietaryTags, DIETARY_TAGS] },
+            ],
+          },
+        ],
+      },
+      {
+        $or: [
+          { $in: [imageUrlType, ['missing', 'null']] },
+          {
+            $and: [
+              typeIs('$imageUrl', 'string'),
+              { $lte: [{ $strLenCP: trimmedString('$imageUrl') }, MAX_IMAGE_URL_LENGTH] },
+              { $eq: ['$imageUrlIsPublicHttps', true] },
+            ],
+          },
+        ],
+      },
+      {
+        $or: [
+          { $in: [imageAssetIdType, ['missing', 'null']] },
+          stringLengthBetween('$imageAssetId', 1, MAX_IMAGE_ASSET_ID_LENGTH),
+        ],
+      },
+      {
+        $or: [
+          { $in: [imageAssetIdType, ['missing', 'null']] },
+          { $eq: [imageUrlType, 'string'] },
+        ],
+      },
+    ],
+  };
+}
+
+function consumerEligibilityStages() {
+  return [
+    { $match: { $expr: consumerCompletenessExpression() } },
+    {
+      $set: {
+        _requiredIngredientIds: {
+          $setUnion: [
+            [],
+            {
+              $map: {
+                input: {
+                  $filter: {
+                    input: '$ingredients',
+                    as: 'usage',
+                    cond: { $ne: ['$$usage.optional', true] },
+                  },
+                },
+                as: 'usage',
+                in: '$$usage.ingredientId',
+              },
+            },
+          ],
+        },
+      },
+    },
+    {
+      $lookup: {
+        from: Ingredient.collection.name,
+        let: { requiredIds: '$_requiredIngredientIds' },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $in: ['$_id', '$$requiredIds'] },
+                  { $eq: ['$isActive', true] },
+                ],
+              },
+            },
+          },
+          { $project: { _id: 1 } },
+        ],
+        as: '_activeRequiredIngredients',
+      },
+    },
+    {
+      $match: {
+        $expr: {
+          $eq: [
+            { $size: '$_activeRequiredIngredients' },
+            { $size: '$_requiredIngredientIds' },
+          ],
+        },
+      },
+    },
+    { $unset: ['_requiredIngredientIds', '_activeRequiredIngredients'] },
+  ];
+}
+
+function topRatedStages() {
+  return [
+    {
+      $lookup: {
+        from: Review.collection.name,
+        let: { rankedRecipeId: '$_id' },
+        pipeline: [
+          { $match: { $expr: { $eq: ['$recipeId', '$$rankedRecipeId'] } } },
+          {
+            $group: {
+              _id: null,
+              averageRating: { $avg: '$rating' },
+              ratingCount: { $sum: 1 },
+            },
+          },
+        ],
+        as: '_rankingReviews',
+      },
+    },
+    { $set: { _rankingReviews: { $first: '$_rankingReviews' } } },
+    { $match: { '_rankingReviews.ratingCount': { $gt: 0 } } },
+  ];
+}
+
+async function aggregatePage({ filter, sort, rankedSort, skip, limit, consumerOnly = false }) {
+  const pipeline = [{ $match: aggregateFilter(filter) }];
+
+  if (rankedSort === 'relevance') {
+    pipeline.push({
+      $set: {
+        _rankingScore: { $meta: 'textScore' },
+        _rankingTitle: { $toLower: '$title' },
+      },
+    });
+  }
+  if (consumerOnly) pipeline.push(...consumerEligibilityStages());
+  if (rankedSort === 'topRated') pipeline.push(...topRatedStages());
+
+  const sortSpec = rankedSort === 'relevance'
+    ? { _rankingScore: -1, _rankingTitle: 1, _id: 1 }
+    : rankedSort === 'topRated'
+      ? { '_rankingReviews.averageRating': -1, '_rankingReviews.ratingCount': -1, _id: 1 }
+      : sort;
+  if (!sortSpec) throw new Error(`Unsupported ranked recipe sort: ${rankedSort}`);
+
+  pipeline.push({
+    $facet: {
+      items: [
+        { $sort: sortSpec },
+        { $skip: skip },
+        { $limit: limit },
+        ...(rankedSort === 'topRated' ? [{
+          $set: {
+            _ratingSummary: {
+              averageRating: { $round: ['$_rankingReviews.averageRating', 1] },
+              ratingCount: '$_rankingReviews.ratingCount',
+            },
+          },
+        }] : []),
+        { $unset: ['_rankingScore', '_rankingTitle', '_rankingReviews'] },
+      ],
+      total: [{ $count: 'value' }],
+    },
+  });
+
+  const [page = { items: [], total: [] }] = await Recipe.aggregate(pipeline);
+  const items = await Recipe.populate(page.items, {
+    path: 'ingredients.ingredientId',
+    select: INGREDIENT_SUMMARY_FIELDS,
+  });
+  return { items, total: page.total[0]?.value || 0 };
+}
+
+function findRanked({ filter, sort, skip, limit, consumerOnly = false }) {
+  return aggregatePage({ filter, rankedSort: sort, skip, limit, consumerOnly });
+}
+
+function findConsumerPage({ filter, sort, skip, limit }) {
+  return aggregatePage({ filter, sort, skip, limit, consumerOnly: true });
 }
 
 function countByFilter(filter) {
@@ -143,6 +490,8 @@ module.exports = {
   archiveById,
   restoreById,
   findMany,
+  findRanked,
+  findConsumerPage,
   countByFilter,
   findDuplicateCandidates,
   hasActiveConsumerRecipeUsingIngredient,

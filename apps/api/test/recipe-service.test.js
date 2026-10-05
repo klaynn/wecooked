@@ -10,6 +10,8 @@ const assert = require('node:assert/strict');
 
 const recipeRepository = require('../src/modules/recipes/recipe.repository');
 const Recipe = require('../src/modules/recipes/recipe.model');
+const Review = require('../src/modules/reviews/review.model');
+const Ingredient = require('../src/modules/ingredients/ingredient.model');
 const ingredientService = require('../src/modules/ingredients/ingredient.service');
 const recipeService = require('../src/modules/recipes/recipe.service');
 const { AppError } = require('../src/shared/errors/app-error');
@@ -74,6 +76,7 @@ function completeStoredRecipe(overrides = {}) {
     instructions: ['Cook until done.'],
     dietaryTags: [],
     imageUrl: null,
+    imageUrlIsPublicHttps: false,
     imageAssetId: null,
     isActive: true,
     ...overrides,
@@ -108,6 +111,23 @@ test('createRecipe validates every ingredient through IngredientService and pers
   assert.equal(capturedArgs.title, 'Chicken Adobo');
   assert.equal(capturedArgs.ingredients.length, 2);
   assert.deepEqual(capturedArgs.dietaryTags, []);
+  assert.equal(capturedArgs.imageUrlIsPublicHttps, false);
+});
+
+test('complete create and Draft create derive public-HTTPS image state server-side', async (t) => {
+  mockNoDuplicateCandidates(t);
+  t.mock.method(ingredientService, 'findIngredientById', async (id) => activeIngredient(id));
+  const writes = [];
+  t.mock.method(recipeRepository, 'createRecipe', async (document) => {
+    writes.push(document);
+    return { _id: `recipe${writes.length}`, ...document };
+  });
+
+  await recipeService.createRecipe(adoboPayload({ imageUrl: 'https://example.com/adobo.jpg' }));
+  await recipeService.createDraft({ title: 'Draft Adobo', imageUrl: 'https://example.com/draft.jpg' });
+
+  assert.equal(writes[0].imageUrlIsPublicHttps, true);
+  assert.equal(writes[1].imageUrlIsPublicHttps, true);
 });
 
 test('createRecipe preserves canonical lb/oz quantities without conversion', async (t) => {
@@ -367,11 +387,10 @@ test('listRecipes rejects status=inactive and status=all for a non-admin caller'
 
 test('listRecipes builds a filter from region, category, difficulty, dietaryTag, ingredientId, and maxPrepTimeMinutes', async (t) => {
   let capturedFilter;
-  t.mock.method(recipeRepository, 'findMany', async ({ filter }) => {
+  t.mock.method(recipeRepository, 'findConsumerPage', async ({ filter }) => {
     capturedFilter = filter;
-    return [];
+    return { items: [], total: 0 };
   });
-  t.mock.method(recipeRepository, 'countByFilter', async () => 0);
 
   await recipeService.listRecipes({
     region: 'central-luzon',
@@ -426,16 +445,11 @@ test('recipe dependency lookup matches active Published and legacy consumer-visi
   assert.equal(JSON.stringify(capturedFilter).includes('optional'), false);
 });
 
-test('listRecipes composes a region/category filter with search and count over the same universe', async (t) => {
+test('listRecipes composes region/category with non-relevance regex search over the eligible universe', async (t) => {
   let findFilter;
-  let countFilter;
-  t.mock.method(recipeRepository, 'findMany', async ({ filter }) => {
+  t.mock.method(recipeRepository, 'findConsumerPage', async ({ filter }) => {
     findFilter = filter;
-    return [];
-  });
-  t.mock.method(recipeRepository, 'countByFilter', async (filter) => {
-    countFilter = filter;
-    return 0;
+    return { items: [], total: 0 };
   });
 
   await recipeService.listRecipes({
@@ -449,7 +463,6 @@ test('listRecipes composes a region/category filter with search and count over t
     isAdmin: false,
   });
 
-  assert.deepEqual(findFilter, countFilter);
   assert.equal(findFilter.region, 'bicol-region');
   assert.equal(findFilter.category, 'dinner');
   assert.ok(findFilter.$or);
@@ -481,7 +494,7 @@ test('listRecipes applies the indexed active-Draft filter and updatedDesc sort t
   assert.equal(findArgs.filter.publicationStatus, 'draft');
   assert.equal(findArgs.filter.isActive, true);
   assert.equal(findArgs.filter.$or[0].title.source, 'adobo\\.\\*');
-  assert.deepEqual(findArgs.sort, { updatedAt: -1 });
+  assert.deepEqual(findArgs.sort, { updatedAt: -1, _id: 1 });
   assert.equal(findArgs.skip, 40);
   assert.equal(findArgs.limit, 20);
   assert.equal(result.total, 41);
@@ -515,8 +528,10 @@ test('all five frozen legacy metadata dispositions remain consumer-visible in li
       optional: false,
     }],
   }));
-  t.mock.method(recipeRepository, 'findMany', async () => legacyRecipes);
-  t.mock.method(recipeRepository, 'countByFilter', async () => legacyRecipes.length);
+  t.mock.method(recipeRepository, 'findConsumerPage', async () => ({
+    items: legacyRecipes,
+    total: legacyRecipes.length,
+  }));
   t.mock.method(recipeRepository, 'findByIdWithIngredients', async (id) => (
     legacyRecipes.find((recipe) => recipe._id === id) || null
   ));
@@ -585,7 +600,7 @@ test('updateRecipe clears region/category via $unset on an explicit null, and do
 
   assert.deepEqual(capturedUpdate.$unset, { region: '' });
   assert.equal('category' in (capturedUpdate.$unset || {}), false);
-  assert.equal(capturedUpdate.$set, undefined);
+  assert.deepEqual(capturedUpdate.$set, { imageUrlIsPublicHttps: false });
 });
 
 test('updateRecipe replaces one classifier while clearing the other in a single patch', async (t) => {
@@ -605,7 +620,7 @@ test('updateRecipe replaces one classifier while clearing the other in a single 
   await recipeService.updateRecipe('recipe1', { region: null, category: 'snack' });
 
   assert.deepEqual(capturedUpdate.$unset, { region: '' });
-  assert.deepEqual(capturedUpdate.$set, { category: 'snack' });
+  assert.deepEqual(capturedUpdate.$set, { category: 'snack', imageUrlIsPublicHttps: false });
 });
 
 test('updateRecipe accepts structured steps as an instructions replacement', async (t) => {
@@ -632,11 +647,10 @@ test('updateRecipe accepts structured steps as an instructions replacement', asy
 
 test('listRecipes search matches title/description via an escaped, case-insensitive regex', async (t) => {
   let capturedFilter;
-  t.mock.method(recipeRepository, 'findMany', async ({ filter }) => {
+  t.mock.method(recipeRepository, 'findConsumerPage', async ({ filter }) => {
     capturedFilter = filter;
-    return [];
+    return { items: [], total: 0 };
   });
-  t.mock.method(recipeRepository, 'countByFilter', async () => 0);
 
   await recipeService.listRecipes({
     search: 'adobo (chicken)',
@@ -652,18 +666,221 @@ test('listRecipes search matches title/description via an escaped, case-insensit
   assert.equal(capturedFilter.$or[0].title.source.includes('\\('), true);
 });
 
-test('listRecipes drops a recipe whose non-optional ingredient is archived when status=active', async (t) => {
-  t.mock.method(recipeRepository, 'findMany', async () => [
-    completeStoredRecipe({
+test('relevance composes every current filter and exclusion into the server text query', async (t) => {
+  let args;
+  t.mock.method(recipeRepository, 'findRanked', async (value) => {
+    args = value;
+    return { items: [], total: 0 };
+  });
+  await recipeService.listRecipes({
+    search: 'adobo', region: 'central-luzon', category: 'dinner', difficulty: 'easy',
+    dietaryTag: 'dairyFree', ingredientId: CHICKEN_ID, maxPrepTimeMinutes: 30,
+    excludeRecipeId: '507f1f77bcf86cd799439099', status: 'active', page: 1, limit: 20,
+    sort: 'relevance', isAdmin: false,
+  });
+  assert.equal(args.sort, 'relevance');
+  assert.deepEqual(args.filter.$text, { $search: 'adobo' });
+  assert.equal('$or' in args.filter, false, 'relevance must not use substring regex search');
+  assert.equal(args.filter.region, 'central-luzon');
+  assert.equal(args.filter.category, 'dinner');
+  assert.equal(args.filter.difficulty, 'easy');
+  assert.equal(args.filter.dietaryTags, 'dairyFree');
+  assert.equal(args.filter['ingredients.ingredientId'], CHICKEN_ID);
+  assert.deepEqual(args.filter.prepTimeMinutes, { $lte: 30 });
+  assert.deepEqual(args.filter._id, { $ne: '507f1f77bcf86cd799439099' });
+});
+
+test('every non-relevance sort preserves regex search and has an ascending _id tie-breaker', async (t) => {
+  const calls = [];
+  t.mock.method(recipeRepository, 'findConsumerPage', async (args) => {
+    calls.push(args);
+    return { items: [], total: 0 };
+  });
+  const sorts = ['titleAsc', 'titleDesc', 'newest', 'oldest', 'prepTimeAsc', 'prepTimeDesc', 'updatedDesc'];
+  for (const sort of sorts) {
+    await recipeService.listRecipes({
+      search: 'adobo.*', status: 'active', page: 1, limit: 20, sort, isAdmin: false,
+    });
+  }
+  assert.equal(calls.length, sorts.length);
+  calls.forEach((call) => {
+    assert.equal(call.filter.$or[0].title.source, 'adobo\\.\\*');
+    assert.equal(call.sort._id, 1);
+  });
+});
+
+test('consumer ranked totals and page boundaries come from the database-owned page', async (t) => {
+  const ranked = completeStoredRecipe({
+    _id: 'rated-b',
+    ingredients: [{ ingredientId: activeIngredient(CHICKEN_ID), optional: false }],
+    _ratingSummary: { averageRating: 4.8, ratingCount: 9 },
+  });
+  let args;
+  t.mock.method(recipeRepository, 'findRanked', async (value) => {
+    args = value;
+    return { items: [ranked], total: 2 };
+  });
+  const result = await recipeService.listRecipes({
+    status: 'active', page: 2, limit: 1, sort: 'topRated', isAdmin: false,
+  });
+  assert.equal(result.total, 2);
+  assert.deepEqual(result.items.map((recipe) => recipe._id), ['rated-b']);
+  assert.deepEqual(result.items[0]._ratingSummary, { averageRating: 4.8, ratingCount: 9 });
+  assert.equal(args.skip, 1);
+  assert.equal(args.limit, 1);
+  assert.equal(args.consumerOnly, true);
+});
+
+test('topRated aggregation orders on raw average/count/id before display rounding', async (t) => {
+  let pipeline;
+  t.mock.method(Recipe, 'aggregate', async (value) => { pipeline = value; return []; });
+  t.mock.method(Recipe, 'populate', async (rows) => rows);
+  await recipeRepository.findRanked({ filter: { isActive: true }, sort: 'topRated', skip: 20, limit: 10 });
+  const facet = pipeline.at(-1).$facet;
+  const sortStage = facet.items.find((stage) => stage.$sort);
+  const summaryStage = facet.items.find((stage) => stage.$set?._ratingSummary);
+  assert.deepEqual(sortStage.$sort, {
+    '_rankingReviews.averageRating': -1,
+    '_rankingReviews.ratingCount': -1,
+    _id: 1,
+  });
+  assert.deepEqual(summaryStage.$set._ratingSummary.averageRating, {
+    $round: ['$_rankingReviews.averageRating', 1],
+  });
+  assert.deepEqual(facet.items.slice(1, 3), [{ $skip: 20 }, { $limit: 10 }]);
+  assert.ok(
+    facet.items.indexOf(summaryStage) > facet.items.findIndex((stage) => stage.$limit),
+    'display rounding must occur only after raw-average ordering and page selection'
+  );
+  assert.deepEqual(pipeline.find((stage) => stage.$match?.['_rankingReviews.ratingCount']), {
+    $match: { '_rankingReviews.ratingCount': { $gt: 0 } },
+  });
+  const reviewLookup = pipeline.find((stage) => stage.$lookup?.as === '_rankingReviews').$lookup;
+  assert.equal(reviewLookup.from, Review.collection.name);
+  assert.deepEqual(reviewLookup.pipeline[1].$group, {
+    _id: null,
+    averageRating: { $avg: '$rating' },
+    ratingCount: { $sum: 1 },
+  });
+  assert.deepEqual(facet.total, [{ $count: 'value' }]);
+});
+
+test('relevance aggregation uses full text score then normalized title and _id', async (t) => {
+  let pipeline;
+  t.mock.method(Recipe, 'aggregate', async (value) => { pipeline = value; return []; });
+  t.mock.method(Recipe, 'populate', async (rows) => rows);
+  await recipeRepository.findRanked({
+    filter: { $text: { $search: 'adobo' } }, sort: 'relevance', skip: 0, limit: 20,
+  });
+  assert.deepEqual(pipeline[0], { $match: { $text: { $search: 'adobo' } } });
+  assert.deepEqual(pipeline[1].$set, {
+    _rankingScore: { $meta: 'textScore' },
+    _rankingTitle: { $toLower: '$title' },
+  });
+  assert.deepEqual(pipeline.at(-1).$facet.items[0], {
+    $sort: { _rankingScore: -1, _rankingTitle: 1, _id: 1 },
+  });
+});
+
+test('consumer pagination filters completeness and active required Ingredients before one database facet', async (t) => {
+  let pipeline;
+  let populatedRows;
+  const pageItem = completeStoredRecipe({ _id: 'page-item' });
+  t.mock.method(Recipe, 'aggregate', async (value) => {
+    pipeline = value;
+    return [{ items: [pageItem], total: [{ value: 21 }] }];
+  });
+  t.mock.method(Recipe, 'populate', async (rows) => {
+    populatedRows = rows;
+    return rows;
+  });
+
+  const result = await recipeRepository.findConsumerPage({
+    filter: { isActive: true },
+    sort: { title: 1, _id: 1 },
+    skip: 20,
+    limit: 10,
+  });
+
+  assert.ok(pipeline.find((stage) => stage.$match?.$expr), 'completeness must be database-filtered');
+  const ingredientLookup = pipeline.find((stage) => stage.$lookup?.as === '_activeRequiredIngredients').$lookup;
+  assert.equal(ingredientLookup.from, Ingredient.collection.name);
+  assert.equal(JSON.stringify(ingredientLookup.pipeline).includes('isActive'), true);
+  const facet = pipeline.at(-1).$facet;
+  assert.deepEqual(facet.items.slice(0, 3), [
+    { $sort: { title: 1, _id: 1 } },
+    { $skip: 20 },
+    { $limit: 10 },
+  ]);
+  assert.deepEqual(facet.total, [{ $count: 'value' }]);
+  assert.deepEqual(populatedRows, [pageItem], 'only the requested page is populated');
+  assert.deepEqual(result, { items: [pageItem], total: 21 });
+});
+
+test('database completeness requires the strict server-derived image fact and contains no URL regex', async (t) => {
+  let pipeline;
+  t.mock.method(Recipe, 'aggregate', async (value) => { pipeline = value; return []; });
+  t.mock.method(Recipe, 'populate', async (rows) => rows);
+
+  await recipeRepository.findConsumerPage({
+    filter: { isActive: true },
+    sort: { title: 1, _id: 1 },
+    skip: 0,
+    limit: 20,
+  });
+
+  const completeness = pipeline.find((stage) => stage.$match?.$expr).$match.$expr;
+  const imageCondition = completeness.$and.find((condition) => (
+    condition.$or?.some((branch) => branch.$and?.some((part) => (
+      part.$eq?.[0] === '$imageUrlIsPublicHttps'
+    )))
+  ));
+  const derivedCheck = imageCondition.$or
+    .flatMap((branch) => branch.$and || [])
+    .find((part) => part.$eq?.[0] === '$imageUrlIsPublicHttps');
+
+  assert.deepEqual(derivedCheck, { $eq: ['$imageUrlIsPublicHttps', true] });
+  assert.equal(JSON.stringify(completeness).includes('$regexMatch'), false);
+  assert.ok(
+    pipeline.indexOf(pipeline.find((stage) => stage.$match?.$expr)) < pipeline.indexOf(pipeline.at(-1)),
+    'derived eligibility must remain before the count/page facet'
+  );
+});
+
+test('publish and restore repository mutations persist the server-derived image fact atomically', async (t) => {
+  const calls = [];
+  t.mock.method(Recipe, 'findOneAndUpdate', (filter, update, options) => {
+    calls.push({ filter, update, options });
+    return { populate: () => ({ _id: 'recipe1' }) };
+  });
+
+  await recipeRepository.publishById('recipe1', {
+    actorId: 'moderator1',
+    publishedAt: new Date('2026-10-05T00:00:00.000Z'),
+    expectedUpdatedAt: '2026-10-04T00:00:00.000Z',
+    imageUrlIsPublicHttps: true,
+  });
+  await recipeRepository.restoreById('recipe1', {
+    actorId: 'moderator1',
+    expectedUpdatedAt: '2026-10-04T00:00:00.000Z',
+    imageUrlIsPublicHttps: false,
+  });
+
+  assert.equal(calls[0].update.$set.imageUrlIsPublicHttps, true);
+  assert.equal(calls[0].update.$set.publicationStatus, 'published');
+  assert.equal(calls[1].update.$set.imageUrlIsPublicHttps, false);
+  assert.equal(calls[1].update.$set.isActive, true);
+  assert.equal(calls[0].options.runValidators, true);
+});
+
+test('listRecipes consumes only the database-eligible page and authoritative total', async (t) => {
+  t.mock.method(recipeRepository, 'findConsumerPage', async () => ({
+    items: [completeStoredRecipe({
       _id: 'recipe1',
       ingredients: [{ ingredientId: activeIngredient(CHICKEN_ID), optional: false }],
-    }),
-    completeStoredRecipe({
-      _id: 'recipe2',
-      ingredients: [{ ingredientId: inactiveIngredient(OTHER_ID), optional: false }],
-    }),
-  ]);
-  t.mock.method(recipeRepository, 'countByFilter', async () => 2);
+    })],
+    total: 1,
+  }));
 
   const result = await recipeService.listRecipes({
     status: 'active',
@@ -675,8 +892,7 @@ test('listRecipes drops a recipe whose non-optional ingredient is archived when 
 
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0]._id, 'recipe1');
-  // Known V1 trade-off: total reflects the pre-filter database count.
-  assert.equal(result.total, 2);
+  assert.equal(result.total, 1);
 });
 
 test('listRecipes does not apply the usability trim when an admin requests status=all', async (t) => {
@@ -701,15 +917,15 @@ test('listRecipes does not apply the usability trim when an admin requests statu
 });
 
 test('listRecipes omits an archived optional ingredient usage from a normal user\'s results, consistent with getRecipeById', async (t) => {
-  t.mock.method(recipeRepository, 'findMany', async () => [
-    completeStoredRecipe({
+  t.mock.method(recipeRepository, 'findConsumerPage', async () => ({
+    items: [completeStoredRecipe({
       ingredients: [
         { ingredientId: activeIngredient(CHICKEN_ID, 'Chicken'), optional: false },
         { ingredientId: inactiveIngredient(GARLIC_ID, 'Garlic'), optional: true },
       ],
-    }),
-  ]);
-  t.mock.method(recipeRepository, 'countByFilter', async () => 1);
+    })],
+    total: 1,
+  }));
 
   const result = await recipeService.listRecipes({
     status: 'active',
@@ -861,7 +1077,7 @@ test('updateRecipe throws RECIPE_NOT_FOUND when the id does not exist', async (t
   );
 });
 
-test('restoreRecipe re-verifies every stored ingredient (including optional) for a Published recipe', async (t) => {
+test('restoreRecipe re-verifies every stored ingredient and refreshes image eligibility', async (t) => {
   t.mock.method(recipeRepository, 'findRawById', async () => ({
     ...adoboPayload(),
     _id: 'recipe1',
@@ -877,11 +1093,16 @@ test('restoreRecipe re-verifies every stored ingredient (including optional) for
     checkedIds.push(id);
     return activeIngredient(id);
   });
-  t.mock.method(recipeRepository, 'restoreById', async (id) => ({ _id: id, isActive: true }));
+  let restoreArgs;
+  t.mock.method(recipeRepository, 'restoreById', async (id, args) => {
+    restoreArgs = args;
+    return { _id: id, isActive: true };
+  });
 
   await recipeService.restoreRecipe('recipe1');
 
   assert.deepEqual(checkedIds.sort(), [CHICKEN_ID, GARLIC_ID].sort());
+  assert.equal(restoreArgs.imageUrlIsPublicHttps, false);
 });
 
 test('restoreRecipe rejects restoration when a Published recipe ingredient (even optional) is inactive', async (t) => {
@@ -1155,6 +1376,7 @@ test('readiness and Publish have decision parity, and Publish reruns DUP1 before
     actorId: 'moderator1',
     publishedAt: new Date('2026-09-30T02:00:00.000Z'),
     expectedUpdatedAt: updatedAt.toISOString(),
+    imageUrlIsPublicHttps: false,
   });
 });
 
@@ -1438,7 +1660,7 @@ test('updateRecipe does not re-verify ingredients for an unrelated field update 
   assert.equal(called, false);
 });
 
-test('updateRecipe with only { title } does not wipe ingredients, instructions, dietaryTags, imageUrl, or isActive', async (t) => {
+test('updateRecipe with only { title } preserves content and refreshes image eligibility from merged state', async (t) => {
   t.mock.method(recipeRepository, 'findRawById', async () => ({
     _id: 'recipe1',
     isActive: true,
@@ -1455,7 +1677,8 @@ test('updateRecipe with only { title } does not wipe ingredients, instructions, 
 
   await recipeService.updateRecipe('recipe1', { title: 'Updated Adobo' });
 
-  assert.deepEqual(Object.keys(capturedUpdate.$set), ['title']);
+  assert.deepEqual(Object.keys(capturedUpdate.$set), ['title', 'imageUrlIsPublicHttps']);
+  assert.equal(capturedUpdate.$set.imageUrlIsPublicHttps, true);
   for (const untouchedField of ['ingredients', 'instructions', 'dietaryTags', 'imageUrl', 'isActive']) {
     assert.equal(untouchedField in capturedUpdate.$set, false, `expected ${untouchedField} to be absent from $set`);
   }

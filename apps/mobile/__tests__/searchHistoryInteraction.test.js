@@ -181,7 +181,18 @@ it('synchronizes the mounted real Dashboard and Search consumers through one pro
     .mockReturnValueOnce(searchRecipes.promise);
   const view = render(<RealConsumerHarness />);
   await waitFor(() => expect(loadJSON).toHaveBeenCalledWith(searchHistoryKey('user-a'), []));
-  await waitFor(() => expect(listRecipes).toHaveBeenCalledTimes(2));
+  await waitFor(() => {
+    const queries = listRecipes.mock.calls.map(([query]) => query);
+    expect(queries).toHaveLength(3);
+    expect(queries).toEqual(expect.arrayContaining([
+      { sort: 'newest', limit: 8 },
+      { sort: 'topRated', page: 1, limit: 6 },
+      { sort: 'titleAsc', page: 1, limit: 20 },
+    ]));
+    expect(queries.filter(({ sort }) => sort === 'topRated')).toEqual([
+      { sort: 'topRated', page: 1, limit: 6 },
+    ]);
+  });
   await act(async () => {
     const emptyPage = { recipes: [], pagination: { page: 1, limit: 20, total: 0, totalPages: 1 } };
     dashboardRecipes.resolve(emptyPage);

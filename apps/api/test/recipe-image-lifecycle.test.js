@@ -194,7 +194,11 @@ test('remove clears imageUrl/imageAssetId, then deletes the old managed asset', 
   });
   t.mock.method(imageProvider, 'deleteByAssetId', async (assetId) => events.push(['delete', assetId]));
   await recipeService.updateRecipe(RECIPE_ID, { imageUrl: null, imageAssetId: null });
-  assert.deepEqual(events[0], ['update', { imageUrl: null, imageAssetId: null }]);
+  assert.deepEqual(events[0], ['update', {
+    imageUrl: null,
+    imageAssetId: null,
+    imageUrlIsPublicHttps: false,
+  }]);
   assert.deepEqual(events[1], ['delete', 'old-asset-id']);
 });
 
