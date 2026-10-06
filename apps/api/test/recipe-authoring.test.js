@@ -294,11 +294,24 @@ test('service normalization enforces new title and instruction rules even withou
 test('consumer list/detail/usability fail closed for incomplete legacy and explicit Published records', async (t) => {
   let current = populated(fullRecipe());
   delete current.publicationStatus;
+  let expectedConsumerVisible = true;
   t.mock.method(recipeRepository, 'findByIdWithIngredients', async () => current);
-  t.mock.method(recipeRepository, 'findMany', async () => [current]);
-  t.mock.method(recipeRepository, 'countByFilter', async () => 1);
+  t.mock.method(recipeRepository, 'findConsumerPage', async ({ filter, sort, skip, limit }) => {
+    assert.deepEqual(filter.$and[0].$or, [
+      { publicationStatus: 'published' },
+      { publicationStatus: { $exists: false } },
+    ]);
+    assert.deepEqual(sort, { createdAt: -1, _id: 1 });
+    assert.equal(skip, 0);
+    assert.equal(limit, 20);
+    return {
+      items: expectedConsumerVisible ? [current] : [],
+      total: expectedConsumerVisible ? 1 : 0,
+    };
+  });
 
   async function assertConsumerVisibility(visible) {
+    expectedConsumerVisible = visible;
     const usable = await recipeService.findUsableRecipeById(RECIPE_ID);
     if (visible) {
       assert.ok(usable);
@@ -335,9 +348,14 @@ test('consumer list/detail/usability fail closed for incomplete legacy and expli
 
 test('consumer list query requests Published-or-legacy records while staff can inspect Drafts', async (t) => {
   const draft = populated(fullRecipe());
-  const seen = [];
+  let consumerQuery;
+  const staffQueries = [];
+  t.mock.method(recipeRepository, 'findConsumerPage', async (query) => {
+    consumerQuery = query;
+    return { items: [], total: 0 };
+  });
   t.mock.method(recipeRepository, 'findMany', async ({ filter }) => {
-    seen.push(filter);
+    staffQueries.push(filter);
     return [draft];
   });
   t.mock.method(recipeRepository, 'countByFilter', async () => 1);
@@ -346,27 +364,28 @@ test('consumer list query requests Published-or-legacy records while staff can i
   const staff = await recipeService.listRecipes({ status: 'active', page: 1, limit: 20, sort: 'newest', isAdmin: true });
 
   assert.deepEqual(consumer.items, []);
+  assert.equal(consumer.total, 0);
   assert.equal(staff.items.length, 1);
-  assert.deepEqual(seen[0].$and[0].$or, [
+  assert.deepEqual(consumerQuery.filter.$and[0].$or, [
     { publicationStatus: 'published' },
     { publicationStatus: { $exists: false } },
   ]);
-  assert.equal(seen[1].$and, undefined);
+  assert.deepEqual(consumerQuery.sort, { createdAt: -1, _id: 1 });
+  assert.equal(staffQueries[0].$and, undefined);
 });
 
 test('newest/oldest retain pre-M20 createdAt ordering while consumer publication filtering remains active', async (t) => {
   const seen = [];
-  t.mock.method(recipeRepository, 'findMany', async ({ filter, sort }) => {
+  t.mock.method(recipeRepository, 'findConsumerPage', async ({ filter, sort }) => {
     seen.push({ filter, sort });
-    return [];
+    return { items: [], total: 0 };
   });
-  t.mock.method(recipeRepository, 'countByFilter', async () => 0);
 
   await recipeService.listRecipes({ status: 'active', page: 1, limit: 20, sort: 'newest', isAdmin: false });
   await recipeService.listRecipes({ status: 'active', page: 1, limit: 20, sort: 'oldest', isAdmin: false });
 
-  assert.deepEqual(seen[0].sort, { createdAt: -1 });
-  assert.deepEqual(seen[1].sort, { createdAt: 1 });
+  assert.deepEqual(seen[0].sort, { createdAt: -1, _id: 1 });
+  assert.deepEqual(seen[1].sort, { createdAt: 1, _id: 1 });
   assert.ok(seen.every(({ filter }) => filter.$and[0].$or.some((term) => term.publicationStatus === 'published')));
 });
 

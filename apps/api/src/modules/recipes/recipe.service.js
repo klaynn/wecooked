@@ -17,17 +17,18 @@ const {
   draftStepsArraySchema,
 } = require('./recipe.validation');
 const { consumerPublicationFilter } = require('./recipe.visibility');
+const { isPublicHttpsUrl } = require('../../shared/validation/public-https-url');
 
 const SORT_MAP = {
-  titleAsc: { title: 1 },
-  titleDesc: { title: -1 },
+  titleAsc: { title: 1, _id: 1 },
+  titleDesc: { title: -1, _id: 1 },
   // Transitional M20B ordering remains creation-based until the publication
   // state/time backfill has been executed and verified in deployment.
-  newest: { createdAt: -1 },
-  oldest: { createdAt: 1 },
-  prepTimeAsc: { prepTimeMinutes: 1 },
-  prepTimeDesc: { prepTimeMinutes: -1 },
-  updatedDesc: { updatedAt: -1 },
+  newest: { createdAt: -1, _id: 1 },
+  oldest: { createdAt: 1, _id: 1 },
+  prepTimeAsc: { prepTimeMinutes: 1, _id: 1 },
+  prepTimeDesc: { prepTimeMinutes: -1, _id: 1 },
+  updatedDesc: { updatedAt: -1, _id: 1 },
 };
 
 function notFoundError() {
@@ -134,6 +135,10 @@ function normalizeOptionalTime(schema, value, field) {
 
 function normalizeDietaryTags(tags = []) {
   return [...new Set(tags)];
+}
+
+function deriveImageUrlIsPublicHttps(imageUrl) {
+  return typeof imageUrl === 'string' && isPublicHttpsUrl(imageUrl.trim());
 }
 
 // Reduces validated step input to the persisted `instructions: string[]`
@@ -319,6 +324,7 @@ function buildPublishedRecipeDocument({
     instructions: toInstructionsList({ instructions, steps }),
     dietaryTags: normalizeDietaryTags(dietaryTags),
     imageUrl: imageUrl ?? null,
+    imageUrlIsPublicHttps: deriveImageUrlIsPublicHttps(imageUrl),
     imageAssetId: imageAssetId ?? null,
     publicationStatus: 'published',
     createdBy: actorId ?? null,
@@ -514,6 +520,7 @@ async function createDraft(input, { actorId } = {}) {
   if (input.dietaryTags !== undefined) doc.dietaryTags = normalizeDietaryTags(input.dietaryTags);
   if (input.imageUrl !== undefined) doc.imageUrl = input.imageUrl;
   if (input.imageAssetId !== undefined) doc.imageAssetId = input.imageAssetId;
+  doc.imageUrlIsPublicHttps = deriveImageUrlIsPublicHttps(doc.imageUrl);
   return recipeRepository.createRecipe(doc);
 }
 
@@ -579,6 +586,7 @@ async function listRecipes({
   difficulty,
   dietaryTag,
   ingredientId,
+  excludeRecipeId,
   maxPrepTimeMinutes,
   status,
   page,
@@ -617,7 +625,12 @@ async function listRecipes({
   if (maxPrepTimeMinutes !== undefined) {
     filter.prepTimeMinutes = { $lte: maxPrepTimeMinutes };
   }
-  if (search) {
+  if (excludeRecipeId) {
+    filter._id = { $ne: excludeRecipeId };
+  }
+  if (search && sort === 'relevance') {
+    filter.$text = { $search: search };
+  } else if (search) {
     const pattern = new RegExp(escapeRegex(search), 'i');
     filter.$or = [{ title: pattern }, { description: pattern }];
   }
@@ -626,24 +639,37 @@ async function listRecipes({
     filter.$and = [...(filter.$and || []), consumerPublicationFilter()];
   }
 
+  const ranked = sort === 'relevance' || sort === 'topRated';
   const skip = (page - 1) * limit;
-  const [rawItems, total] = await Promise.all([
-    recipeRepository.findMany({ filter, sort: SORT_MAP[sort], skip, limit }),
-    recipeRepository.countByFilter(filter),
-  ]);
+  let rawItems;
+  let total;
 
-  // Known V1 simplification, same trade-off as substitutions (see
-  // docs/architecture/recipes.md): the "usable" filter runs in application
-  // code after the database page is fetched, so pagination.total/
-  // totalPages reflect the pre-filter Recipe count and can overstate how
-  // many usable recipes actually exist. The returned `data` array itself is
-  // always safe — no unusable recipe is ever included.
-  const usableItems = isAdmin
-    ? rawItems
-    : status === 'active'
-      ? rawItems.filter(isUsableForNonAdmin)
-      : rawItems;
-  const items = isAdmin ? usableItems : usableItems.map(toNonAdminView);
+  if (ranked) {
+    ({ items: rawItems, total } = await recipeRepository.findRanked({
+      filter,
+      sort,
+      skip,
+      limit,
+      consumerOnly: !isAdmin,
+    }));
+  } else if (isAdmin) {
+    [rawItems, total] = await Promise.all([
+      recipeRepository.findMany({ filter, sort: SORT_MAP[sort], skip, limit }),
+      recipeRepository.countByFilter(filter),
+    ]);
+  } else {
+    ({ items: rawItems, total } = await recipeRepository.findConsumerPage({
+      filter,
+      sort: SORT_MAP[sort],
+      skip,
+      limit,
+    }));
+  }
+
+  // Every consumer path returns an already eligible, counted, and paged
+  // database result. Application memory holds at most the validated page.
+  // Staff retain their existing raw catalogue visibility.
+  const items = isAdmin ? rawItems : rawItems.map(toNonAdminView);
 
   return { items, total, page, limit };
 }
@@ -725,6 +751,8 @@ async function updateRecipe(id, patch, { actorId } = {}) {
     ...update,
   };
   for (const field of Object.keys(unset)) delete merged[field];
+  update.imageUrlIsPublicHttps = deriveImageUrlIsPublicHttps(merged.imageUrl);
+  merged.imageUrlIsPublicHttps = update.imageUrlIsPublicHttps;
   // Published records retain the pre-M25B completeness check after every
   // edit so unrelated repairs do not strand an older title/instruction. Any
   // newly supplied title or instruction has already passed the new-write
@@ -801,6 +829,7 @@ async function publishRecipe(id, { expectedUpdatedAt, duplicateReview } = {}, { 
     actorId,
     publishedAt: existing.publishedAt || now,
     expectedUpdatedAt: atomicUpdatedAt,
+    imageUrlIsPublicHttps: deriveImageUrlIsPublicHttps(existing.imageUrl),
   });
   if (!published) throw conflictError();
   return published;
@@ -827,6 +856,7 @@ async function restoreRecipe(id, { expectedUpdatedAt } = {}, { actorId } = {}) {
   const restored = await recipeRepository.restoreById(id, {
     actorId,
     expectedUpdatedAt: atomicUpdatedAt,
+    imageUrlIsPublicHttps: deriveImageUrlIsPublicHttps(existing.imageUrl),
   });
   if (!restored) {
     throw conflictError();

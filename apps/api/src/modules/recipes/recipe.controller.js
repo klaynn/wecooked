@@ -18,6 +18,7 @@ const listRecipes = asyncHandler(async (req, res) => {
     difficulty,
     dietaryTag,
     ingredientId,
+    excludeRecipeId,
     maxPrepTimeMinutes,
     status,
     page,
@@ -34,6 +35,7 @@ const listRecipes = asyncHandler(async (req, res) => {
     difficulty,
     dietaryTag,
     ingredientId,
+    excludeRecipeId,
     maxPrepTimeMinutes,
     status,
     page,
@@ -43,7 +45,11 @@ const listRecipes = asyncHandler(async (req, res) => {
   });
 
   sendSuccess(res, {
-    recipes: items.map(canReadAll ? toStaffRecipe : toPublicRecipe),
+    recipes: items.map((recipe) => (
+      canReadAll
+        ? toStaffRecipe(recipe, { includeRatingSummary: sort === 'topRated' })
+        : toPublicRecipe(recipe, { includeRatingSummary: sort === 'topRated' })
+    )),
     pagination: toPagination({ page, limit, total }),
   });
 });

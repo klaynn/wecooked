@@ -15,7 +15,8 @@
     "test": "node --test",
     "audit:catalog": "node scripts/audit-catalog-consistency.js",
     "migrate:auth-identities": "node scripts/migrate-auth-identities.js",
-    "migrate:notifications-v1": "node scripts/migrate-notifications-v1.js"
+    "migrate:notifications-v1": "node scripts/migrate-notifications-v1.js",
+    "migrate:recipe-ranking-index": "node scripts/migrate-recipe-ranking-index.js"
   },
   "dependencies": {
     "@wecooked/contracts": "0.0.0",

@@ -29,6 +29,7 @@ const LIST_PARAM_KEYS = [
   'dietaryTag',
   'ingredientId',
   'maxPrepTimeMinutes',
+  'excludeRecipeId',
   'page',
   'limit',
   'sort',
@@ -49,18 +50,63 @@ function buildQuery(params) {
  * @param {{
  *   search?: string, region?: string, category?: string, difficulty?: string,
  *   dietaryTag?: string, ingredientId?: string, maxPrepTimeMinutes?: number,
+ *   excludeRecipeId?: string,
  *   page?: number, limit?: number,
- *   sort?: 'titleAsc'|'titleDesc'|'newest'|'oldest'|'prepTimeAsc'|'prepTimeDesc',
+ *   sort?: 'titleAsc'|'titleDesc'|'newest'|'oldest'|'prepTimeAsc'|'prepTimeDesc'|'relevance'|'topRated',
  * }} [params]
  * @returns {Promise<{ recipes: object[], pagination: { page, limit, total, totalPages } | null }>}
  *   `recipes` are public PublicRecipe objects (id, never _id). The backend
- *   already applies its non-admin "usable" filter to each page.
+ *   already applies its non-admin "usable" filter before total and paging.
  */
+function isPagination(value) {
+  return !!value
+    && Number.isInteger(value.page)
+    && value.page >= 1
+    && Number.isInteger(value.limit)
+    && value.limit >= 1
+    && Number.isInteger(value.total)
+    && value.total >= 0
+    && Number.isInteger(value.totalPages)
+    && value.totalPages === Math.ceil(value.total / value.limit);
+}
+
+function isRatingSummary(value) {
+  return !!value
+    && typeof value.averageRating === 'number'
+    && Number.isFinite(value.averageRating)
+    && value.averageRating >= 1
+    && value.averageRating <= 5
+    && Number.isInteger(value.ratingCount)
+    && value.ratingCount > 0;
+}
+
+function isRankedRecipe(value) {
+  return !!value && typeof value.id === 'string' && value.id.length > 0;
+}
+
+function rankedResponseError() {
+  const error = new Error('The ranked recipe response was unavailable.');
+  error.code = 'INVALID_RANKED_RECIPE_RESPONSE';
+  return error;
+}
+
 export function listRecipes(params = {}) {
-  return api.get('/recipes', { query: buildQuery(params) }).then((data) => ({
-    recipes: Array.isArray(data && data.recipes) ? data.recipes : [],
-    pagination: (data && data.pagination) || null,
-  }));
+  return api.get('/recipes', { query: buildQuery(params) }).then((data) => {
+    const ranked = params.sort === 'relevance' || params.sort === 'topRated';
+    if (ranked && (!Array.isArray(data?.recipes) || !isPagination(data?.pagination))) {
+      throw rankedResponseError();
+    }
+    if (ranked && data.recipes.some((recipe) => !isRankedRecipe(recipe))) {
+      throw rankedResponseError();
+    }
+    if (params.sort === 'topRated' && data.recipes.some((recipe) => !isRatingSummary(recipe.ratingSummary))) {
+      throw rankedResponseError();
+    }
+    return {
+      recipes: Array.isArray(data && data.recipes) ? data.recipes : [],
+      pagination: (data && data.pagination) || null,
+    };
+  });
 }
 
 /**
