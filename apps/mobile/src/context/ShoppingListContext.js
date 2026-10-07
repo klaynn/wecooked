@@ -10,7 +10,12 @@ import React, {
 
 import { useAuth } from './AuthContext';
 import * as shoppingListService from '../api/shoppingListService';
-import { getShoppingListErrorMessage, isItemAlreadyGone } from '../api/shoppingListErrors';
+import {
+  getShoppingListErrorMessage,
+  isAmbiguousShoppingMutationOutcome,
+  isItemAlreadyGone,
+  isShoppingListStale,
+} from '../api/shoppingListErrors';
 
 // ---------------------------------------------------------------------------
 // The SINGLE authoritative Shopping List state, backed entirely by the Express
@@ -81,8 +86,9 @@ export function ShoppingListProvider({ children }) {
   // 'idle' (no session) | 'loading' (initial load) | 'ready' | 'error' (initial load failed, nothing to show)
   const [status, setStatus] = useState('idle');
   const [error, setError] = useState(null);
-  // { type: 'addItem' | 'addRecipe' | 'updateItem' | 'setChecked' | 'removeItem' | 'clear', itemId?: string } | null
+  // { type: 'addItem' | 'addRecipe' | 'updateItem' | 'setChecked' | 'removeItem' | 'clearChecked' | 'clear', itemId?: string } | null
   const [pendingAction, setPendingAction] = useState(null);
+  const [reconciliationRequired, setReconciliationRequired] = useState(false);
 
   // --- refs: latest values readable inside async closures --------------------
   const mountedRef = useRef(true);
@@ -92,6 +98,7 @@ export function ShoppingListProvider({ children }) {
   const mutatingRef = useRef(false); // synchronous one-mutation-at-a-time lock
   const statusRef = useRef(status);
   const authUserIdRef = useRef(authUserId);
+  const reconciliationRequiredRef = useRef(false);
 
   useEffect(() => {
     statusRef.current = status;
@@ -114,6 +121,8 @@ export function ShoppingListProvider({ children }) {
       const fresh = await shoppingListService.getShoppingList();
       if (stale()) return;
       setList(normalizeList(fresh));
+      reconciliationRequiredRef.current = false;
+      setReconciliationRequired(false);
       setError(null);
       setStatus('ready');
       statusRef.current = 'ready';
@@ -150,8 +159,10 @@ export function ShoppingListProvider({ children }) {
     // commits `list` (null) genuinely belongs to `authUserId`. Any render
     // BEFORE this effect runs is covered by the `trusted` gate further down.
     mutatingRef.current = false;
+    reconciliationRequiredRef.current = false;
     setList(null);
     setPendingAction(null);
+    setReconciliationRequired(false);
     setError(null);
     setOwnerId(authUserId);
 
@@ -183,11 +194,43 @@ export function ShoppingListProvider({ children }) {
     return load(listGen, session);
   }, [load]);
 
+  const reconcileAfterMutation = useCallback(async (session) => {
+    listGenRef.current += 1;
+    const listGen = listGenRef.current;
+    const stale = () =>
+      listGen !== listGenRef.current || session !== sessionRef.current || !mountedRef.current;
+
+    loadingRef.current = true;
+    try {
+      const fresh = await shoppingListService.getShoppingList();
+      if (stale()) return { ok: false, superseded: true };
+      setList(normalizeList(fresh));
+      reconciliationRequiredRef.current = false;
+      setReconciliationRequired(false);
+      setError(null);
+      setStatus('ready');
+      statusRef.current = 'ready';
+      return { ok: true };
+    } catch (err) {
+      if (stale()) return { ok: false, superseded: true };
+      const message = getShoppingListErrorMessage(err);
+      reconciliationRequiredRef.current = true;
+      setReconciliationRequired(true);
+      setError(message);
+      return { ok: false, error: message, err };
+    } finally {
+      loadingRef.current = false;
+    }
+  }, []);
+
   // --- one mutation at a time ---------------------------------------------
   const runMutation = useCallback(
-    async (action, fn) => {
+    async (action, fn, { destructive = false, idempotentDelete = false } = {}) => {
       if (!authUserIdRef.current) {
         return { ok: false, error: 'Your session has expired. Please log in again.' };
+      }
+      if (reconciliationRequiredRef.current) {
+        return { ok: false, error: 'Refresh your shopping list before making another change.' };
       }
       // Synchronous lock: a second tap before re-render cannot start a request.
       if (mutatingRef.current) return { ok: false, busy: true };
@@ -215,6 +258,21 @@ export function ShoppingListProvider({ children }) {
           return { ok: false, superseded: true };
         }
         const message = getShoppingListErrorMessage(err);
+        const alreadyGone = idempotentDelete && isItemAlreadyGone(err);
+        const mustReconcile = alreadyGone
+          || isShoppingListStale(err)
+          || (destructive && isAmbiguousShoppingMutationOutcome(err));
+
+        if (mustReconcile) {
+          const reconciled = await reconcileAfterMutation(session);
+          if (reconciled.superseded) return reconciled;
+          if (alreadyGone && reconciled.ok) {
+            return { ok: true, idempotent: true };
+          }
+          if (!reconciled.ok) {
+            return { ok: false, error: reconciled.error || message, err };
+          }
+        }
         // If we never had a usable list (mutation raced the initial load and
         // that load was discarded), recover it rather than leaving the provider
         // stuck on 'loading'/'error'.
@@ -234,7 +292,7 @@ export function ShoppingListProvider({ children }) {
         }
       }
     },
-    [load]
+    [load, reconcileAfterMutation]
   );
 
   // Manual add of ONE canonical ingredient. A thin runMutation wrapper — it
@@ -275,30 +333,29 @@ export function ShoppingListProvider({ children }) {
   );
 
   const removeItem = useCallback(
-    async (itemId) => {
-      const result = await runMutation({ type: 'removeItem', itemId }, () =>
-        shoppingListService.removeItem(itemId)
-      );
-      if (!result.ok && result.err && isItemAlreadyGone(result.err)) {
-        // The backend confirms no such item exists. Drop exactly that item from
-        // the current list locally — a pure, self-guarding updater that does not
-        // depend on the mutation-lock release timing — then kick a best-effort
-        // full reconcile.
-        setList((prev) =>
-          prev && Array.isArray(prev.items) && prev.items.some((it) => it.id === itemId)
-            ? { ...prev, items: prev.items.filter((it) => it.id !== itemId) }
-            : prev
-        );
-        reload();
-        return { ok: true, idempotent: true };
-      }
-      return result;
-    },
-    [runMutation, reload]
+    (itemId) => runMutation(
+      { type: 'removeItem', itemId },
+      () => shoppingListService.removeItem(itemId),
+      { destructive: true, idempotentDelete: true }
+    ),
+    [runMutation]
+  );
+
+  const clearChecked = useCallback(
+    () => runMutation(
+      { type: 'clearChecked' },
+      () => shoppingListService.clearCheckedItems(),
+      { destructive: true }
+    ),
+    [runMutation]
   );
 
   const clear = useCallback(
-    () => runMutation({ type: 'clear' }, () => shoppingListService.clearItems()),
+    () => runMutation(
+      { type: 'clear' },
+      () => shoppingListService.clearItems(),
+      { destructive: true }
+    ),
     [runMutation]
   );
 
@@ -317,7 +374,7 @@ export function ShoppingListProvider({ children }) {
   // current user — the screen must read as "still loading", not "empty".
   const effectiveStatus = !authUserId ? 'idle' : trusted ? status : 'loading';
 
-  const isMutating = trusted && !!pendingAction;
+  const isMutating = trusted && (!!pendingAction || reconciliationRequired);
 
   const isItemPending = useCallback(
     (itemId) => trusted && !!pendingAction && pendingAction.itemId === itemId,
@@ -341,6 +398,7 @@ export function ShoppingListProvider({ children }) {
       updateItem,
       setChecked,
       removeItem,
+      clearChecked,
       clear,
     }),
     [
@@ -358,6 +416,7 @@ export function ShoppingListProvider({ children }) {
       updateItem,
       setChecked,
       removeItem,
+      clearChecked,
       clear,
     ]
   );
