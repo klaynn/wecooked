@@ -165,13 +165,12 @@ The client validates exact keys, discriminators, IDs, units, categories, timesta
 
 ## 7. Proposed exact implementation allowlists
 
-Only these production paths are proposed for a later authorized SHOP5 implementation:
+The **strict current SHOP5 integration allowlist is exactly 25 paths**: 9 backend production, 6 mobile production, 6 backend test, and 4 mobile test paths listed below. The four conditional paths listed afterward are **not** in this allowlist. Their presence in this contract is not authorization to change them; each requires a concrete need, explicit approval, and a contract/verification-allowlist amendment before inclusion in any SHOP5 interval.
 
 **Backend**
 
 - `apps/api/src/modules/shopping-lists/shopping-list.model.js` — embedded union and bounds.
 - `apps/api/src/modules/shopping-lists/shopping-list.validation.js` — strict v2 bodies/params.
-- `apps/api/src/modules/shopping-lists/shopping-list.repository.js` — only if bounded owner-document lookup or save support proves necessary; no new write bypass.
 - `apps/api/src/modules/shopping-lists/shopping-list.service.js` — type-aware mutations, compatibility guard, provenance and OCC.
 - `apps/api/src/modules/shopping-lists/shopping-list.serializer.js` — exact v1/v2 serializers.
 - `apps/api/src/modules/shopping-lists/shopping-list.controller.js` — v2 envelope and error routing.
@@ -188,13 +187,11 @@ Only these production paths are proposed for a later authorized SHOP5 implementa
 - `apps/mobile/src/screens/ShoppingListScreen.js` — inline entry, row/source labels, type-aware controls.
 - `apps/mobile/src/utils/shoppingListGrouping.js` — Custom Items last.
 - `apps/mobile/src/utils/shoppingCustomLabel.js` (new) — matching immediate label validation.
-- `apps/mobile/src/components/SwipeToDelete.js` — only if inspection finds a concrete custom-row accessibility or swipe defect; do not rebuild SHOP4 behavior.
 
 **Behavioral tests**
 
 - `apps/api/test/shopping-list-model.test.js`
 - `apps/api/test/shopping-list-validation.test.js`
-- `apps/api/test/shopping-list-repository.test.js` — only if repository behavior changes.
 - `apps/api/test/shopping-list-service.test.js`
 - `apps/api/test/shopping-list-routes.test.js`
 - `apps/api/test/shopping-list-mongo.test.js` — existing, opt-in isolated Mongo.
@@ -203,9 +200,22 @@ Only these production paths are proposed for a later authorized SHOP5 implementa
 - `apps/mobile/__tests__/shoppingListInteraction.test.js`
 - `apps/mobile/__tests__/shoppingListGrouping.test.js`
 - `apps/mobile/__tests__/shoppingListStaticAudit.test.js` — replace its historical SHOP3 tracked-scope assertion with SHOP5-approved scope evidence, without weakening behavioral checks.
-- `apps/mobile/__tests__/mealPlanShopping.test.js` — only if Recipe import interaction needs adjustment.
 
-The previously audited Shopping model/service/controller/routes and mobile service/context/screen remain core. The actual baseline additionally requires **Shopping validation and serializer** for a strict row union and exact v1/v2 wire shapes, **grouping** for the Custom Items section, and the **Recipe service/repository boundary** for a non-N+1 consumer-visible title lookup. The existing repository and Swipe component are conditional paths, not automatic rewrites. No Recipe model/schema, Ingredient module, auth, shared API client, navigation, package file, lockfile, migration command, index, MEAL4, RANK1, or protected stash belongs to SHOP5. A necessary path outside this proposed list requires contract amendment before implementation.
+**Conditional paths excluded from the current 25-path allowlist**
+
+- `apps/api/src/modules/shopping-lists/shopping-list.repository.js` — requires proof that bounded owner-document lookup or save support cannot use the existing boundary; no new write bypass.
+- `apps/mobile/src/components/SwipeToDelete.js` — requires a concrete custom-row accessibility or swipe defect; no SHOP4 rebuild.
+- `apps/api/test/shopping-list-repository.test.js` — requires an approved repository behavior change.
+- `apps/mobile/__tests__/mealPlanShopping.test.js` — requires an approved Recipe import interaction adjustment.
+
+**Post-freeze verification amendment (2026-10-14; verification only)**
+
+- `verification/verify-shop5-history.ps1` (new) — read-only Git-history verifier for the exact strict 25-path allowlist above. This is the only added path; it is verification tooling outside the SHOP5-only interval, not an automatic addition to the 25 implementation/test paths. No production path, migration, dependency, or release scope changes.
+- `apps/mobile/__tests__/shoppingListStaticAudit.test.js` remains an allowed behavioral/static test path, but must contain no local branch or commit assumptions and must not claim that synthetic path examples verify real Git history.
+- The verifier requires an explicitly supplied, verified SHOP4 integration baseline, SHOP5 target, in-history SHOP5 contract freeze, and reviewed SHOP4 reference. It must prove baseline → freeze → target ancestry; check every commit in the baseline-exclusive/target-inclusive SHOP5 interval, including changes later reverted, against the frozen path allowlist; require exactly one contract addition at the supplied freeze and no later contract edits; and confirm that all 17 reviewed SHOP4 files match between the SHOP4 reference and integration baseline. It must fail closed on Git errors, malformed diff rows, or an empty interval. A later unrelated milestone must not be included in the SHOP5-only target.
+- The verified local interval for this integration is `da6ed2a5fc4efd9e1a54a040c83429b42722d0ea..4f70755437252724505f019cc0edcd1f30b5c1f9`, with in-history freeze `680261d987daffb76038faa06c07c1680e439114` and reviewed SHOP4 reference `18c79c3e7630f784ed2d3bc2e919f5c1072218ad`. Future integrations must supply their own verified commit arguments. A portable Jest pass cannot replace the real history-verifier result; record both separately.
+
+The previously audited Shopping model/service/controller/routes and mobile service/context/screen remain core. The actual baseline additionally requires **Shopping validation and serializer** for a strict row union and exact v1/v2 wire shapes, **grouping** for the Custom Items section, and the **Recipe service/repository boundary** for a non-N+1 consumer-visible title lookup. The four conditional paths above remain excluded until explicitly approved and amended. No Recipe model/schema, Ingredient module, auth, shared API client, navigation, package file, lockfile, migration command, index, MEAL4, RANK1, or protected stash belongs to SHOP5. A necessary path outside the strict list requires contract amendment before implementation.
 
 ## 8. Required verification and acceptance gates
 
