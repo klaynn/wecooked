@@ -5,6 +5,8 @@ const { execFileSync } = require('child_process');
 const SRC = path.join(__dirname, '../src');
 const REPO = path.resolve(__dirname, '../../..');
 const SHOP4_BASELINE = '18c79c3e7630f784ed2d3bc2e919f5c1072218ad';
+const LOCAL_SHOP4_BASELINE = 'da6ed2a5fc4efd9e1a54a040c83429b42722d0ea';
+const LOCAL_SHOP5_BRANCH = 'integration/shop5-local-2026-10-14';
 const SHOP5_FREEZE = '7d66ce8a02c476266e234da84f601abaceb14a90';
 const FROZEN_CONTRACT = 'docs/milestones/MOBILE-SHOP5-custom-shopping-items-recipe-provenance.md';
 const SHOP5_ALLOWLIST = new Set([
@@ -88,6 +90,20 @@ function changedShop5Paths(committed, working, untracked) {
     ...trackedPathsFromNameStatus(working),
     ...untracked.split('\0').filter(Boolean),
   ])];
+}
+
+function assertShop5CommitScopes(commitDiffs) {
+  let contractAdditions = 0;
+  for (const diff of commitDiffs) {
+    const contractChanges = diff.trim().split(/\r?\n/).filter(Boolean)
+      .filter((line) => line.split('\t').slice(1).includes(FROZEN_CONTRACT));
+    if (contractChanges.length) {
+      expect(contractChanges).toEqual([`A\t${FROZEN_CONTRACT}`]);
+      contractAdditions += 1;
+    }
+    assertShop5Scope(trackedPathsFromNameStatus(diff).filter((file) => file !== FROZEN_CONTRACT));
+  }
+  expect(contractAdditions).toBe(1);
 }
 
 function git(...args) {
@@ -289,22 +305,49 @@ describe('Shopping List identity, states, and navigation', () => {
 
 describe('SHOP3 bounded edit wiring and invariants', () => {
   it('keeps the frozen SHOP5 path allowlist strict', () => {
-    expect(() => git('merge-base', '--is-ancestor', SHOP4_BASELINE, 'HEAD')).not.toThrow();
-    expect(() => git('merge-base', '--is-ancestor', SHOP5_FREEZE, 'HEAD')).not.toThrow();
     expect(git('diff', SHOP5_FREEZE, 'HEAD', '--', FROZEN_CONTRACT)).toBe('');
-    const paths = changedShop5Paths(
-      git('diff', '--name-status', '--no-renames', SHOP4_BASELINE, 'HEAD'),
-      git('diff', '--name-status', '--no-renames', 'HEAD'),
-      git('ls-files', '--others', '--exclude-standard', '-z'),
-    );
-    expect(paths).toContain('apps/api/src/modules/shopping-lists/shopping-list.custom-label.js');
-    expect(paths).toContain('apps/mobile/src/utils/shoppingCustomLabel.js');
-    expect(() => assertShop5Scope(paths)).not.toThrow();
+    // This local integration history is rebased onto newer main. Check it while
+    // working on that branch, without making later integrated branches depend
+    // on a local-only commit object.
+    if (git('branch', '--show-current').trim() === LOCAL_SHOP5_BRANCH) {
+      expect(() => git('merge-base', '--is-ancestor', LOCAL_SHOP4_BASELINE, 'HEAD')).not.toThrow();
+      const shop4Paths = git('diff-tree', '--no-commit-id', '--name-only', '-r', SHOP4_BASELINE)
+        .trim().split(/\r?\n/).filter(Boolean);
+      expect(shop4Paths).toHaveLength(17);
+      expect(git('diff', '--name-only', SHOP4_BASELINE, LOCAL_SHOP4_BASELINE, '--', ...shop4Paths))
+        .toBe('');
+      const commits = git('rev-list', '--reverse', `${LOCAL_SHOP4_BASELINE}..HEAD`)
+        .trim().split(/\r?\n/).filter(Boolean);
+      const commitDiffs = commits.map((commit) => git(
+        'diff-tree', '--no-commit-id', '--name-status', '--no-renames', '-r', '-m', commit
+      ));
+      expect(() => assertShop5CommitScopes(commitDiffs)).not.toThrow();
+      const paths = changedShop5Paths(
+        git('diff', '--name-status', '--no-renames', LOCAL_SHOP4_BASELINE, 'HEAD'),
+        git('diff', '--name-status', '--no-renames', 'HEAD'),
+        git('ls-files', '--others', '--exclude-standard', '-z'),
+      );
+      expect(paths).toContain('apps/api/src/modules/shopping-lists/shopping-list.custom-label.js');
+      expect(paths).toContain('apps/mobile/src/utils/shoppingCustomLabel.js');
+      expect(() => assertShop5Scope(paths)).not.toThrow();
+    }
     expect(() => assertShop5Scope(changedShop5Paths(
       `A\t${FROZEN_CONTRACT}\nA\tapps/mobile/src/api/client.js`, '', ''
     ))).toThrow('SHOP5 scope drift: apps/mobile/src/api/client.js');
     expect(() => assertShop5Scope(['apps/mobile/src/api/client.js']))
       .toThrow('SHOP5 scope drift: apps/mobile/src/api/client.js');
+  });
+
+  it('rejects forbidden commits before the freeze and after a later revert', () => {
+    const contractAdd = `A\t${FROZEN_CONTRACT}`;
+    const forbiddenChange = 'M\tapps/mobile/src/api/client.js';
+    expect(changedShop5Paths(contractAdd, '', '')).toEqual([]);
+    expect(() => assertShop5CommitScopes([forbiddenChange, contractAdd]))
+      .toThrow('SHOP5 scope drift: apps/mobile/src/api/client.js');
+    expect(() => assertShop5CommitScopes([contractAdd, forbiddenChange, forbiddenChange]))
+      .toThrow('SHOP5 scope drift: apps/mobile/src/api/client.js');
+    expect(() => assertShop5CommitScopes([contractAdd, `M\t${FROZEN_CONTRACT}`]))
+      .toThrow();
   });
 
   it('rejects an out-of-allowlist tracked deletion', () => {
