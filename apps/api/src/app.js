@@ -9,6 +9,7 @@ const v1Routes = require('./routes/v1.routes');
 const { createRateLimiter } = require('./middleware/rate-limiter');
 const { notFoundMiddleware } = require('./middleware/not-found.middleware');
 const { errorMiddleware } = require('./middleware/error.middleware');
+const { deliveryPump, responseSignals } = require('./modules/notifications/notification-delivery.pump');
 
 // Render can route a request through more than one edge/load-balancer hop and
 // guarantees that the first X-Forwarded-For entry is the real client address.
@@ -28,7 +29,7 @@ function configureProxyTrust(app, nodeEnv) {
  * app.listen() and does not connect to MongoDB — safe to import and
  * invoke in tests without a running server or a live database.
  */
-function createApp() {
+function createApp({ pump = deliveryPump } = {}) {
   const env = loadEnv();
   const app = express();
 
@@ -79,6 +80,7 @@ function createApp() {
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
+  app.use(responseSignals(pump));
   app.use('/api/v1', v1Routes);
 
   app.use(notFoundMiddleware);

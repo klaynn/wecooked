@@ -15,10 +15,12 @@
     "test": "node --test",
     "audit:catalog": "node scripts/audit-catalog-consistency.js",
     "migrate:auth-identities": "node scripts/migrate-auth-identities.js",
+    "migrate:notif3-startup-indexes": "node scripts/migrate-notif3-startup-indexes.js",
     "migrate:notifications-v1": "node scripts/migrate-notifications-v1.js",
     "migrate:recipe-nutrition-v1": "node scripts/migrate-recipe-nutrition-v1.js",
     "migrate:shopping-list-versions": "node scripts/migrate-shopping-list-versions.js",
     "migrate:notifications-v2": "node scripts/migrate-notifications-v2.js",
+    "migrate:notifications-v3": "node scripts/migrate-notifications-v3.js",
     "migrate:recipe-ranking-index": "node scripts/migrate-recipe-ranking-index.js"
   },
   "dependencies": {

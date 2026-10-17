@@ -1,5 +1,18 @@
 const Notification = require('./notification.model');
 
+async function createEvent(data, session, remaining) {
+  if (!remaining) return Notification.create([data], { session }).then(([row]) => row);
+  const row = new Notification(data);
+  await row.validate();
+  await Notification.collection.insertOne(row.toObject(), { session, timeoutMS: remaining() });
+  return row;
+}
+
+function findByEventKey(recipientId, eventKey, timeoutMS) {
+  const query = Notification.findOne({ recipientId, eventKey });
+  return timeoutMS ? query.setOptions({ maxTimeMS: timeoutMS, timeoutMS }) : query;
+}
+
 function activeFilter(recipientId, now) {
   return { recipientId, archivedAt: null, expiresAt: { $gt: now } };
 }
@@ -36,6 +49,12 @@ function findOwnedActiveById(notificationId, recipientId, now) {
   return Notification.findOne({ _id: notificationId, ...activeFilter(recipientId, now) });
 }
 
+function findDeliveryInbox(notificationId, recipientId, sourceFollowId, now, timeoutMS) {
+  return Notification.findOne({ _id: notificationId, ...activeFilter(recipientId, now),
+    type: 'communityFollow', eventKey: `communityFollow:${String(sourceFollowId).toLowerCase()}` })
+    .lean().setOptions({ maxTimeMS: timeoutMS, timeoutMS });
+}
+
 function markReadIfUnread(notificationId, recipientId, now) {
   return Notification.findOneAndUpdate(
     { _id: notificationId, ...activeFilter(recipientId, now), readAt: null },
@@ -59,12 +78,15 @@ function archiveThrough(recipientId, anchor, now) {
 }
 
 module.exports = {
+  createEvent,
+  findByEventKey,
   activeFilter,
   olderThan,
   atOrOlderThan,
   findPage,
   countUnread,
   findOwnedActiveById,
+  findDeliveryInbox,
   markReadIfUnread,
   markReadThrough,
   archiveThrough,

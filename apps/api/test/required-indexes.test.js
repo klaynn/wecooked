@@ -8,6 +8,7 @@ const {
   MODERATOR_APPLICATION_REQUIRED_INDEXES,
   NOTIFICATION_REQUIRED_INDEXES,
   PUSH_INSTALLATION_REQUIRED_INDEXES,
+  NOTIFICATION_DELIVERY_REQUIRED_INDEXES,
   verifyRequiredIndexes,
 } = require('../src/config/required-indexes');
 const {
@@ -69,13 +70,40 @@ function validPushInstallationIndexes() {
   }));
 }
 
-test('startup verifies the exact three PushInstallation indexes read-only', async () => {
+test('startup verifies the exact four PushInstallation indexes read-only', async () => {
   await verifyRequiredIndexes({
     collection: fakeCollection([{ name: '_id_', key: { _id: 1 } }, validIndex()]),
     pushInstallationCollection: fakeCollection(validPushInstallationIndexes(), { collectionName: 'pushinstallations' }),
     logger: silentLogger,
   });
-  assert.equal(PUSH_INSTALLATION_REQUIRED_INDEXES.length, 3);
+  assert.equal(PUSH_INSTALLATION_REQUIRED_INDEXES.length, 4);
+  assert.deepEqual(PUSH_INSTALLATION_REQUIRED_INDEXES[3], {
+    name: 'push_installation_recipient_token_census',
+    key: [
+      ['recipientId', 1], ['provider', 1], ['status', 1],
+      ['expoPushToken', 1], ['_id', 1],
+    ],
+    unique: false, partialFilterExpression: null, expireAfterSeconds: null,
+  });
+});
+
+test('startup registers all three private NotificationDelivery indexes read-only', async () => {
+  const indexes = NOTIFICATION_DELIVERY_REQUIRED_INDEXES.map((required) => ({
+    name: required.name, key: Object.fromEntries(required.key),
+    ...(required.unique ? { unique: true } : {}),
+    ...(required.expireAfterSeconds !== null ? { expireAfterSeconds: required.expireAfterSeconds } : {}),
+  }));
+  await verifyRequiredIndexes({
+    collection: fakeCollection([{ name: '_id_', key: { _id: 1 } }, validIndex()]),
+    notificationDeliveryCollection: fakeCollection(indexes, { collectionName: 'notificationdeliveries' }),
+    logger: silentLogger,
+  });
+  indexes[1].key = { nextAttemptAt: 1, status: 1, leaseUntil: 1, _id: 1 };
+  await assert.rejects(() => verifyRequiredIndexes({
+    collection: fakeCollection([{ name: '_id_', key: { _id: 1 } }, validIndex()]),
+    notificationDeliveryCollection: fakeCollection(indexes, { collectionName: 'notificationdeliveries' }),
+    logger: silentLogger,
+  }), /Required index/);
 });
 
 test('startup rejects PushInstallation partial, uniqueness, key-order, sparse, and TTL drift', async () => {
@@ -85,6 +113,7 @@ test('startup rejects PushInstallation partial, uniqueness, key-order, sparse, a
     (indexes) => { indexes[2].key = { status: 1, recipientId: 1, sessionId: 1 }; },
     (indexes) => { indexes[0].sparse = true; },
     (indexes) => { indexes[2].expireAfterSeconds = 60; },
+    (indexes) => { indexes[3].key = { provider: 1, recipientId: 1, status: 1, expoPushToken: 1, _id: 1 }; },
   ];
   for (const mutate of mutations) {
     const indexes = validPushInstallationIndexes();

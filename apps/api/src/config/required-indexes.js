@@ -2,21 +2,22 @@ const User = require('../modules/users/user.model');
 const ModeratorApplication = require('../modules/moderator-applications/moderator-application.model');
 const Notification = require('../modules/notifications/notification.model');
 const PushInstallation = require('../modules/push-installations/push-installation.model');
+const NotificationDelivery = require('../modules/notifications/notification-delivery.model');
 
 /**
  * Read-only startup verification of the security-relevant database indexes the
  * API refuses to run without.
  *
  * Scope of the guarantee, stated precisely: THIS MODULE never creates, drops,
- * repairs, or rebuilds the required auth-identity index. It only reads the live
- * index catalogue and refuses to start when the shape the application's
- * cross-document uniqueness guarantee depends on is missing or has drifted.
- * `scripts/migrate-auth-identities.js` remains the sole creator of
- * `uniq_auth_identity_provider_subject`, and the User schema deliberately does
+ * repairs, or rebuilds required indexes. It only reads the live index
+ * catalogue and refuses to start when a required index is missing or drifted.
+ * `scripts/migrate-auth-identities.js` owns auth data normalization; the
+ * guarded NOTIF3 startup-index migration provisions the required auth index
+ * without applying user-document changes. The User schema deliberately does
  * not declare it (locked by the "the User schema does not declare the
  * migration-owned auth identity index" test in test/user-model.test.js), so
  * Mongoose's index synchronisation never builds it either. Operators create it
- * by running the migration.
+ * through the target-appropriate guarded migration.
  *
  * This is NOT a claim that application startup performs no index creation at
  * all: Mongoose's default autoIndex behaviour still manages the other,
@@ -109,7 +110,7 @@ const NOTIFICATION_REQUIRED_INDEXES = Object.freeze([
   }),
 ]);
 
-const PUSH_INSTALLATION_REQUIRED_INDEXES = Object.freeze([
+const PUSH_INSTALLATION_V2_REQUIRED_INDEXES = Object.freeze([
   Object.freeze({
     name: 'uniq_push_installation_id',
     key: Object.freeze([Object.freeze(['installationId', 1])]),
@@ -134,6 +135,51 @@ const PUSH_INSTALLATION_REQUIRED_INDEXES = Object.freeze([
     unique: false,
     partialFilterExpression: null,
     expireAfterSeconds: null,
+  }),
+]);
+
+const PUSH_INSTALLATION_V3_CENSUS_INDEXES = Object.freeze([
+  Object.freeze({
+    name: 'push_installation_recipient_token_census',
+    key: Object.freeze([
+      Object.freeze(['recipientId', 1]),
+      Object.freeze(['provider', 1]),
+      Object.freeze(['status', 1]),
+      Object.freeze(['expoPushToken', 1]),
+      Object.freeze(['_id', 1]),
+    ]),
+    unique: false,
+    partialFilterExpression: null,
+    expireAfterSeconds: null,
+  }),
+]);
+
+// Startup verifies both the long-lived NOTIF2 indexes and the separately
+// migration-owned NOTIF3 census index. The v2 migration imports only its own
+// frozen three-index set; v3 alone creates the census index.
+const PUSH_INSTALLATION_REQUIRED_INDEXES = Object.freeze([
+  ...PUSH_INSTALLATION_V2_REQUIRED_INDEXES,
+  ...PUSH_INSTALLATION_V3_CENSUS_INDEXES,
+]);
+
+const NOTIFICATION_DELIVERY_REQUIRED_INDEXES = Object.freeze([
+  Object.freeze({
+    name: 'uniq_notification_delivery_notification',
+    key: Object.freeze([Object.freeze(['notificationId', 1])]),
+    unique: true, partialFilterExpression: null, expireAfterSeconds: null,
+  }),
+  Object.freeze({
+    name: 'notification_delivery_due',
+    key: Object.freeze([
+      Object.freeze(['status', 1]), Object.freeze(['nextAttemptAt', 1]),
+      Object.freeze(['leaseUntil', 1]), Object.freeze(['_id', 1]),
+    ]),
+    unique: false, partialFilterExpression: null, expireAfterSeconds: null,
+  }),
+  Object.freeze({
+    name: 'notification_delivery_expiry_ttl',
+    key: Object.freeze([Object.freeze(['expiresAt', 1])]),
+    unique: false, partialFilterExpression: null, expireAfterSeconds: 0,
   }),
 ]);
 
@@ -167,7 +213,7 @@ function indexVerificationError(collectionName, name, reason) {
   if (collectionName === ModeratorApplication.collection.collectionName) {
     return new Error(
       `Required index "${name}" on collection "${collectionName}" ${reason}. ` +
-        'Provision the schema-declared ModeratorApplication indexes before restarting. ' +
+        'For NOTIF3 QA, run the guarded "npm run migrate:notif3-startup-indexes" migration. ' +
         'This verifier never creates, repairs, or drops indexes.'
     );
   }
@@ -181,16 +227,23 @@ function indexVerificationError(collectionName, name, reason) {
   if (collectionName === PushInstallation.collection.collectionName) {
     return new Error(
       `Required index "${name}" on collection "${collectionName}" ${reason}. ` +
-        'Run "npm run migrate:notifications-v2" and then the explicit --apply form ' +
+        'Run the guarded notifications-v3 migration for the recipient token census index, or ' +
+        'notifications-v2 for earlier installation indexes, with approved isolated --apply ' +
         'against an approved isolated non-production database. This verifier never creates, repairs, or drops indexes.'
+    );
+  }
+  if (collectionName === NotificationDelivery.collection.collectionName) {
+    return new Error(
+      `Required index "${name}" on collection "${collectionName}" ${reason}. ` +
+        'Run the guarded notifications-v3 migration against an approved isolated database. ' +
+        'This verifier never creates, repairs, or drops indexes.'
     );
   }
   return new Error(
     `Required index "${name}" on collection "${collectionName}" ${reason}. ` +
-      'Run "npm run migrate:auth-identities" (dry run) and then ' +
-      '"npm run migrate:auth-identities -- --apply" from apps/api. ' +
-      'This check never creates or repairs the auth-identity index — the ' +
-      'migration is its only creator.'
+      'For NOTIF3 QA, run the guarded "npm run migrate:notif3-startup-indexes" migration. ' +
+      'The auth-identity data migration retains its existing ownership. ' +
+      'This check never creates or repairs indexes.'
   );
 }
 
@@ -298,6 +351,9 @@ async function verifyRequiredIndexes(options = {}) {
   const pushInstallationCollection =
     options.pushInstallationCollection ??
     (Object.hasOwn(options, 'collection') ? null : PushInstallation.collection);
+  const notificationDeliveryCollection =
+    options.notificationDeliveryCollection ??
+    (Object.hasOwn(options, 'collection') ? null : NotificationDelivery.collection);
 
   let verified = await verifyCollectionIndexes(collection, REQUIRED_INDEXES);
   if (moderatorApplicationCollection) {
@@ -315,9 +371,14 @@ async function verifyRequiredIndexes(options = {}) {
       PUSH_INSTALLATION_REQUIRED_INDEXES
     );
   }
+  if (notificationDeliveryCollection) {
+    verified += await verifyCollectionIndexes(
+      notificationDeliveryCollection, NOTIFICATION_DELIVERY_REQUIRED_INDEXES
+    );
+  }
 
   logger.log(
-    moderatorApplicationCollection || notificationCollection || pushInstallationCollection
+    moderatorApplicationCollection || notificationCollection || pushInstallationCollection || notificationDeliveryCollection
       ? `[database] verified ${verified} required index(es) across security-critical collections`
       : `[database] verified ${verified} required index(es) on "${collection.collectionName}"`
   );
@@ -327,7 +388,10 @@ module.exports = {
   REQUIRED_INDEXES,
   MODERATOR_APPLICATION_REQUIRED_INDEXES,
   NOTIFICATION_REQUIRED_INDEXES,
+  PUSH_INSTALLATION_V2_REQUIRED_INDEXES,
+  PUSH_INSTALLATION_V3_CENSUS_INDEXES,
   PUSH_INSTALLATION_REQUIRED_INDEXES,
+  NOTIFICATION_DELIVERY_REQUIRED_INDEXES,
   verifyCollectionIndexes,
   verifyRequiredIndexes,
 };

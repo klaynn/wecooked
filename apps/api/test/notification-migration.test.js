@@ -4,13 +4,17 @@ process.env.JWT_ACCESS_SECRET = 'notification-migration-secret-at-least-32-chars
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const mongoose = require('mongoose');
 
 const {
   analyzePreference,
   observedPredicate,
   migrateCollections,
+  provisionNotificationIndexes,
   parseCommandFlags,
   assertCommandTarget,
+  migrationConnectionOptions,
+  connectMigrationDatabase,
   runMigrationCommand,
 } = require('../scripts/migrate-notifications-v1');
 const { NOTIFICATION_REQUIRED_INDEXES } = require('../src/config/required-indexes');
@@ -18,6 +22,34 @@ const { NOTIFICATION_REQUIRED_INDEXES } = require('../src/config/required-indexe
 const ID_A = '507f1f77bcf86cd799439001';
 const ID_B = '507f1f77bcf86cd799439002';
 const silentLogger = { log() {} };
+
+test('v1 migration freezes automatic schema creation before models and connection', async () => {
+  assert.equal(mongoose.get('autoIndex'), false);
+  assert.equal(mongoose.get('autoCreate'), false);
+  assert.deepEqual(migrationConnectionOptions('test'), {
+    autoIndex: false,
+    autoCreate: false,
+  });
+
+  const originalConnect = mongoose.connect;
+  const originalLog = console.log;
+  let captured;
+  mongoose.connect = async (uri, options) => {
+    captured = { uri, options };
+    return mongoose.connection;
+  };
+  console.log = () => {};
+  try {
+    await connectMigrationDatabase('mongodb://127.0.0.1/wecooked_notif1_test', 'test');
+  } finally {
+    mongoose.connect = originalConnect;
+    console.log = originalLog;
+  }
+  assert.deepEqual(captured, {
+    uri: 'mongodb://127.0.0.1/wecooked_notif1_test',
+    options: { autoIndex: false, autoCreate: false },
+  });
+});
 
 function canonical(push = true) {
   return { enabled: push, push, email: true, suggestions: true, digest: false, reminders: true };
@@ -207,12 +239,56 @@ test('lost predicate is accepted only when reread proves exact canonical target 
 });
 
 test('CLI flags are exact and acknowledgement alone remains dry-run', () => {
-  assert.deepEqual(parseCommandFlags([]), { apply: false, allowSharedDev: false });
-  assert.deepEqual(parseCommandFlags(['--apply']), { apply: true, allowSharedDev: false });
-  assert.deepEqual(parseCommandFlags(['--allow-shared-dev']), { apply: false, allowSharedDev: true });
-  assert.deepEqual(parseCommandFlags(['--allow-shared-dev', '--apply']), { apply: true, allowSharedDev: true });
+  assert.deepEqual(parseCommandFlags([]), { apply: false, allowSharedDev: false, indexesOnly: false });
+  assert.deepEqual(parseCommandFlags(['--apply']), { apply: true, allowSharedDev: false, indexesOnly: false });
+  assert.deepEqual(parseCommandFlags(['--allow-shared-dev']), { apply: false, allowSharedDev: true, indexesOnly: false });
+  assert.deepEqual(parseCommandFlags(['--allow-shared-dev', '--apply']), { apply: true, allowSharedDev: true, indexesOnly: false });
+  assert.deepEqual(parseCommandFlags(['--indexes-only']), { apply: false, allowSharedDev: false, indexesOnly: true });
   assert.throws(() => parseCommandFlags(['--force']));
   assert.throws(() => parseCommandFlags(['--apply', '--apply']));
+});
+
+test('NOTIF3 v1 index-only target is exact and dry-run is read-only', async () => {
+  const target = { nodeEnv: 'test', mongodbUri: 'mongodb://x/wecooked_notif3_test' };
+  assert.doesNotThrow(() => assertCommandTarget(target, { apply: true, indexesOnly: true }));
+  assert.throws(() => assertCommandTarget(target, { apply: true }), /NOTIF3 v1 apply requires/);
+  assert.throws(() => assertCommandTarget({ ...target, nodeEnv: 'development' }, { apply: true, indexesOnly: true }), /NODE_ENV=test/);
+
+  const notifications = notificationCollection([]);
+  const report = await runMigrationCommand({
+    argv: ['--indexes-only'],
+    loadEnvironment: () => target,
+    connect: async () => {},
+    disconnect: async () => {},
+    getCollections: () => ({ notificationCollection: notifications }),
+    logger: silentLogger,
+  });
+  assert.equal(report.mode, 'dry-run');
+  assert.equal(report.missing.length, NOTIFICATION_REQUIRED_INDEXES.length);
+  assert.equal(notifications.calls.creates.length, 0);
+});
+
+test('NOTIF3 v1 index apply requires its exact external approval before connecting', async () => {
+  let connected = false;
+  await assert.rejects(() => runMigrationCommand({
+    argv: ['--indexes-only', '--apply'],
+    loadEnvironment: () => ({ nodeEnv: 'test', mongodbUri: 'mongodb://x/wecooked_notif3_test' }),
+    getApproval: async () => { throw new Error('NOTIF3_EXTERNAL_APPROVAL_REQUIRED'); },
+    connect: async () => { connected = true; },
+  }), /NOTIF3_EXTERNAL_APPROVAL_REQUIRED/);
+  assert.equal(connected, false);
+});
+
+test('v1 index-only provisioning is idempotent and exact', async () => {
+  const notifications = notificationCollection([]);
+  const dryRun = await provisionNotificationIndexes({ notificationCollection: notifications, logger: silentLogger });
+  assert.equal(dryRun.created.length, 0);
+  assert.equal(notifications.calls.creates.length, 0);
+  const applied = await provisionNotificationIndexes({ notificationCollection: notifications, apply: true, logger: silentLogger });
+  assert.equal(applied.created.length, NOTIFICATION_REQUIRED_INDEXES.length);
+  const rerun = await provisionNotificationIndexes({ notificationCollection: notifications, apply: true, logger: silentLogger });
+  assert.equal(rerun.created.length, 0);
+  assert.equal(rerun.exact, NOTIFICATION_REQUIRED_INDEXES.length);
 });
 
 test('default apply rejects wecooked-dev while explicit shared-dev acknowledgement applies', async () => {

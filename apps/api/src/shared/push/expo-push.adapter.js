@@ -7,12 +7,13 @@ const SEND_BATCH_SIZE = 100;
 const RECEIPT_BATCH_SIZE = 300;
 const MAX_TARGETS = 500;
 
-function providerError(code, message = 'Expo Push Service response was unavailable.') {
-  return Object.assign(new Error(message), { code });
+function providerError(code, message = 'Expo Push Service response was unavailable.', retryable = false) {
+  return Object.assign(new Error(message), { code, retryable });
 }
 
 function assertJsonResponse(response) {
-  if (!response?.ok) throw providerError('EXPO_PUSH_HTTP_ERROR');
+  if (!response?.ok) throw providerError('EXPO_PUSH_HTTP_ERROR', undefined,
+    response?.status === 429 || response?.status >= 500 && response?.status <= 599);
   const contentType = response.headers?.get?.('content-type') || '';
   if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
     throw providerError('EXPO_PUSH_MALFORMED_RESPONSE');
@@ -55,7 +56,7 @@ function parseTicket(ticket) {
   throw providerError('EXPO_PUSH_MALFORMED_RESPONSE');
 }
 
-async function requestJson(url, body, { fetchImpl, accessToken }) {
+async function requestJson(url, body, { fetchImpl, accessToken, timeoutMS }) {
   let response;
   try {
     response = await fetchImpl(url, {
@@ -66,9 +67,10 @@ async function requestJson(url, body, { fetchImpl, accessToken }) {
         Authorization: `Bearer ${accessToken}`,
       },
       body: JSON.stringify(body),
+      ...(timeoutMS ? { signal: AbortSignal.timeout(timeoutMS) } : {}),
     });
   } catch {
-    throw providerError('EXPO_PUSH_REQUEST_FAILED');
+    throw providerError('EXPO_PUSH_REQUEST_FAILED', undefined, true);
   }
   assertJsonResponse(response);
   try {
@@ -76,6 +78,40 @@ async function requestJson(url, body, { fetchImpl, accessToken }) {
   } catch {
     throw providerError('EXPO_PUSH_MALFORMED_RESPONSE');
   }
+}
+
+// NOTIF3's private handoff: exactly one batch, no cleanup before the caller
+// durably records the complete response. The old NOTIF2 entry point remains.
+async function sendDeliveryBatch(notification, targets, options = {}) {
+  const accessToken = options.accessToken ?? loadEnv().expoPushAccessToken;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const notificationId = String(notification?._id || '');
+  const title = notification?.content?.title;
+  const body = notification?.content?.body;
+  if (!accessToken) throw providerError('EXPO_PUSH_UNAVAILABLE');
+  if (typeof fetchImpl !== 'function' || !Array.isArray(targets)
+    || targets.length < 1 || targets.length > SEND_BATCH_SIZE
+    || !/^[0-9a-f]{24}$/.test(notificationId)
+    || !boundedString(title, 1, 120) || title.trim() !== title
+    || !boundedString(body, 1, 500) || body.trim() !== body
+    || targets.some((target) => !exactKeys(target, ['token', 'platform'])
+      || !validToken(target.token) || !['ios', 'android'].includes(target.platform))
+    || new Set(targets.map((target) => target.token)).size !== targets.length) {
+    throw providerError('EXPO_PUSH_INPUT_INVALID');
+  }
+  const messages = targets.map(({ token }) => ({
+    to: token, title, body,
+    data: { version: 1, kind: 'notification', notificationId },
+  }));
+  const payload = await requestJson(SEND_URL, messages, {
+    fetchImpl, accessToken, timeoutMS: options.timeoutMS,
+  });
+  if (!exactKeys(payload, ['data']) || !Array.isArray(payload.data)
+    || payload.data.length !== messages.length) {
+    throw providerError('EXPO_PUSH_MALFORMED_RESPONSE');
+  }
+  const parsed = payload.data.map(parseTicket);
+  return parsed.map((item, index) => ({ token: targets[index].token, ...item }));
 }
 
 async function sendNotification(notification, targets, options = {}) {
@@ -167,4 +203,33 @@ async function getReceipts(probes, options = {}) {
   return results;
 }
 
-module.exports = { SEND_URL, RECEIPTS_URL, SEND_BATCH_SIZE, RECEIPT_BATCH_SIZE, MAX_TARGETS, sendNotification, getReceipts };
+// Private NOTIF3 lookup. The entire response is checked before any result is
+// returned; cleanup belongs to the durable delivery processor, after its save.
+async function getDeliveryReceipts(probes, options = {}) {
+  const accessToken = options.accessToken ?? loadEnv().expoPushAccessToken;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  if (!accessToken) throw providerError('EXPO_PUSH_UNAVAILABLE');
+  if (!Array.isArray(probes) || probes.length < 1 || probes.length > RECEIPT_BATCH_SIZE
+    || probes.some((probe) => !exactKeys(probe, ['id', 'token'])
+      || !boundedString(probe.id, 1, 255) || !validToken(probe.token))
+    || new Set(probes.map(({ id }) => id)).size !== probes.length) {
+    throw providerError('EXPO_PUSH_INPUT_INVALID');
+  }
+  const payload = await requestJson(RECEIPTS_URL, { ids: probes.map(({ id }) => id) },
+    { fetchImpl, accessToken, timeoutMS: options.timeoutMS });
+  if (!exactKeys(payload, ['data']) || !payload.data || typeof payload.data !== 'object'
+    || Array.isArray(payload.data)) throw providerError('EXPO_PUSH_MALFORMED_RESPONSE');
+  const requested = new Set(probes.map(({ id }) => id));
+  if (Object.keys(payload.data).some((id) => !requested.has(id))) {
+    throw providerError('EXPO_PUSH_MALFORMED_RESPONSE');
+  }
+  return probes.map((probe) => {
+    const parsed = Object.hasOwn(payload.data, probe.id)
+      ? parseReceipt(payload.data[probe.id]) : { status: 'pending' };
+    return { id: probe.id, token: probe.token,
+      ...parsed, status: parsed.status === 'delivered' ? 'receiptOk' : parsed.status };
+  });
+}
+
+module.exports = { SEND_URL, RECEIPTS_URL, SEND_BATCH_SIZE, RECEIPT_BATCH_SIZE, MAX_TARGETS,
+  sendNotification, sendDeliveryBatch, getReceipts, getDeliveryReceipts };

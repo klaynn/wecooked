@@ -4,6 +4,11 @@ const communityLikeRepository = require('./community-like.repository');
 const communityCommentRepository = require('./community-comment.repository');
 const communityFollowRepository = require('./community-follow.repository');
 const communityBookmarkRepository = require('./community-bookmark.repository');
+const User = require('../users/user.model');
+const notificationRepository = require('../notifications/notification.repository');
+const deliveryRepository = require('../notifications/notification-delivery.repository');
+const deliveryService = require('../notifications/notification-delivery.service');
+const { markFollowCommitted } = require('../notifications/notification-delivery.pump');
 const recipeService = require('../recipes/recipe.service');
 const userService = require('../users/user.service');
 const { AppError } = require('../../shared/errors/app-error');
@@ -169,17 +174,126 @@ async function followUser(followerId, followedUserId) {
   const follower = canonicalId(followerId);
   const target = canonicalId(followedUserId);
   if (follower === target) throw selfFollowError();
-  if (!await userService.getUserById(target)) throw followTargetNotFoundError();
+  const deadline = Date.now() + 5000;
+  const remainingBudgetMs = () => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      throw new AppError('Follow producer timed out.', {
+        statusCode: 503, code: 'COMMUNITY_FOLLOW_PRODUCER_TIMEOUT',
+      });
+    }
+    return Math.min(1500, remaining);
+  };
+  const sourceFollowId = new mongoose.Types.ObjectId();
+  const session = await mongoose.startSession({ defaultTimeoutMS: remainingBudgetMs() });
   try {
-    await communityFollowRepository.createFollow({ followerId: follower, followedUserId: target });
-  } catch (error) {
-    if (!error || error.code !== DUPLICATE_KEY_ERROR_CODE) throw error;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      let commitStarted = false;
+      try {
+        session.startTransaction({
+          readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' },
+          maxCommitTimeMS: Math.min(2000, remainingBudgetMs()),
+        });
+        const readTime = remainingBudgetMs();
+        const recipient = await User.findOne({
+          _id: target, status: 'active', deactivatedAt: null,
+        }).session(session).setOptions({ maxTimeMS: readTime, timeoutMS: readTime });
+        remainingBudgetMs();
+        if (!recipient) throw followTargetNotFoundError();
+
+        const existing = await communityFollowRepository.findPair(follower, target, session, remainingBudgetMs);
+        remainingBudgetMs();
+        if (existing) {
+          remainingBudgetMs();
+          const commitTime = remainingBudgetMs();
+          commitStarted = true;
+          await session.commitTransaction({ timeoutMS: commitTime });
+          return { following: true };
+        }
+        const follow = await communityFollowRepository.createFollow({
+          _id: sourceFollowId, followerId: follower, followedUserId: target,
+        }, session, remainingBudgetMs);
+        remainingBudgetMs();
+        if (String(follow?._id) !== String(sourceFollowId)
+          || String(follow?.followerId) !== follower
+          || String(follow?.followedUserId) !== target
+          || String(recipient._id) !== String(follow.followedUserId)) {
+          throw new AppError('Follow recipient lineage is inconsistent.', {
+            statusCode: 503, code: 'COMMUNITY_FOLLOW_LINEAGE_INVALID',
+          });
+        }
+        await deliveryService.createForFollow({
+          sourceFollowId: follow._id, followerId: follow.followerId,
+          recipientId: follow.followedUserId,
+          recipient, session, now: new Date(), deadline, remaining: remainingBudgetMs,
+        });
+        remainingBudgetMs();
+        const commitTime = remainingBudgetMs();
+        commitStarted = true;
+        await session.commitTransaction({ timeoutMS: commitTime });
+        markFollowCommitted();
+        return { following: true };
+      } catch (error) {
+        if (commitStarted || error?.hasErrorLabel?.('UnknownTransactionCommitResult')) {
+          try {
+            // Reconciliation may outlive the producer budget: a commit that
+            // reached Mongo cannot safely be described as rolled back.
+            const [follow, inbox] = await Promise.all([
+              communityFollowRepository.findById(sourceFollowId, 1000),
+              notificationRepository.findByEventKey(target, `communityFollow:${sourceFollowId}`, 1000),
+            ]);
+            const delivery = inbox ? await deliveryRepository.findByNotificationId(inbox._id, 1000) : null;
+            if (follow && inbox && delivery
+              && String(follow.followerId) === follower
+              && String(follow.followedUserId) === target
+              && String(inbox.recipientId) === target
+              && String(delivery.recipientId) === target
+              && String(delivery.followerId) === follower
+              && String(delivery.sourceFollowId) === String(sourceFollowId)) {
+              markFollowCommitted();
+              return { following: true };
+            }
+          } catch (_) {
+            // A failed read cannot establish a rollback after commit started.
+          }
+          throw new AppError('Follow outcome could not be confirmed.', {
+            statusCode: 503, code: 'COMMUNITY_FOLLOW_COMMIT_UNCONFIRMED',
+          });
+        }
+        if (session.inTransaction()) {
+          try {
+            await session.abortTransaction({ timeoutMS: Math.max(1, Math.min(1000, deadline - Date.now())) });
+          } catch (_) {
+            throw new AppError('Follow abort outcome could not be confirmed.', {
+              statusCode: 503, code: 'COMMUNITY_FOLLOW_ABORT_UNCONFIRMED',
+            });
+          }
+        }
+        if (Date.now() >= deadline) remainingBudgetMs();
+        if (isExactFollowDuplicate(error)) {
+          const current = await communityFollowRepository.findPair(follower, target, null, remainingBudgetMs);
+          if (current) return { following: true };
+        }
+        if (error?.hasErrorLabel?.('TransientTransactionError') && attempt < 2) continue;
+        throw error;
+      }
+    }
+    throw new AppError('Follow could not be completed.', { statusCode: 503, code: 'COMMUNITY_FOLLOW_RETRY_EXHAUSTED' });
+  } finally {
+    try {
+      await session.endSession({ timeoutMS: Math.max(1, Math.min(1000, deadline - Date.now())) });
+    } catch (_) {
+      // Cleanup timeout cannot change a previously confirmed commit or the
+      // explicit unconfirmed outcome reported by the transaction path.
+    }
   }
-  if (!await userService.getUserById(target)) {
-    await communityFollowRepository.deleteFollow(follower, target);
-    throw followTargetNotFoundError();
-  }
-  return { following: true };
+}
+
+function isExactFollowDuplicate(error) {
+  return error?.code === DUPLICATE_KEY_ERROR_CODE
+    && Object.keys(error.keyPattern || {}).join(',') === 'followerId,followedUserId'
+    && error.keyPattern.followerId === 1
+    && error.keyPattern.followedUserId === 1;
 }
 
 async function unfollowUser(followerId, followedUserId) {

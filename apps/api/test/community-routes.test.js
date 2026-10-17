@@ -18,6 +18,8 @@ const communityLikeRepository = require('../src/modules/community/community-like
 const communityCommentRepository = require('../src/modules/community/community-comment.repository');
 const communityFollowRepository = require('../src/modules/community/community-follow.repository');
 const communityBookmarkRepository = require('../src/modules/community/community-bookmark.repository');
+const communityService = require('../src/modules/community/community.service');
+const { AppError } = require('../src/shared/errors/app-error');
 const { signAccessToken } = require('../src/shared/security/access-token');
 
 const app = createApp();
@@ -536,22 +538,15 @@ test('feed validates page/limit and rejects client-controlled query fields', asy
 
 test('follow routes derive the actor, are idempotent, and return authoritative Booleans', async (t) => {
   const auth = mockAuthDirectory(t);
-  const pairs = new Set();
-  const created = [];
-  t.mock.method(communityFollowRepository, 'createFollow', async (doc) => {
-    created.push(doc);
-    const key = `${doc.followerId}:${doc.followedUserId}`;
-    if (pairs.has(key)) {
-      const error = new Error('private duplicate detail');
-      error.code = 11000;
-      throw error;
-    }
-    pairs.add(key);
-    return doc;
+  const followCalls = [];
+  const unfollowCalls = [];
+  t.mock.method(communityService, 'followUser', async (...args) => {
+    followCalls.push(args.map(String));
+    return { following: true };
   });
-  t.mock.method(communityFollowRepository, 'deleteFollow', async (followerId, followedUserId) => {
-    pairs.delete(`${followerId}:${followedUserId}`);
-    return null;
+  t.mock.method(communityService, 'unfollowUser', async (...args) => {
+    unfollowCalls.push(args.map(String));
+    return { following: false };
   });
 
   const followed = await request(app).post(`/api/v1/community/users/${USER_B}/follow`)
@@ -567,8 +562,8 @@ test('follow routes derive the actor, are idempotent, and return authoritative B
   assert.deepEqual(repeated.body.data, { following: true });
   assert.deepEqual(unfollowed.body.data, { following: false });
   assert.deepEqual(repeatedDelete.body.data, { following: false });
-  assert.deepEqual(created[0], { followerId: USER_A, followedUserId: USER_B });
-  assert.equal(JSON.stringify(repeated.body).includes('private duplicate detail'), false);
+  assert.deepEqual(followCalls, [[USER_A, USER_B], [USER_A, USER_B]]);
+  assert.deepEqual(unfollowCalls, [[USER_A, USER_B], [USER_A, USER_B]]);
 });
 
 test('follow routes reject self, malformed ids, and every body/query field after authentication', async (t) => {
@@ -592,27 +587,20 @@ test('follow routes reject self, malformed ids, and every body/query field after
   }
 });
 
-test('follow returns one safe not-found result and cleans a relation when target deletion wins', async (t) => {
-  let targetReads = 0;
-  const auth = mockAuthDirectory(t, (id) => {
-    if (id !== USER_B) return undefined;
-    targetReads += 1;
-    return targetReads === 1 ? { _id: USER_B, status: 'active' } : null;
+test('follow route returns the safe target-not-found service result', async (t) => {
+  const auth = mockAuthDirectory(t);
+  t.mock.method(communityService, 'followUser', async (follower, target) => {
+    assert.equal(String(follower), USER_A);
+    assert.equal(String(target), POST_E);
+    throw new AppError('Community follow target not found.', {
+      statusCode: 404, code: 'COMMUNITY_FOLLOW_TARGET_NOT_FOUND',
+    });
   });
-  t.mock.method(communityFollowRepository, 'createFollow', async (doc) => doc);
-  let cleanup;
-  t.mock.method(communityFollowRepository, 'deleteFollow', async (...args) => { cleanup = args.map(String); });
 
   const missing = await request(app).post(`/api/v1/community/users/${POST_E}/follow`)
     .set('Authorization', auth[USER_A]);
   assert.equal(missing.status, 404);
   assert.equal(missing.body.error.code, 'COMMUNITY_FOLLOW_TARGET_NOT_FOUND');
-
-  const raced = await request(app).post(`/api/v1/community/users/${USER_B}/follow`)
-    .set('Authorization', auth[USER_A]);
-  assert.equal(raced.status, 404);
-  assert.equal(raced.body.error.code, 'COMMUNITY_FOLLOW_TARGET_NOT_FOUND');
-  assert.deepEqual(cleanup, [USER_A, USER_B]);
 });
 
 test('Following feed intersects existing targets, paginates exactly, and bulk-resolves follow metadata', async (t) => {

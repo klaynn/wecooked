@@ -240,3 +240,98 @@ test('receipt lookup rejects malformed and unexpected provider responses before 
   }
   assert.deepEqual(tokens, []);
 });
+
+test('NOTIF3 receipt lookup accepts omitted IDs, validates all present results and never cleans tokens', async (t) => {
+  const cleaned = [];
+  t.mock.method(service, 'unregisterExactToken', async (value) => cleaned.push(value));
+  const probes = [{ id: 'receipt-a', token: 'ExpoPushToken[one]' },
+    { id: 'receipt-b', token: 'ExpoPushToken[two]' }];
+  const options = { accessToken: 'secret', timeoutMS: 5000,
+    fetchImpl: async (_url, request) => {
+      assert.ok(request.signal);
+      return jsonResponse({ data: { 'receipt-a': { status: 'error',
+        message: 'gone', details: { error: 'DeviceNotRegistered' } } } });
+    } };
+  assert.deepEqual(await adapter.getDeliveryReceipts(probes, options), [
+    { ...probes[0], status: 'deviceNotRegistered' },
+    { ...probes[1], status: 'pending' },
+  ]);
+  assert.deepEqual(await adapter.getDeliveryReceipts([probes[0]], {
+    accessToken: 'secret', fetchImpl: async () => jsonResponse({ data: {
+      'receipt-a': { status: 'ok' },
+    } }),
+  }), [{ ...probes[0], status: 'receiptOk' }]);
+  assert.deepEqual(cleaned, []);
+  for (const data of [
+    { data: { 'receipt-a': { status: 'ok' }, unexpected: { status: 'ok' } } },
+    { data: { 'receipt-a': { status: 'bad' } } },
+    { errors: [{ code: 'unauthorized' }] },
+  ]) {
+    await assert.rejects(() => adapter.getDeliveryReceipts(probes, {
+      accessToken: 'secret', fetchImpl: async () => jsonResponse(data),
+    }), { code: 'EXPO_PUSH_MALFORMED_RESPONSE' });
+  }
+  assert.deepEqual(cleaned, []);
+});
+
+test('NOTIF3 receipt timeout is bounded and retryable', async () => {
+  await assert.rejects(adapter.getDeliveryReceipts([
+    { id: 'receipt-a', token: 'ExpoPushToken[one]' },
+  ], { accessToken: 'secret', timeoutMS: 15,
+    fetchImpl: async (_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    }),
+  }), (error) => error.code === 'EXPO_PUSH_REQUEST_FAILED' && error.retryable === true);
+});
+
+test('NOTIF3 sends one private batch, carries notification ID only and defers cleanup', async (t) => {
+  const cleaned = [];
+  t.mock.method(service, 'unregisterExactToken', async (value) => cleaned.push(value));
+  let request;
+  const privateFollowerId = '507f1f77bcf86cd799439001';
+  const results = await adapter.sendDeliveryBatch({ ...notification, followerId: privateFollowerId }, [
+    { token: 'ExpoPushToken[one]', platform: 'ios' },
+    { token: 'ExpoPushToken[two]', platform: 'android' },
+  ], { accessToken: 'secret', timeoutMS: 2500,
+    fetchImpl: async (_url, options) => {
+      request = options;
+      return jsonResponse({ data: [
+        { status: 'ok', id: 'ticket-1' },
+        { status: 'error', message: 'gone', details: { error: 'DeviceNotRegistered' } },
+      ] });
+    } });
+  assert.deepEqual(results, [
+    { token: 'ExpoPushToken[one]', status: 'accepted', receiptId: 'ticket-1' },
+    { token: 'ExpoPushToken[two]', status: 'deviceNotRegistered' },
+  ]);
+  assert.ok(request.signal instanceof AbortSignal);
+  assert.equal(request.body.includes(privateFollowerId), false);
+  assert.deepEqual(JSON.parse(request.body).map((item) => item.data), [
+    { version: 1, kind: 'notification', notificationId: notification._id },
+    { version: 1, kind: 'notification', notificationId: notification._id },
+  ]);
+  assert.deepEqual(cleaned, []);
+});
+
+test('NOTIF3 rejects malformed whole batch and classifies retryable transport errors', async () => {
+  const targets = [{ token: 'ExpoPushToken[one]', platform: 'ios' }];
+  await assert.rejects(adapter.sendDeliveryBatch(notification, targets, {
+    accessToken: 'secret', fetchImpl: async () => jsonResponse({ data: [] }),
+  }), { code: 'EXPO_PUSH_MALFORMED_RESPONSE' });
+  await assert.rejects(adapter.sendDeliveryBatch(notification, targets, {
+    accessToken: 'secret', fetchImpl: async () => ({ ok: false, status: 429 }),
+  }), (error) => error.code === 'EXPO_PUSH_HTTP_ERROR' && error.retryable === true);
+  await assert.rejects(adapter.sendDeliveryBatch(notification, targets, {
+    accessToken: 'secret', fetchImpl: async () => { throw new Error('offline'); },
+  }), (error) => error.code === 'EXPO_PUSH_REQUEST_FAILED' && error.retryable === true);
+});
+
+test('NOTIF3 provider timeout aborts a slow request and reports a retryable outcome', async () => {
+  const targets = [{ token: 'ExpoPushToken[one]', platform: 'ios' }];
+  await assert.rejects(adapter.sendDeliveryBatch(notification, targets, {
+    accessToken: 'secret', timeoutMS: 15,
+    fetchImpl: async (_url, options) => new Promise((resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    }),
+  }), (error) => error.code === 'EXPO_PUSH_REQUEST_FAILED' && error.retryable === true);
+});

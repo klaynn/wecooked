@@ -1,11 +1,40 @@
+const mongoose = require('mongoose');
+const { createInterface } = require('node:readline/promises');
+
+// Migration CLIs are separate processes. Freeze Mongoose's schema defaults
+// before requiring any model so inspection cannot trigger schema index builds
+// or collection creation.
+mongoose.set('autoIndex', false);
+mongoose.set('autoCreate', false);
+
 const { loadEnv } = require('../src/config/env');
-const { connectDatabase, disconnectDatabase } = require('../src/config/database');
+const { databaseConnectionOptions, disconnectDatabase } = require('../src/config/database');
+const notif3Migration = require('./migrate-notifications-v3');
 const User = require('../src/modules/users/user.model');
 const Notification = require('../src/modules/notifications/notification.model');
 const { NOTIFICATION_REQUIRED_INDEXES } = require('../src/config/required-indexes');
 
+const MIGRATION_CONNECTION_OPTIONS = Object.freeze({ autoIndex: false, autoCreate: false });
+
+function migrationConnectionOptions(nodeEnv) {
+  return { ...databaseConnectionOptions(nodeEnv), ...MIGRATION_CONNECTION_OPTIONS };
+}
+
+async function connectMigrationDatabase(uri, nodeEnv = 'development') {
+  await mongoose.connect(uri, migrationConnectionOptions(nodeEnv));
+  console.log(`[database] connected to MongoDB database "${mongoose.connection.name}"`);
+  return mongoose.connection;
+}
+
 const LEAVES = Object.freeze(['enabled', 'push', 'email', 'suggestions', 'digest', 'reminders']);
 const DEFAULTS = Object.freeze({ push: true, email: true, suggestions: true, digest: false, reminders: true });
+const NOTIF3_V1_INDEX_COLLECTIONS = Object.freeze(['notifications']);
+const NOTIF3_V1_APPROVAL = Object.freeze({
+  issueTitle: 'NOTIF3 v1 index migration authorization',
+  issueLabel: 'notif3-v1-index-migration-authorization',
+  approvalPrefix: 'NOTIF3_V1_INDEX_APPROVAL',
+  expectedCollections: NOTIF3_V1_INDEX_COLLECTIONS,
+});
 
 function own(value, key) {
   return Object.prototype.hasOwnProperty.call(value, key);
@@ -98,6 +127,43 @@ async function listIndexes(collection) {
     if (error?.code === 26 || error?.codeName === 'NamespaceNotFound') return [];
     throw error;
   }
+}
+
+async function provisionNotificationIndexes({ notificationCollection, apply = false, logger = console }) {
+  const indexes = await listIndexes(notificationCollection);
+  const initial = analyzeIndexes(indexes);
+  if (initial.blockers.length) {
+    throw Object.assign(new Error('Notification index preflight found drift.'), {
+      report: { blockers: initial.blockers },
+    });
+  }
+  const missing = initial.states.filter(({ exists }) => !exists).map(({ required }) => required);
+  const report = { mode: apply ? 'apply' : 'dry-run', exact: initial.states.length - missing.length,
+    missing: missing.map(({ name }) => name), created: [] };
+  if (!apply) {
+    logger.log(`[notifications-v1-indexes] ${JSON.stringify(report)}`);
+    return report;
+  }
+
+  for (const required of missing) {
+    await notificationCollection.createIndex(Object.fromEntries(required.key), {
+      name: required.name,
+      ...(required.unique ? { unique: true } : {}),
+      ...(required.partialFilterExpression ? { partialFilterExpression: required.partialFilterExpression } : {}),
+      ...(required.expireAfterSeconds !== null ? { expireAfterSeconds: required.expireAfterSeconds } : {}),
+    });
+    report.created.push(required.name);
+  }
+  const final = analyzeIndexes(await listIndexes(notificationCollection));
+  if (final.blockers.length || final.states.some(({ exists }) => !exists)) {
+    throw Object.assign(new Error('Notification index postcondition failed.'), {
+      report: { ...report, blockers: final.blockers },
+    });
+  }
+  report.exact = final.states.length;
+  report.missing = [];
+  logger.log(`[notifications-v1-indexes] ${JSON.stringify(report)}`);
+  return report;
 }
 
 async function preflight(userCollection, notificationCollection) {
@@ -220,13 +286,14 @@ async function migrateCollections({ userCollection, notificationCollection, appl
 }
 
 function parseCommandFlags(argv) {
-  const allowed = new Set(['--apply', '--allow-shared-dev']);
+  const allowed = new Set(['--apply', '--allow-shared-dev', '--indexes-only']);
   if (argv.some((argument) => !allowed.has(argument)) || new Set(argv).size !== argv.length) {
     throw new Error('Usage: npm run migrate:notifications-v1 -- [--apply] [--allow-shared-dev]');
   }
   return {
     apply: argv.includes('--apply'),
     allowSharedDev: argv.includes('--allow-shared-dev'),
+    indexesOnly: argv.includes('--indexes-only'),
   };
 }
 
@@ -235,7 +302,16 @@ function databaseName(uri) {
   return match ? decodeURIComponent(match[1]) : '';
 }
 
-function assertCommandTarget(env, { apply = false, allowSharedDev = false } = {}) {
+async function confirmNotif3V1IndexApply(approval) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('NOTIF3_OPERATOR_CONFIRMATION_REQUIRED');
+  const prompt = `APPLY NOTIF3 V1 INDEXES #${approval.issueNumber} ${approval.database}`;
+  const reader = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return (await reader.question(`Type exactly "${prompt}" to continue: `)) === prompt;
+  } finally { reader.close(); }
+}
+
+function assertCommandTarget(env, { apply = false, allowSharedDev = false, indexesOnly = false } = {}) {
   const name = databaseName(env.mongodbUri);
   const productionIdentity = /prod/i;
   const sharedIdentity = /(?:^|[-_])(?:prod|production|dev|development)(?:[-_]|$)/i;
@@ -252,6 +328,15 @@ function assertCommandTarget(env, { apply = false, allowSharedDev = false } = {}
   if (allowSharedDev && (env.nodeEnv !== 'development' || name !== 'wecooked-dev')) {
     throw new Error('Refusing shared-development acknowledgement outside exact development database wecooked-dev.');
   }
+  if (apply && name === 'wecooked_notif3_test') {
+    if (env.nodeEnv !== 'test' || !indexesOnly || allowSharedDev) {
+      throw new Error('NOTIF3 v1 apply requires --indexes-only, NODE_ENV=test, and separate approval.');
+    }
+    return;
+  }
+  if (indexesOnly && apply && !isolatedNotif1Test.test(name) && !allowSharedDev) {
+    throw new Error('Refusing notification index apply without an isolated non-production database binding.');
+  }
   if (!apply) return;
   if (allowSharedDev) return;
   if (sharedIdentity.test(name) || !isolatedNotif1Test.test(name)) {
@@ -262,21 +347,65 @@ function assertCommandTarget(env, { apply = false, allowSharedDev = false } = {}
 async function runMigrationCommand({
   argv = process.argv.slice(2),
   loadEnvironment = loadEnv,
-  connect = connectDatabase,
+  connect = connectMigrationDatabase,
   disconnect = disconnectDatabase,
   getCollections = () => ({
     userCollection: User.collection,
     notificationCollection: Notification.collection,
   }),
+  getApproval = () => notif3Migration.fetchGithubApproval(NOTIF3_V1_APPROVAL),
+  confirm = confirmNotif3V1IndexApply,
+  getAtlasCluster = notif3Migration.fetchAtlasCluster,
+  atlasAccessToken = process.env.NOTIF3_ATLAS_ADMIN_ACCESS_TOKEN,
+  connection = mongoose.connection,
   logger = console,
 } = {}) {
   const flags = parseCommandFlags(argv);
   const env = loadEnvironment();
   assertCommandTarget(env, flags);
+  const notif3Apply = flags.apply && flags.indexesOnly && databaseName(env.mongodbUri) === 'wecooked_notif3_test';
+  let approval;
+  let atlasIdentity;
+  if (notif3Apply) {
+    approval = await getApproval();
+    notif3Migration.assertApproval(approval, NOTIF3_V1_INDEX_COLLECTIONS);
+    if (approval.database !== 'wecooked_notif3_test') {
+      throw new Error('NOTIF3 v1 index approval does not bind the exact QA database.');
+    }
+    if (!atlasAccessToken) throw new Error('Atlas Admin API token required for apply verification.');
+    const evidence = await getAtlasCluster({
+      projectId: approval.projectId, deployment: approval.deployment, accessToken: atlasAccessToken,
+    });
+    atlasIdentity = notif3Migration.assertApprovedAtlasTarget(
+      env, approval, evidence, NOTIF3_V1_INDEX_COLLECTIONS
+    );
+    if (!(await confirm(approval))) throw new Error('NOTIF3_OPERATOR_CONFIRMATION_REQUIRED');
+  }
   let connected = false;
   try {
-    await connect(env.mongodbUri, env.nodeEnv);
+    const connectedDatabase = await connect(env.mongodbUri, env.nodeEnv);
     connected = true;
+    const { notificationCollection } = getCollections();
+    if (notif3Apply) {
+      const activeConnection = connectedDatabase || connection || mongoose.connection;
+      const [hello, status] = await Promise.all([
+        activeConnection.db.admin().command({ hello: 1 }),
+        activeConnection.db.admin().command({ connectionStatus: 1, showPrivileges: true }),
+      ]);
+      notif3Migration.assertConnectedIdentity(
+        activeConnection, approval, atlasIdentity, hello, status, NOTIF3_V1_INDEX_COLLECTIONS
+      );
+      notif3Migration.assertApproval(approval, NOTIF3_V1_INDEX_COLLECTIONS);
+      const currentApproval = await getApproval();
+      notif3Migration.assertApproval(currentApproval, NOTIF3_V1_INDEX_COLLECTIONS);
+      if (currentApproval.reference !== approval.reference
+        || currentApproval.approvalDigest !== approval.approvalDigest) {
+        throw new Error('NOTIF3_EXTERNAL_APPROVAL_REQUIRED');
+      }
+    }
+    if (flags.indexesOnly) {
+      return await provisionNotificationIndexes({ notificationCollection, apply: flags.apply, logger });
+    }
     return await migrateCollections({ ...getCollections(), apply: flags.apply, logger });
   } finally {
     if (connected) await disconnect();
@@ -300,8 +429,15 @@ module.exports = {
   analyzeIndexes,
   preflight,
   migrateCollections,
+  provisionNotificationIndexes,
   parseCommandFlags,
   databaseName,
   assertCommandTarget,
+  MIGRATION_CONNECTION_OPTIONS,
+  migrationConnectionOptions,
+  connectMigrationDatabase,
+  NOTIF3_V1_INDEX_COLLECTIONS,
+  NOTIF3_V1_APPROVAL,
+  confirmNotif3V1IndexApply,
   runMigrationCommand,
 };

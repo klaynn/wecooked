@@ -1,10 +1,18 @@
+const mongoose = require('mongoose');
 const { loadEnv } = require('./config/env');
-const { createApp } = require('./app');
+const { configureMongooseForEnvironment } = require('./config/mongoose-safety');
 const { connectDatabase, disconnectDatabase } = require('./config/database');
-const { verifyRequiredIndexes } = require('./config/required-indexes');
 
 async function start() {
   const env = loadEnv();
+
+  // Isolated NOTIF3 QA startup verifies explicitly provisioned indexes below.
+  // Disable schema automation for that exact test database before importing
+  // app models. Other API startup modes keep their existing behavior.
+  configureMongooseForEnvironment(mongoose, env);
+  const { createApp } = require('./app');
+  const { verifyRequiredIndexes } = require('./config/required-indexes');
+  const { deliveryPump } = require('./modules/notifications/notification-delivery.pump');
 
   await connectDatabase(env.mongodbUri, env.nodeEnv);
 
@@ -17,6 +25,7 @@ async function start() {
   const app = createApp();
   const server = app.listen(env.port, () => {
     console.log(`[server] listening on port ${env.port} (${env.nodeEnv})`);
+    deliveryPump.signal('startup');
   });
 
   let shuttingDown = false;
@@ -28,10 +37,22 @@ async function start() {
     shuttingDown = true;
     console.log(`[server] received ${signal}, shutting down...`);
 
-    server.close(async () => {
+    const drain = deliveryPump.stopAndDrain(22000);
+    const httpClosed = new Promise((resolve) => server.close(resolve));
+    try {
+      const drained = await drain;
+      if (!drained) console.warn('[notification-delivery] shutdown drain deadline reached');
+      let timer;
+      const closed = await Promise.race([httpClosed.then(() => true),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(false), 2000); })]);
+      clearTimeout(timer);
+      if (!closed) console.warn('[server] HTTP shutdown deadline reached');
       await disconnectDatabase();
       process.exit(0);
-    });
+    } catch (error) {
+      console.error('[server] shutdown failed:', error?.code || 'SHUTDOWN_FAILED');
+      process.exit(1);
+    }
   }
 
   process.on('SIGINT', () => shutdown('SIGINT'));
