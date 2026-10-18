@@ -4,16 +4,11 @@ export async function updateStaffName({ requestUpdate, refreshUser }, name) {
 }
 
 export async function completeStaffPasswordChange(
-  { requestChange, clearSession, signOutFirebase },
+  { requestChange, clearSession },
   { currentPassword, newPassword },
 ) {
   await requestChange(currentPassword, newPassword);
-  // The REST success means all backend sessions are already revoked. Clear the
-  // local session before doing any best-effort Firebase mirror cleanup.
+  // The REST success means all backend sessions are already revoked. Discard
+  // local credentials synchronously so the next action requires fresh sign-in.
   clearSession();
-  try {
-    await signOutFirebase();
-  } catch {
-    // Firebase is not credential authority and must not prevent re-login.
-  }
 }

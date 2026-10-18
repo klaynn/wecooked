@@ -58,6 +58,7 @@ test('Admin and Moderator navigation use role-appropriate visual groups', () => 
 
 test('role and existing account treatments remain explicit for both workspaces', () => {
   assert.match(appSource, /<div className="wc-role-label">Admin<\/div>/);
+  assert.doesNotMatch(appSource, /Delete admin account|DeleteAccountModal|confirmDeleteAccount|firebaseAccountAvailable/);
   assert.match(appSource, /<div className="wc-role-label">Moderator<\/div>/);
   assert.match(appSource, /className="wc-nav-item wc-signout-item" onClick=\{onSignOut\}/);
 });

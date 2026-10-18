@@ -6,10 +6,6 @@ import {
   Accessibility, ChevronDown, Carrot, ShieldAlert, Replace, ShieldCheck, UserCog, ScrollText,
 } from 'lucide-react';
 import { useCallback, useRef } from 'react';
-import { auth } from './firebase.js';
-import {
-  logIn, logOutUser, requestUserEmailChange, deleteCurrentAccount,
-} from './auth.js';
 import { useBackendAuth } from './backendAuth.js';
 import { listRecipes } from './recipeApi.js';
 import AnalyticsOverview, { loadAnalyticsOverview } from './AnalyticsOverview.jsx';
@@ -176,9 +172,7 @@ async function safeDelete(key, shared = false) {
 
 function WeCookedAdminApp() {
   // Backend local auth is the authoritative gate for this dashboard and for
-  // every WeCooked REST API call. Firebase auth is kept alongside it, best
-  // effort, only for the legacy email-change and delete-account surfaces that
-  // remain until SP2B.
+  // every WeCooked REST API call.
   const backend = useBackendAuth();
 
   const [tab, setTab] = useState('overview');
@@ -195,9 +189,7 @@ function WeCookedAdminApp() {
   const [recipeStats, setRecipeStats] = useState({ status: 'idle', total: 0, latest: [] });
   const [analyticsState, setAnalyticsState] = useState({ status: 'idle', data: null });
 
-  const [firebaseAccountEmail, setFirebaseAccountEmail] = useState('');
   const [authNotice, setAuthNotice] = useState('');
-  const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -262,15 +254,6 @@ function WeCookedAdminApp() {
     if (mode !== 'admin' && mode !== 'moderator') return;
     setTab((current) => getSafeNavigation(mode, current));
   }, [staffState.data?.mode]);
-
-  useEffect(() => {
-    // Keep only an availability flag for the SP2B email/delete compatibility
-    // surfaces. Displayed identity never derives from this observer.
-    const unsub = auth.onAuthStateChanged((user) => {
-      setFirebaseAccountEmail(user?.email || '');
-    });
-    return unsub;
-  }, []);
 
   useEffect(() => {
     // Recipe stats for the Overview tab, straight from the REST API — no
@@ -346,15 +329,6 @@ function WeCookedAdminApp() {
     // surfaces that message.
     setAuthNotice('');
     await backend.login(email, password);
-    // Best effort: mirror the sign-in to Firebase so the SP2B email-change and
-    // delete-account compatibility surfaces keep working for admins whose
-    // credentials also exist there. A failure here is expected for
-    // backend-only admins and must not block.
-    try {
-      await logIn(email, password);
-    } catch (err) {
-      console.warn('Firebase sign-in unavailable (account flows will be limited):', err?.code || err);
-    }
     return true;
   }
 
@@ -364,11 +338,6 @@ function WeCookedAdminApp() {
 
   async function signOut() {
     await backend.logout();
-    try {
-      await logOutUser();
-    } catch {
-      // No Firebase session to end — fine.
-    }
     setProfileMenuOpen(false);
     setApplicationNotice('');
     setStaffState({ status: 'idle', data: null, error: '' });
@@ -393,12 +362,6 @@ function WeCookedAdminApp() {
     refreshStaffState({ showLoading: false }).catch(() => {});
   }, [backend.refreshUser, refreshStaffState]);
 
-  async function deleteAccount(password) {
-    await deleteCurrentAccount(password);
-    setConfirmDeleteAccount(false);
-    setProfileMenuOpen(false);
-  }
-
   async function updateProfile({ name }) {
     return updateStaffName({
       requestUpdate: updateBackendName,
@@ -410,14 +373,9 @@ function WeCookedAdminApp() {
     await completeStaffPasswordChange({
       requestChange: changeBackendPassword,
       clearSession: backend.clearSession,
-      signOutFirebase: logOutUser,
     }, { currentPassword, newPassword });
     setSettingsOpen(false);
     setAuthNotice('Your password was updated. Sign in again with your new password.');
-  }
-
-  async function requestEmailChange(email) {
-    await requestUserEmailChange(email);
   }
 
   function updateDisplayPrefs(patch) {
@@ -426,11 +384,6 @@ function WeCookedAdminApp() {
 
   // The REST-hydrated backend user is the sole displayed Staff identity.
   const identity = backendStaffIdentity(backend.user);
-  const firebaseAccountAvailable = Boolean(
-    firebaseAccountEmail
-      && identity?.email
-      && firebaseAccountEmail.trim().toLowerCase() === identity.email.trim().toLowerCase(),
-  );
 
   const portalDestination = getPortalDestination(staffState.data?.mode);
   const catalogPolicy = getCatalogPolicy(staffState.data?.mode);
@@ -1155,11 +1108,6 @@ function WeCookedAdminApp() {
                 onOpenHelp={() => { setHelpOpen(true); setProfileMenuOpen(false); }}
                 onOpenDisplay={() => { setDisplayOpen(true); setProfileMenuOpen(false); }}
               />
-              {firebaseAccountAvailable && (
-                <button className="wc-reset-btn" onClick={() => setConfirmDeleteAccount(true)}>
-                  Delete admin account
-                </button>
-              )}
             </div>
           </aside>
 
@@ -1214,8 +1162,6 @@ function WeCookedAdminApp() {
               onClose={() => setSettingsOpen(false)}
               onUpdateProfile={updateProfile}
               onChangePassword={changePassword}
-              onRequestEmailChange={requestEmailChange}
-              firebaseAccountAvailable={firebaseAccountAvailable}
             />
           )}
           {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
@@ -1224,12 +1170,6 @@ function WeCookedAdminApp() {
               prefs={displayPrefs}
               onChange={updateDisplayPrefs}
               onClose={() => setDisplayOpen(false)}
-            />
-          )}
-          {confirmDeleteAccount && (
-            <DeleteAccountModal
-              onCancel={() => setConfirmDeleteAccount(false)}
-              onConfirm={deleteAccount}
             />
           )}
           {confirmLogout && (
@@ -1413,18 +1353,12 @@ function SettingsModal({
   onClose,
   onUpdateProfile,
   onChangePassword,
-  onRequestEmailChange,
-  firebaseAccountAvailable,
 }) {
   const [name, setName] = useState(account.name || '');
-  const [email, setEmail] = useState(account.email || '');
   const [profileFieldErrors, setProfileFieldErrors] = useState({});
   const [profileError, setProfileError] = useState('');
   const [profileSaved, setProfileSaved] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
-  const [emailError, setEmailError] = useState('');
-  const [emailRequested, setEmailRequested] = useState(false);
-  const [requestingEmail, setRequestingEmail] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -1453,29 +1387,6 @@ function SettingsModal({
       }
     } finally {
       setSavingProfile(false);
-    }
-  }
-
-  async function submitEmailChange(e) {
-    e.preventDefault();
-    setEmailError('');
-    setEmailRequested(false);
-    if (!email.trim()) {
-      setEmailError('Email is required.');
-      return;
-    }
-    if (email.trim().toLowerCase() === (account.email || '').toLowerCase()) {
-      setEmailError('Enter a different email address.');
-      return;
-    }
-    setRequestingEmail(true);
-    try {
-      await onRequestEmailChange(email);
-      setEmailRequested(true);
-    } catch (err) {
-      setEmailError(err && err.message ? err.message : String(err));
-    } finally {
-      setRequestingEmail(false);
     }
   }
 
@@ -1541,37 +1452,6 @@ function SettingsModal({
 
         <div className="wc-settings-divider" />
 
-        <h3 className="wc-settings-subhead">Change email</h3>
-        <p className="wc-auth-note" style={{ textAlign: 'left' }}>
-          Email changes remain on the legacy account service until SP2B. Your displayed and sign-in email remains the WeCooked backend email.
-        </p>
-        <form onSubmit={submitEmailChange}>
-          <div className="wc-field">
-            <label>Email</label>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => { setEmail(e.target.value); setEmailError(''); setEmailRequested(false); }}
-              required
-              disabled={!firebaseAccountAvailable}
-            />
-          </div>
-          {!firebaseAccountAvailable && (
-            <div className="wc-auth-note">Legacy email change is unavailable for this backend-only account.</div>
-          )}
-          {emailError && <div className="wc-auth-error"><AlertCircle size={14} /> {emailError}</div>}
-          {emailRequested && (
-            <div className="wc-settings-success"><Check size={14} /> Check the new inbox to confirm the legacy email change.</div>
-          )}
-          <div className="wc-modal-actions">
-            <button type="submit" className="wc-btn-secondary" disabled={requestingEmail || !firebaseAccountAvailable}>
-              {requestingEmail ? 'Sending…' : 'Request email change'}
-            </button>
-          </div>
-        </form>
-
-        <div className="wc-settings-divider" />
-
         <h3 className="wc-settings-subhead">Change password</h3>
         <form onSubmit={submitPassword}>
           <div className="wc-field">
@@ -1631,7 +1511,7 @@ function SettingsModal({
 const HELP_FAQS = [
   {
     q: 'Where is my data stored?',
-    a: 'Ingredients, substitutions, recipes, users, and staff applications live in the WeCooked backend (REST API + MongoDB). Firebase remains only for the legacy email-change/account-delete surfaces and their best-effort sign-in mirror; it does not determine Staff Portal access or displayed identity.',
+    a: 'Ingredients, substitutions, recipes, users, and staff applications live in the WeCooked backend (REST API + MongoDB). The backend also determines Staff Portal access and displayed identity.',
   },
   {
     q: 'How do I add another admin?',
@@ -1710,55 +1590,6 @@ function DisplayModal({ prefs, onChange, onClose }) {
 
         <div className="wc-modal-actions">
           <button type="button" className="wc-btn-primary" onClick={onClose}>Done</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function DeleteAccountModal({ onCancel, onConfirm }) {
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-
-  async function handleConfirm() {
-    if (!password) {
-      setError('Enter your password to confirm.');
-      return;
-    }
-    setSubmitting(true);
-    setError('');
-    try {
-      await onConfirm(password);
-    } catch (err) {
-      setError(err && err.message ? err.message : String(err));
-      setSubmitting(false);
-    }
-  }
-
-  return (
-    <div className="wc-modal-overlay" onClick={onCancel}>
-      <div className="wc-modal wc-modal-sm" onClick={(e) => e.stopPropagation()}>
-        <h2 className="wc-serif">Delete admin account?</h2>
-        <p className="wc-delete-desc">
-          This removes your admin access permanently. Recipes and user data stay intact, but this can’t be undone.
-        </p>
-        <div className="wc-auth-input-wrap">
-          <Lock size={15} />
-          <input
-            type="password"
-            placeholder="Confirm your password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoFocus
-          />
-        </div>
-        {error && <div className="wc-auth-error"><AlertCircle size={14} /> {error}</div>}
-        <div className="wc-modal-actions">
-          <button type="button" className="wc-btn-secondary" onClick={onCancel}>Cancel</button>
-          <button type="button" className="wc-btn-danger" onClick={handleConfirm} disabled={submitting}>
-            {submitting ? 'Deleting…' : 'Delete account'}
-          </button>
         </div>
       </div>
     </div>

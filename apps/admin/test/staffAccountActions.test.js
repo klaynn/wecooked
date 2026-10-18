@@ -19,23 +19,18 @@ test('name update waits for REST mutation then refetches authoritative backend u
   assert.deepEqual(user, { name: 'Updated Name' });
 });
 
-test('successful password change clears local auth before best-effort Firebase cleanup', async () => {
+test('successful REST password change clears local credentials before resolving', async () => {
   const calls = [];
   await completeStaffPasswordChange({
     requestChange: async (currentPassword, newPassword) => {
       calls.push(['request', currentPassword, newPassword]);
     },
     clearSession: () => { calls.push(['clear']); },
-    signOutFirebase: async () => {
-      calls.push(['firebase']);
-      throw new Error('mirror unavailable');
-    },
   }, { currentPassword: 'legacy password', newPassword: 'ValidPass1!' });
 
   assert.deepEqual(calls, [
     ['request', 'legacy password', 'ValidPass1!'],
     ['clear'],
-    ['firebase'],
   ]);
 });
 
@@ -45,9 +40,23 @@ test('failed password change preserves the current local session', async () => {
     completeStaffPasswordChange({
       requestChange: async () => { throw new Error('incorrect current password'); },
       clearSession: () => { cleared = true; },
-      signOutFirebase: async () => {},
     }, { currentPassword: 'wrong', newPassword: 'ValidPass1!' }),
     /incorrect current password/,
   );
   assert.equal(cleared, false);
+});
+
+test('a pending REST password change keeps credentials until the server confirms success', async () => {
+  let finishRequest;
+  let cleared = false;
+  const pendingRequest = new Promise((resolve) => { finishRequest = resolve; });
+  const completion = completeStaffPasswordChange({
+    requestChange: () => pendingRequest,
+    clearSession: () => { cleared = true; },
+  }, { currentPassword: 'current password', newPassword: 'ValidPass1!' });
+
+  assert.equal(cleared, false);
+  finishRequest();
+  await completion;
+  assert.equal(cleared, true);
 });
