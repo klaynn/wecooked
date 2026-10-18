@@ -15,6 +15,7 @@ import {
   validateStaffRegistration,
 } from './staffContracts.js';
 import { staffErrorMessage, staffFieldErrors } from './staffErrorMessage.js';
+import { cancelMfaChallenge, getPendingMfaChallenge } from './backendAuth.js';
 import staffSignInHero from './assets/auth/staff-sign-in-adobo.jpg';
 
 export function FieldErrors({ id, messages = [] }) {
@@ -154,8 +155,11 @@ function ModeratorApplicationFrame({ children }) {
   );
 }
 
-export function StaffPortalAuthScreen({ onSignIn, onRegisterAndApply, onForgotPassword, notice = '', initialMode = 'signin' }) {
+export function StaffPortalAuthScreen({ onSignIn, onVerifyMfa, onRegisterAndApply, onForgotPassword, notice = '', initialMode = 'signin' }) {
   const [mode, setMode] = useState(initialMode);
+  const [challenge, setChallenge] = useState(false);
+  const [mfaFactor, setMfaFactor] = useState('totp');
+  const [mfaCode, setMfaCode] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -203,7 +207,16 @@ export function StaffPortalAuthScreen({ onSignIn, onRegisterAndApply, onForgotPa
     setSubmitting(true);
     try {
       if (applying) await onRegisterAndApply(registrationPayload(values));
-      else await onSignIn(loginPayload(values));
+      else {
+        const outcome = await onSignIn(loginPayload(values));
+        if (outcome?.mfaRequired === true) {
+          setPassword('');
+          setShowPassword(false);
+          setMfaCode('');
+          setMfaFactor('totp');
+          setChallenge(true);
+        }
+      }
     } catch (requestError) {
       const apiFieldErrors = staffFieldErrors(
         requestError,
@@ -234,6 +247,83 @@ export function StaffPortalAuthScreen({ onSignIn, onRegisterAndApply, onForgotPa
     } finally {
       setResetting(false);
     }
+  }
+
+  function leaveChallenge(message = '') {
+    cancelMfaChallenge();
+    setChallenge(false);
+    setMfaCode('');
+    setError(message);
+  }
+
+  async function submitChallenge(event) {
+    event.preventDefault();
+    const code = mfaCode.trim();
+    if (!code) {
+      setError(mfaFactor === 'totp' ? 'Enter the 6-digit code from your authenticator app.' : 'Enter one of your recovery codes.');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    try {
+      await onVerifyMfa({ factor: mfaFactor, code });
+    } catch (requestError) {
+      setMfaCode('');
+      const stillPending = getPendingMfaChallenge();
+      if (!stillPending || stillPending.exhausted) {
+        leaveChallenge(staffErrorMessage(requestError, 'Sign in again to continue.'));
+      } else {
+        setError(staffErrorMessage(requestError, 'That code was not accepted. Try again.'));
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (challenge) {
+    const recovery = mfaFactor === 'recovery';
+    return (
+      <StaffSignInFrame>
+        <form onSubmit={submitChallenge} noValidate aria-busy={submitting}>
+          <p id="staff-mfa-help">
+            {recovery
+              ? 'Enter one of your one-time recovery codes. Each code works once.'
+              : 'Enter the 6-digit code from your authenticator app to finish signing in.'}
+          </p>
+          <div className="wc-auth-field">
+            <label htmlFor="staff-mfa-code">{recovery ? 'Recovery code' : 'Authentication code'} <span aria-hidden="true">*</span></label>
+            <div className="wc-auth-input-wrap">
+              <Lock size={15} />
+              <input
+                id="staff-mfa-code"
+                type={recovery ? 'password' : 'text'}
+                inputMode={recovery ? 'text' : 'numeric'}
+                autoComplete={recovery ? 'off' : 'one-time-code'}
+                autoCapitalize="none"
+                spellCheck={false}
+                maxLength={64}
+                value={mfaCode}
+                onChange={(changeEvent) => setMfaCode(changeEvent.target.value)}
+                aria-describedby="staff-mfa-help"
+                aria-invalid={Boolean(error)}
+                required
+              />
+            </div>
+          </div>
+          {error && <div className="wc-auth-error" role="alert"><AlertCircle size={14} /> {error}</div>}
+          <button type="submit" className="wc-btn-primary wc-auth-submit" disabled={submitting}>
+            {submitting ? 'Verifying…' : 'Verify'} <ArrowRight size={15} />
+          </button>
+        </form>
+        <div className="wc-auth-switch">
+          <button type="button" onClick={() => { setMfaFactor(recovery ? 'totp' : 'recovery'); setMfaCode(''); setError(''); }}>
+            {recovery ? 'Use authenticator code' : 'Use a recovery code'}
+          </button>
+          {' · '}
+          <button type="button" onClick={() => leaveChallenge()}>Cancel sign-in</button>
+        </div>
+      </StaffSignInFrame>
+    );
   }
 
   if (forgot) {

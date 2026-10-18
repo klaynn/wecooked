@@ -15,7 +15,7 @@
 //     auth-hardening task and is intentionally NOT implemented here.
 
 import { useCallback, useEffect, useState } from 'react';
-import { api, setAuthAdapter } from './apiClient.js';
+import { ApiError, api, setAuthAdapter } from './apiClient.js';
 import { registrationPayload } from './staffContracts.js';
 
 const REFRESH_STORAGE_KEY = 'wecooked.admin.refreshToken';
@@ -24,6 +24,18 @@ let accessToken = null;
 let refreshToken = null;
 let refreshInFlight = null;
 let sessionGeneration = 0;
+
+// MFA challenge (SEC2). The opaque challenge id lives only in this module's
+// memory: never in React state, storage or the URL. The server owns real expiry;
+// the local deadline is the contract's fixed 5-minute lifetime from receipt.
+const MFA_CHALLENGE_LIFETIME_MS = 5 * 60 * 1000;
+const MFA_MAX_PROOF_ATTEMPTS = 5;
+const MFA_TERMINAL_CODES = new Set([
+  'MFA_CHALLENGE_INVALID', 'MFA_CHALLENGE_EXPIRED', 'MFA_STATE_CHANGED', 'MFA_INVALID_REQUEST',
+  'MFA_COMMIT_UNKNOWN', 'AUTH_RESPONSE_INVALID', 'ACCOUNT_NOT_AUTHORIZED',
+]);
+let pendingMfa = null;
+let mfaVerifying = false;
 // Set by the active useBackendAuth() hook so a hard session failure (refresh
 // rejected) can flip the UI back to the sign-in screen.
 let onSessionExpired = null;
@@ -101,13 +113,86 @@ setAuthAdapter({
   refreshAccessToken: performRefresh,
 });
 
+// An enrolled account answers primary login with 202 { mfaRequired, challengeId,
+// expiresAt } and no credentials. Anything else is a normal session response.
+function acceptPrimaryLoginResponse(data) {
+  if (data?.mfaRequired === true) {
+    const serverExpiry = typeof data.expiresAt === 'string' ? Date.parse(data.expiresAt) : NaN;
+    if (typeof data.challengeId !== 'string' || !data.challengeId || data.challengeId.length > 194
+      || !Number.isFinite(serverExpiry)
+      || data.accessToken !== undefined || data.refreshToken !== undefined || data.user !== undefined) {
+      pendingMfa = null;
+      throw new ApiError('Authentication challenge is invalid.', { code: 'MFA_CHALLENGE_INVALID' });
+    }
+    clearTokens();
+    pendingMfa = {
+      challengeId: data.challengeId,
+      expiresAt: new Date(Date.now() + MFA_CHALLENGE_LIFETIME_MS).toISOString(),
+      invalidProofs: 0,
+    };
+    return { mfaRequired: true, expiresAt: pendingMfa.expiresAt };
+  }
+  pendingMfa = null;
+  setTokens(data);
+  return data.user;
+}
+
+export function getPendingMfaChallenge() {
+  return pendingMfa
+    ? { mfaRequired: true, expiresAt: pendingMfa.expiresAt, exhausted: pendingMfa.invalidProofs >= MFA_MAX_PROOF_ATTEMPTS }
+    : null;
+}
+
+export function cancelMfaChallenge() {
+  pendingMfa = null;
+  mfaVerifying = false;
+}
+
+export async function verifyMfaChallenge({ factor, code }) {
+  const pending = pendingMfa;
+  if (!pending || Date.parse(pending.expiresAt) <= Date.now()) {
+    cancelMfaChallenge();
+    throw new ApiError('Your sign-in challenge expired. Sign in again.', { code: 'MFA_CHALLENGE_EXPIRED', status: 410 });
+  }
+  // The server exhausts a challenge on its fifth invalid proof.
+  if (pending.invalidProofs >= MFA_MAX_PROOF_ATTEMPTS) {
+    throw new ApiError('Too many incorrect codes. Sign in again.', { code: 'MFA_ATTEMPTS_EXHAUSTED' });
+  }
+  if (mfaVerifying) throw new ApiError('Verification is already running.', { code: 'MFA_IN_PROGRESS', status: 409 });
+  mfaVerifying = true;
+  try {
+    const data = await api.post('/auth/mfa/challenges/verify', {
+      auth: false,
+      body: { challengeId: pending.challengeId, factor, code },
+    });
+    if (pendingMfa !== pending) throw new ApiError('Sign-in was cancelled.', { code: 'MFA_CHALLENGE_INVALID' });
+    if (data?.mfaRequired === true || data?.mfaAuthenticated !== true
+      || typeof data.accessToken !== 'string' || typeof data.refreshToken !== 'string') {
+      throw new ApiError('Authentication response is invalid.', { code: 'AUTH_RESPONSE_INVALID' });
+    }
+    setTokens(data);
+    pendingMfa = null;
+    return data.user;
+  } catch (error) {
+    if (pendingMfa === pending) {
+      if (error?.code === 'MFA_INVALID_PROOF') pending.invalidProofs += 1;
+      else if (error?.isNetworkError || error?.status >= 500 || MFA_TERMINAL_CODES.has(error?.code)) {
+        // Unknown commit outcomes and server errors never resubmit the same proof.
+        pendingMfa = null;
+      }
+    }
+    throw error;
+  } finally {
+    mfaVerifying = false;
+  }
+}
+
 async function loginRequest(email, password) {
   const data = await api.post('/auth/login', {
     auth: false,
     body: { email, password },
   });
-  setTokens(data);
-  return data.user;
+  return acceptPrimaryLoginResponse(data);
 }
 
 async function registerRequest(details) {
@@ -184,6 +269,8 @@ export function useBackendAuth() {
 
   const login = useCallback(async (email, password) => {
     const userFromLogin = await loginRequest(email, password);
+    // Enrolled accounts continue through the MFA challenge; no session exists yet.
+    if (userFromLogin?.mfaRequired === true) return userFromLogin;
     // Derive admin access from a fresh backend read rather than only the login
     // response body.
     let currentUser = userFromLogin;
@@ -191,6 +278,19 @@ export function useBackendAuth() {
       currentUser = await fetchCurrentUser();
     } catch {
       // Keep the login-response user if /users/me is briefly unavailable.
+    }
+    setUser(currentUser);
+    setStatus('authenticated');
+    return currentUser;
+  }, []);
+
+  const completeMfa = useCallback(async ({ factor, code }) => {
+    const verifiedUser = await verifyMfaChallenge({ factor, code });
+    let currentUser = verifiedUser;
+    try {
+      currentUser = await fetchCurrentUser();
+    } catch {
+      // Keep the verification-response user if /users/me is briefly unavailable.
     }
     setUser(currentUser);
     setStatus('authenticated');
@@ -226,5 +326,8 @@ export function useBackendAuth() {
     return fresh;
   }, []);
 
-  return { status, user, login, register, logout, clearSession, refreshUser };
+  return { status, user, login, completeMfa, register, logout, clearSession, refreshUser };
 }
+
+// Test seam only: exposes the pure response handler without a network call.
+export const __test = { acceptPrimaryLoginResponse };

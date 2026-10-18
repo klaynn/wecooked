@@ -328,8 +328,9 @@ function WeCookedAdminApp() {
     // suspended account, or the API being unreachable, and the sign-in form
     // surfaces that message.
     setAuthNotice('');
-    await backend.login(email, password);
-    return true;
+    const outcome = await backend.login(email, password);
+    // An enrolled account must answer an MFA challenge before any session exists.
+    return outcome?.mfaRequired === true ? { mfaRequired: true } : true;
   }
 
   async function forgotStaffPassword(email) {
@@ -1059,6 +1060,7 @@ function WeCookedAdminApp() {
         <StaffPortalAuthScreen
           onRegisterAndApply={registerAndApply}
           onSignIn={signIn}
+          onVerifyMfa={backend.completeMfa}
           onForgotPassword={forgotStaffPassword}
           notice={authNotice}
         />
