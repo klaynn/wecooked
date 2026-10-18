@@ -13,6 +13,8 @@ const { createApp } = require('../src/app');
 const User = require('../src/modules/users/user.model');
 const Session = require('../src/modules/sessions/session.model');
 const CommunityFollow = require('../src/modules/community/community-follow.model');
+const PushInstallation = require('../src/modules/push-installations/push-installation.model');
+const { PUSH_INSTALLATION_REQUIRED_INDEXES } = require('../src/config/required-indexes');
 const { signAccessToken } = require('../src/shared/security/access-token');
 
 function isolatedUri() {
@@ -39,6 +41,16 @@ test('real Mongo unique index makes concurrent follow API requests idempotent wi
     const uniquePair = indexes.find((index) => index.unique === true
       && index.key.followerId === 1 && index.key.followedUserId === 1);
     assert.ok(uniquePair, 'physical unique followerId/followedUserId index is required');
+    // NOTIF3 follow census hints a migration-owned push-installation index
+    // (the model disables autoIndex), so provision the exact definitions here.
+    for (const spec of PUSH_INSTALLATION_REQUIRED_INDEXES) {
+      await PushInstallation.collection.createIndex(Object.fromEntries(spec.key), {
+        name: spec.name, collation: { locale: 'simple' },
+        ...(spec.unique ? { unique: true } : {}),
+        ...(spec.partialFilterExpression ? { partialFilterExpression: spec.partialFilterExpression } : {}),
+        ...(spec.expireAfterSeconds !== null ? { expireAfterSeconds: spec.expireAfterSeconds } : {}),
+      });
+    }
 
     await Promise.all([
       User.create({
@@ -59,6 +71,7 @@ test('real Mongo unique index makes concurrent follow API requests idempotent wi
       userId: followerId,
       refreshTokenHash: `comm4-${sessionId}`,
       expiresAt: new Date(Date.now() + 60_000),
+      securityGeneration: 0,
     });
 
     const token = signAccessToken({

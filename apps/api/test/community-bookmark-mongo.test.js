@@ -50,6 +50,7 @@ test('real Mongo enforces bookmark uniqueness and both physical indexes', async 
       userId,
       refreshTokenHash: `comm5-${sessionId}`,
       expiresAt: new Date(Date.now() + 60_000),
+      securityGeneration: 0,
     });
     await CommunityPost.create({ _id: postId, authorId: userId, caption: 'COMM5 isolated test' });
     const token = signAccessToken({ userId: String(userId), sessionId: String(sessionId), role: 'user' });
