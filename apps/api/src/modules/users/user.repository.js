@@ -1,4 +1,30 @@
 const User = require('./user.model');
+const Session = require('../sessions/session.model');
+const { hasCapability } = require('../../shared/security/capabilities');
+const { AppError } = require('../../shared/errors/app-error');
+
+async function findPrivilegedActor(userId, sessionId, capability, transaction) {
+  if (!sessionId) throw new AppError('Session is no longer valid.', {
+    statusCode: 401, code: 'AUTH_SESSION_INVALID',
+  });
+  const session = await Session.findOne({ _id: sessionId, userId, revokedAt: null,
+    expiresAt: { $gt: new Date() } }).session(transaction);
+  if (!session) throw new AppError('Session is no longer valid.', {
+    statusCode: 401, code: 'AUTH_SESSION_INVALID',
+  });
+  const user = await User.findById(session.userId).session(transaction);
+  const generation = (value) => Number.isInteger(value) && value >= 0 ? value : 0;
+  if (!user || user.status !== 'active' || user.deactivatedAt
+    || generation(session.securityGeneration) !== generation(user.sessionGeneration)) {
+    throw new AppError('Session is no longer valid.', {
+      statusCode: 401, code: 'AUTH_SESSION_INVALID',
+    });
+  }
+  if (!hasCapability(user.role, capability)) throw new AppError('Forbidden.', {
+    statusCode: 403, code: 'FORBIDDEN',
+  });
+  return user;
+}
 
 function effectiveGenerationPredicate(sessionGeneration) {
   if (!Number.isInteger(sessionGeneration) || sessionGeneration < 0) {
@@ -48,8 +74,9 @@ function linkAuthIdentity(userId, authIdentity) {
   );
 }
 
-function findById(id) {
-  return User.findById(id);
+function findById(id, session) {
+  const query = User.findById(id);
+  return session ? query.session(session) : query;
 }
 
 // Narrow bulk lookup for cross-module public-author presentation. Projection
@@ -138,13 +165,14 @@ function completeSocialLogin({ id, email, deactivatedAt, sessionGeneration, prov
 // exists, but the hash must never leave the service boundary. Keep this as an
 // explicit opt-in path rather than weakening passwordHash's select:false
 // default.
-function findModeratorApplicantById(id) {
-  return User.findById(id).select('+passwordHash');
+function findModeratorApplicantById(id, session) {
+  const query = User.findById(id).select('+passwordHash');
+  return session ? query.session(session) : query;
 }
 
 // These are deliberately hard-coded role transitions. There is no generic
 // updateRole(userId, role) primitive for an HTTP caller to misuse.
-function promoteEligibleUserToModerator(id) {
+function promoteEligibleUserToModerator(id, session) {
   return User.findOneAndUpdate(
     {
       _id: id,
@@ -154,15 +182,15 @@ function promoteEligibleUserToModerator(id) {
       passwordHash: { $exists: true, $type: 'string', $ne: '' },
     },
     { $set: { role: 'moderator' } },
-    { returnDocument: 'after', runValidators: true }
+    { returnDocument: 'after', runValidators: true, ...(session ? { session } : {}) }
   );
 }
 
-function demoteModeratorToUser(id) {
+function demoteModeratorToUser(id, session) {
   return User.findOneAndUpdate(
     { _id: id, role: 'moderator' },
     { $set: { role: 'user' } },
-    { returnDocument: 'after', runValidators: true }
+    { returnDocument: 'after', runValidators: true, ...(session ? { session } : {}) }
   );
 }
 
@@ -394,7 +422,7 @@ function replaceAvatarIfRevision(id, observedRevision, avatar) {
 // caller owned the write. A null result is a lost race, never evidence of a
 // transition. Reset credentials are cleared in the same winning suspension
 // write, preserving the existing suspension security invariant.
-function updateStatusIfCurrent(id, expectedStatus, expectedGeneration, desiredStatus) {
+function updateStatusIfCurrent(id, expectedStatus, expectedGeneration, desiredStatus, session) {
   const update = { $set: { status: desiredStatus } };
   if (desiredStatus !== expectedStatus) {
     update.$inc = { sessionGeneration: 1 };
@@ -409,7 +437,7 @@ function updateStatusIfCurrent(id, expectedStatus, expectedGeneration, desiredSt
   return User.findOneAndUpdate(
     { _id: id, status: expectedStatus, ...effectiveGenerationPredicate(expectedGeneration) },
     update,
-    { returnDocument: 'after', runValidators: true }
+    { returnDocument: 'after', runValidators: true, ...(session ? { session } : {}) }
   );
 }
 
@@ -422,6 +450,7 @@ function advanceSessionGenerationForActiveUser(id) {
 }
 
 module.exports = {
+  findPrivilegedActor,
   createUser,
   findByAuthIdentity,
   createSocialUser,

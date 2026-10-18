@@ -1,15 +1,16 @@
 const AuditLog = require('./audit-log.model');
 
-function create(event) {
+function create(event, session) {
+  if (!AuditLog.LEGACY_EVENT_TYPES.includes(event?.eventType)
+    && (event?.schemaVersion !== 2 || !event?.integrity)) {
+    throw new TypeError('New audit events require a signed v2 row.');
+  }
+  if (session) return new AuditLog(event).save({ session });
   return AuditLog.create(event);
 }
 
-function findMany({ filter, skip, limit }) {
-  return AuditLog.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit);
+function findMany({ filter, limit }) {
+  return AuditLog.find(filter).sort({ createdAt: -1, _id: -1 }).limit(limit).lean();
 }
 
-function countByFilter(filter) {
-  return AuditLog.countDocuments(filter);
-}
-
-module.exports = { create, findMany, countByFilter };
+module.exports = { create, findMany };

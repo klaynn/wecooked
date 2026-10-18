@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Search, Users, AlertCircle, Check,
   Ban, RotateCcw,
 } from 'lucide-react';
 import { ApiError } from './apiClient.js';
 import { listUsers, updateUser } from './userApi.js';
+import { adminMutationSafety, adminMutationSafetyMessage, AdminMutationSafetyError } from './adminMutationSafety.js';
 import {
   USER_ROLE_FILTERS, USER_STATUS_FILTERS, USER_SORTS, ROLE_LABELS, STATUS_LABELS,
 } from './userOptions.js';
@@ -49,6 +50,7 @@ function formatDate(value) {
 // already safe to show (Mongo internals are mapped to stable codes first); our
 // ApiError network message is ours; anything else collapses to a generic line.
 function toMessage(err) {
+  if (err instanceof AdminMutationSafetyError) return err.message;
   if (err instanceof ApiError) {
     if (err.isNetworkError) return err.message;
     if (err.isUnauthorized) return 'Your session has expired. Please sign in again.';
@@ -151,6 +153,9 @@ function useUsers(onListForbidden) {
 // Tab
 // ---------------------------------------------------------------------------
 export default function UsersTab({ currentUserId, onAuthorityLost }) {
+  const safety = useSyncExternalStore(adminMutationSafety.subscribe,
+    adminMutationSafety.getSnapshot, adminMutationSafety.getServerSnapshot);
+  const mutationBlocked = safety !== 'ready';
   // onAuthorityLost is passed as a fresh inline arrow from App on every render;
   // hold it in a ref so it never re-triggers the list effect.
   const authorityLostRef = useRef(onAuthorityLost);
@@ -179,10 +184,10 @@ export default function UsersTab({ currentUserId, onAuthorityLost }) {
   }, [filters.page, loading, pagination, patchFilters]);
 
   const hasFilters = Boolean(filters.search || filters.role || filters.status);
-  const anyBusy = Boolean(busyRowId);
+  const anyBusy = Boolean(busyRowId) || mutationBlocked;
 
   const runAction = async (user, actionKey) => {
-    if (rowBusyRef.current || busyRowId) return;
+    if (rowBusyRef.current || busyRowId || adminMutationSafety.getSnapshot() !== 'ready') return;
     const action = ACTIONS[actionKey];
     if (!action) return;
     rowBusyRef.current = true;
@@ -218,6 +223,7 @@ export default function UsersTab({ currentUserId, onAuthorityLost }) {
   };
 
   const openConfirm = (userId, actionKey) => {
+    if (rowBusyRef.current || adminMutationSafety.getSnapshot() !== 'ready') return;
     setRowError(null);
     setConfirm({ id: userId, action: actionKey });
   };
@@ -246,7 +252,7 @@ export default function UsersTab({ currentUserId, onAuthorityLost }) {
           <div className="wc-confirm-row">
             <button
               className="wc-confirm-yes"
-              disabled={busy}
+              disabled={busy || mutationBlocked}
               onClick={() => runAction(user, confirm.action)}
             >
               {busy ? 'Working…' : 'Confirm'}
@@ -327,6 +333,7 @@ export default function UsersTab({ currentUserId, onAuthorityLost }) {
       <div className="wc-topbar">
         <h1>Users</h1>
         <div className="wc-topbar-actions wc-usr-filters">
+          <button className="wc-btn-secondary" onClick={reload} disabled={loading}>Refresh</button>
           <div className="wc-search">
             <Search size={15} />
             <input
@@ -362,6 +369,8 @@ export default function UsersTab({ currentUserId, onAuthorityLost }) {
           </select>
         </div>
       </div>
+
+      {mutationBlocked && <div className="wc-usr-error" role="alert">{adminMutationSafetyMessage(safety)}</div>}
 
       {notice && (
         <div className="wc-usr-error">

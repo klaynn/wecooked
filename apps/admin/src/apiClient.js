@@ -1,3 +1,6 @@
+import { adminMutationSafety, identifyAdminMutation, classifyAdminMutationResponse,
+  AdminMutationSafetyError } from './adminMutationSafety.js';
+
 // Shared WeCooked REST API client for the admin app.
 //
 // One place that knows the API base URL, the request/response envelope, how
@@ -95,9 +98,40 @@ async function request(path, { method = 'GET', body, query, auth = true, _retrie
     if (token) headers.Authorization = `Bearer ${token}`;
   }
 
+  const url = buildUrl(path, query);
+  // Select by the actual destination, never a caller-controlled retry flag.
+  const descriptor = identifyAdminMutation(url, method, API_BASE_URL);
+  if (descriptor) {
+    // Snapshot mutable input before awaiting the lock. Other endpoints retain
+    // their original serialization and error handling below.
+    let requestBody;
+    try {
+      if (isFormData) throw Error();
+      requestBody = body === undefined ? undefined : JSON.stringify(body);
+      if (descriptor.operation === 'status') {
+        const snapshot = requestBody === undefined ? null : JSON.parse(requestBody);
+        if (!snapshot || !['active', 'suspended'].includes(snapshot.status)) throw Error();
+        descriptor.status = snapshot.status;
+      }
+    } catch { throw new AdminMutationSafetyError('unavailable'); }
+    return adminMutationSafety.run(async () => {
+      const res = await fetch(url, { method, headers, body: requestBody, redirect: 'error' });
+      const payload = await parseBody(res);
+      if (res.redirected || res.ok !== (res.status >= 200 && res.status < 300)) return { definitive: false };
+      const outcome = classifyAdminMutationResponse(descriptor, res.status, payload);
+      if (outcome.rejection) {
+        const err = outcome.rejection;
+        return { definitive: true, error: new ApiError(err.message, {
+          kind: 'api', status: res.status, code: err.code, details: err.details || [],
+        }) };
+      }
+      return outcome;
+    });
+  }
+
   let res;
   try {
-    res = await fetch(buildUrl(path, query), {
+    res = await fetch(url, {
       method,
       headers,
       body: body !== undefined ? (isFormData ? body : JSON.stringify(body)) : undefined,

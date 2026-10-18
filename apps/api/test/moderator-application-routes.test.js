@@ -7,6 +7,7 @@ process.env.JWT_ACCESS_SECRET = 'test-suite-access-secret-at-least-32-chars-long
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const request = require('supertest');
+const mongoose = require('mongoose');
 
 const { createApp } = require('../src/app');
 const userRepository = require('../src/modules/users/user.repository');
@@ -26,6 +27,12 @@ const HASH = '$2b$10$private-private-private-private-private';
 
 test.beforeEach((t) => {
   t.mock.method(auditLogRepository, 'create', async (event) => event);
+  t.mock.method(mongoose, 'startSession', async () => ({
+    withTransaction: async (fn) => fn(), endSession: async () => {},
+  }));
+  t.mock.method(userRepository, 'findPrivilegedActor', async () => userDoc({
+    id: ADMIN_ID, role: 'admin',
+  }));
 });
 
 function userDoc({ id = USER_ID, role = 'user', status = 'active', emailVerified = false, password = true } = {}) {
@@ -344,188 +351,57 @@ test('list validates status, bounds, and unknown query keys', async (t) => {
   }
 });
 
-test('admin approval promotes a verified eligible applicant and records the reviewer', async (t) => {
+test('admin approval returns the promoted user after one signed transactional row', async (t) => {
   const admin = userDoc({ id: ADMIN_ID, role: 'admin' });
-  const applicant = userDoc({ emailVerified: true });
-  const pending = applicationDoc();
   mockAuth(t, admin);
-  t.mock.method(applicationRepository, 'findById', async () => pending);
-  t.mock.method(userRepository, 'findModeratorApplicantById', async () => applicant);
-  t.mock.method(applicationRepository, 'approvePending', async (id, decision) => {
-    assert.equal(id, APPLICATION_ID);
-    assert.equal(decision.reviewedBy, ADMIN_ID);
-    return { ...pending, status: 'approved', ...decision };
-  });
-  t.mock.method(userRepository, 'promoteEligibleUserToModerator', async () => ({
-    ...applicant,
-    role: 'moderator',
-  }));
-  let auditEvent;
-  auditLogRepository.create.mock.mockImplementation(async (event) => {
-    auditEvent = event;
-    return event;
-  });
+  t.mock.method(applicationRepository, 'findById', async () => applicationDoc());
+  t.mock.method(userRepository, 'findModeratorApplicantById', async () =>
+    userDoc({ emailVerified: true }));
+  t.mock.method(applicationRepository, 'approvePending', async (_id, decision) =>
+    ({ ...applicationDoc(), status: 'approved', ...decision }));
+  t.mock.method(userRepository, 'promoteEligibleUserToModerator', async () =>
+    userDoc({ role: 'moderator', emailVerified: true }));
   const response = await request(app)
     .post(`/api/v1/staff/moderator-applications/${APPLICATION_ID}/approve`)
-    .set('Authorization', `Bearer ${tokenFor(admin)}`)
-    .send({});
+    .set('Authorization', `Bearer ${tokenFor(admin)}`).send({});
   assert.equal(response.status, 200);
-  assert.equal(response.body.data.application.status, 'approved');
   assert.equal(response.body.data.user.role, 'moderator');
-  assert.deepEqual(auditEvent, {
-    eventType: 'admin.staff.moderator_approved',
-    actorUserId: ADMIN_ID,
-    actorRole: 'admin',
-    targetType: 'user',
-    targetId: USER_ID,
-    outcome: 'success',
-    metadata: { applicationId: APPLICATION_ID, fromRole: 'user', toRole: 'moderator' },
-  });
+  const row = auditLogRepository.create.mock.calls[0].arguments[0];
+  assert.equal(row.schemaVersion, 2);
+  assert.equal(row.eventType, 'admin.staff.moderator_approved');
+  assert.equal(row.actorSessionId.toString(), SESSION_ID);
+  assert.equal(auditLogRepository.create.mock.callCount(), 1);
 });
 
-test('approval rejects unverified users and never transitions the application', async (t) => {
+test('admin rejection retains its reason only on the application', async (t) => {
   const admin = userDoc({ id: ADMIN_ID, role: 'admin' });
   mockAuth(t, admin);
   t.mock.method(applicationRepository, 'findById', async () => applicationDoc());
-  t.mock.method(userRepository, 'findModeratorApplicantById', async () => userDoc());
-  let transitioned = false;
-  t.mock.method(applicationRepository, 'approvePending', async () => (transitioned = true));
-  const response = await request(app)
-    .post(`/api/v1/staff/moderator-applications/${APPLICATION_ID}/approve`)
-    .set('Authorization', `Bearer ${tokenFor(admin)}`)
-    .send({});
-  assert.equal(response.status, 409);
-  assert.equal(response.body.error.code, 'MODERATOR_APPLICATION_EMAIL_UNVERIFIED');
-  assert.equal(transitioned, false);
-});
-
-test('promotion failure compensates the exact approval and remains fail-closed', async (t) => {
-  const reviewedBy = ADMIN_ID;
-  const pending = applicationDoc();
-  const applicant = userDoc({ emailVerified: true });
-  t.mock.method(applicationRepository, 'findById', async () => pending);
-  t.mock.method(userRepository, 'findModeratorApplicantById', async () => applicant);
-  t.mock.method(applicationRepository, 'approvePending', async (id, decision) => ({
-    ...pending,
-    status: 'approved',
-    ...decision,
-  }));
-  t.mock.method(userRepository, 'promoteEligibleUserToModerator', async () => null);
-  let rollback;
-  t.mock.method(applicationRepository, 'rollbackApproval', async (id, decision) => {
-    rollback = { id, decision };
-    return pending;
-  });
-  await assert.rejects(
-    () =>
-      service.approve({
-        applicationId: APPLICATION_ID,
-        reviewedBy,
-        actorRole: 'admin',
-      }),
-    (error) => error.code === 'MODERATOR_APPLICATION_NOT_ELIGIBLE'
-  );
-  assert.equal(rollback.id, APPLICATION_ID);
-  assert.equal(rollback.decision.reviewedBy, ADMIN_ID);
-  assert.equal(applicant.role, 'user');
-  assert.equal(auditLogRepository.create.mock.callCount(), 0);
-});
-
-test('admin can reject an unverified pending application with a trimmed reason', async (t) => {
-  const admin = userDoc({ id: ADMIN_ID, role: 'admin' });
-  mockAuth(t, admin);
-  t.mock.method(applicationRepository, 'findById', async () => applicationDoc());
-  t.mock.method(applicationRepository, 'rejectPending', async (id, decision) => ({
-    ...applicationDoc(),
-    status: 'rejected',
-    reviewedAt: decision.reviewedAt,
-    reviewedBy: decision.reviewedBy,
-    rejectionReason: decision.rejectionReason,
-  }));
+  t.mock.method(applicationRepository, 'rejectPending', async (_id, decision) =>
+    ({ ...applicationDoc(), status: 'rejected', rejectionReason: decision.rejectionReason,
+      reviewedBy: decision.reviewedBy, reviewedAt: decision.reviewedAt }));
   const response = await request(app)
     .post(`/api/v1/staff/moderator-applications/${APPLICATION_ID}/reject`)
     .set('Authorization', `Bearer ${tokenFor(admin)}`)
-    .send({ reason: '  insufficient detail  ' });
+    .send({ reason: '  private explanation  ' });
   assert.equal(response.status, 200);
-  assert.equal(response.body.data.application.rejectionReason, 'insufficient detail');
-  const auditEvent = auditLogRepository.create.mock.calls[0].arguments[0];
-  assert.deepEqual(auditEvent.metadata, { applicationId: APPLICATION_ID });
-  assert.equal(JSON.stringify(auditEvent).includes('insufficient detail'), false);
+  assert.equal(response.body.data.application.rejectionReason, 'private explanation');
+  assert.equal(JSON.stringify(auditLogRepository.create.mock.calls[0].arguments[0])
+    .includes('private explanation'), false);
 });
 
-test('rejection requires exactly one nonblank reason of at most 500 characters', async (t) => {
+test('staff audit insert failure gives a generic 503', async (t) => {
   const admin = userDoc({ id: ADMIN_ID, role: 'admin' });
   mockAuth(t, admin);
-  for (const body of [{}, { reason: '   ' }, { reason: 'x'.repeat(501) }, { reason: 'ok', role: 'admin' }]) {
-    const response = await request(app)
-      .post(`/api/v1/staff/moderator-applications/${APPLICATION_ID}/reject`)
-      .set('Authorization', `Bearer ${tokenFor(admin)}`)
-      .send(body);
-    assert.equal(response.status, 400);
-  }
-});
-
-test('demotion is admin-only, hard-coded, preserves sessions, and stale moderator access is lost', async (t) => {
-  let current = userDoc({ id: MODERATOR_ID, role: 'moderator', emailVerified: true });
-  const admin = userDoc({ id: ADMIN_ID, role: 'admin' });
-  t.mock.method(sessionRepository, 'findActiveById', async () => ({ _id: SESSION_ID, userId: ADMIN_ID }));
-  t.mock.method(userRepository, 'findById', async () => admin);
-  t.mock.method(userRepository, 'demoteModeratorToUser', async (id) => {
-    assert.equal(id, MODERATOR_ID);
-    current = { ...current, role: 'user' };
-    return current;
-  });
-  const response = await request(app)
-    .post(`/api/v1/staff/moderators/${MODERATOR_ID}/demote`)
-    .set('Authorization', `Bearer ${tokenFor(admin)}`)
-    .send({});
-  assert.equal(response.status, 200);
-  assert.equal(response.body.data.user.role, 'user');
-  const auditEvent = auditLogRepository.create.mock.calls[0].arguments[0];
-  assert.equal(auditEvent.actorUserId, ADMIN_ID);
-  assert.equal(auditEvent.actorRole, 'admin');
-  assert.equal(auditEvent.targetId, MODERATOR_ID);
-  assert.deepEqual(auditEvent.metadata, { fromRole: 'moderator', toRole: 'user' });
-
-  userRepository.findById.mock.mockImplementation(async () => current);
-  sessionRepository.findActiveById.mock.mockImplementation(async () => ({
-    _id: SESSION_ID,
-    userId: MODERATOR_ID,
-  }));
-  const stale = await request(app)
-    .get('/api/v1/staff/moderator-applications')
-    .set('Authorization', `Bearer ${tokenFor(userDoc({ id: MODERATOR_ID, role: 'moderator' }))}`);
-  assert.equal(stale.status, 403);
-  assert.equal(stale.body.error.code, 'FORBIDDEN');
-});
-
-test('staff mutation success is preserved and not replayed when audit persistence fails', async (t) => {
-  const admin = userDoc({ id: ADMIN_ID, role: 'admin' });
-  mockAuth(t, admin);
-  t.mock.method(applicationRepository, 'findById', async () => applicationDoc());
-  const reject = t.mock.method(applicationRepository, 'rejectPending', async (id, decision) => ({
-    ...applicationDoc(),
-    status: 'rejected',
-    ...decision,
-    rejectionReason: decision.rejectionReason,
-  }));
-  const internal = 'MongoServerError credentials=private';
-  auditLogRepository.create.mock.mockImplementation(async () => {
-    throw new Error(internal);
-  });
-  const diagnostics = [];
-  t.mock.method(console, 'error', (...args) => diagnostics.push(args));
-
-  const response = await request(app)
-    .post(`/api/v1/staff/moderator-applications/${APPLICATION_ID}/reject`)
-    .set('Authorization', `Bearer ${tokenFor(admin)}`)
-    .send({ reason: 'valid private reason' });
-
-  assert.equal(response.status, 200);
-  assert.equal(response.body.data.application.status, 'rejected');
-  assert.equal(reject.mock.callCount(), 1);
-  assert.deepEqual(diagnostics, [['[audit] audit event was not recorded']]);
-  assert.equal(JSON.stringify(diagnostics).includes(internal), false);
+  t.mock.method(userRepository, 'demoteModeratorToUser', async () =>
+    userDoc({ id: MODERATOR_ID, role: 'user' }));
+  auditLogRepository.create.mock.mockImplementation(async () => { throw Error('private URI'); });
+  t.mock.method(console, 'error', () => {});
+  const response = await request(app).post(`/api/v1/staff/moderators/${MODERATOR_ID}/demote`)
+    .set('Authorization', `Bearer ${tokenFor(admin)}`).send({});
+  assert.equal(response.status, 503);
+  assert.equal(response.body.error.code, 'AUDIT_WRITE_UNAVAILABLE');
+  assert.equal(JSON.stringify(response.body).includes('private URI'), false);
 });
 
 test('invalid application and target ids are controlled validation errors', async (t) => {

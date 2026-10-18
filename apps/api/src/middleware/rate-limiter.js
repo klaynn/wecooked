@@ -1,5 +1,7 @@
 const rateLimit = require('express-rate-limit');
 const { AppError } = require('../shared/errors/app-error');
+const crypto = require('node:crypto');
+const { loadEnv } = require('../config/env');
 
 /**
  * Wraps express-rate-limit so a limited request is routed through the same
@@ -121,6 +123,35 @@ function createAvatarUploadRateLimiter() {
 
 const avatarUploadRateLimiter = createAvatarUploadRateLimiter();
 
+function createAuditReadRateLimiter() {
+  return createRateLimiter({ windowMs: 15 * 60 * 1000, limit: 60,
+    keyGenerator: authenticatedUserKey });
+}
+const auditReadRateLimiter = createAuditReadRateLimiter();
+
+// Single-process anonymous budget. Keys are hashed from Express's normalized
+// req.ip and evicted at the end of their fixed window.
+function createAnonymousAuditBudget({ now = Date.now, key = () => loadEnv().audit.sourceHashKey } = {}) {
+  const sources = new Map();
+  let minute = -1;
+  let minuteCount = 0;
+  return (req) => {
+    const time = now();
+    const currentMinute = Math.floor(time / 60000);
+    if (currentMinute !== minute) { minute = currentMinute; minuteCount = 0; }
+    const source = crypto.createHmac('sha256', key()).update(String(req.ip || '')).digest('hex');
+    const window = Math.floor(time / 900000);
+    for (const [hash, state] of sources) if (state.window !== window) sources.delete(hash);
+    const state = sources.get(source) || { window, count: 0 };
+    if (state.count >= 5 || minuteCount >= 100) return false;
+    state.count += 1;
+    minuteCount += 1;
+    sources.set(source, state);
+    return true;
+  };
+}
+const allowAnonymousAudit = createAnonymousAuditBudget();
+
 function createAssistantRateLimiters() {
   return {
     user: createRateLimiter({
@@ -156,6 +187,10 @@ module.exports = {
   ingredientResolutionRateLimiter,
   createAvatarUploadRateLimiter,
   avatarUploadRateLimiter,
+  createAuditReadRateLimiter,
+  auditReadRateLimiter,
+  createAnonymousAuditBudget,
+  allowAnonymousAudit,
   createAssistantRateLimiters,
   assistantUserRateLimiter,
   assistantIpRateLimiter,

@@ -7,11 +7,16 @@ process.env.BCRYPT_ROUNDS = '10';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const mongoose = require('mongoose');
+const driverRequire = require('node:module').createRequire(require.resolve('mongoose'));
+const installedDriver = driverRequire('mongodb');
+const driverExecution = driverRequire('mongodb/lib/operations/execute_operation');
 
 const userRepository = require('../src/modules/users/user.repository');
 const userService = require('../src/modules/users/user.service');
 const sessionService = require('../src/modules/sessions/session.service');
 const auditService = require('../src/modules/audit/audit.service');
+const auditLogRepository = require('../src/modules/audit/audit-log.repository');
 const { hashPassword, comparePassword } = require('../src/shared/security/password');
 const { hashPasswordResetToken } = require('../src/shared/security/password-reset-token');
 const {
@@ -22,9 +27,21 @@ const { AppError } = require('../src/shared/errors/app-error');
 
 const ACTING_ADMIN_ID = '507f1f77bcf86cd799439001';
 const TARGET_USER_ID = '507f1f77bcf86cd799439002';
+const ACTING_SESSION_ID = '507f1f77bcf86cd799439003';
+const SELF_ID = '507f1f77bcf86cd799439077';
 
 test.beforeEach((t) => {
-  t.mock.method(auditService, 'record', async () => null);
+  t.mock.method(mongoose, 'startSession', async () => ({
+    withTransaction: async (fn, options) => {
+      assert.deepEqual(options.writeConcern, { w: 'majority' });
+      return fn();
+    },
+    endSession: async () => {},
+  }));
+  t.mock.method(userRepository, 'findPrivilegedActor', async () => fakeUser({
+    _id: ACTING_ADMIN_ID, role: 'admin',
+  }));
+  t.mock.method(auditLogRepository, 'create', async (row) => row);
 });
 
 function fakeUser(overrides = {}) {
@@ -294,614 +311,6 @@ test('listUsers omits role/status/$or from the filter when not supplied', async 
 // ---------------------------------------------------------------------------
 // adminUpdateUser — target resolution & self-protection
 // ---------------------------------------------------------------------------
-
-test('adminUpdateUser throws USER_NOT_FOUND when the target does not exist', async (t) => {
-  t.mock.method(userRepository, 'findById', async () => null);
-
-  await assert.rejects(
-    () =>
-      userService.adminUpdateUser({
-        actingUserId: ACTING_ADMIN_ID,
-        targetUserId: TARGET_USER_ID,
-        patch: { status: 'suspended' },
-      }),
-    (err) => {
-      assert.ok(err instanceof AppError);
-      assert.equal(err.statusCode, 404);
-      assert.equal(err.code, 'USER_NOT_FOUND');
-      return true;
-    }
-  );
-});
-
-// Defense in depth: adminUpdateUser is exported and directly callable. Even if
-// an internal caller bypasses updateUserSchema and passes a `role` key, the
-// service builds a status-only $set — `role` never reaches the repository.
-test('adminUpdateUser ignores a role key in patch and writes ONLY status', async (t) => {
-  t.mock.method(userRepository, 'findById', async () =>
-    fakeUser({ role: 'user', status: 'active' })
-  );
-  let capturedWrite;
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-    capturedWrite = { id, expectedStatus, desiredStatus };
-    return fakeUser({ _id: id, status: desiredStatus });
-  });
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 0);
-
-  await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    targetUserId: TARGET_USER_ID,
-    patch: { role: 'admin', status: 'active' },
-  });
-
-  assert.deepEqual(capturedWrite, {
-    id: TARGET_USER_ID,
-    expectedStatus: 'active',
-    desiredStatus: 'active',
-  });
-  assert.equal('role' in capturedWrite, false);
-});
-
-test('adminUpdateUser throws 400 VALIDATION_ERROR when patch has no supported writable field', async (t) => {
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ role: 'user', status: 'active' }));
-  let updated = false;
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async () => {
-    updated = true;
-    return fakeUser();
-  });
-
-  await assert.rejects(
-    () =>
-      userService.adminUpdateUser({
-        actingUserId: ACTING_ADMIN_ID,
-        targetUserId: TARGET_USER_ID,
-        patch: { role: 'admin' },
-      }),
-    (err) => {
-      assert.ok(err instanceof AppError);
-      assert.equal(err.statusCode, 400);
-      assert.equal(err.code, 'VALIDATION_ERROR');
-      return true;
-    }
-  );
-  assert.equal(updated, false);
-});
-
-test('adminUpdateUser rejects self-suspension with ADMIN_CANNOT_MODIFY_SELF', async (t) => {
-  t.mock.method(userRepository, 'findById', async () =>
-    fakeUser({ _id: ACTING_ADMIN_ID, role: 'admin', status: 'active' })
-  );
-
-  await assert.rejects(
-    () =>
-      userService.adminUpdateUser({
-        actingUserId: ACTING_ADMIN_ID,
-        targetUserId: ACTING_ADMIN_ID,
-        patch: { status: 'suspended' },
-      }),
-    (err) => {
-      assert.equal(err.code, 'ADMIN_CANNOT_MODIFY_SELF');
-      return true;
-    }
-  );
-});
-
-test('adminUpdateUser self-protection is not bypassable by re-casing the target id', async (t) => {
-  // Same ObjectId, upper-cased hex — ObjectId.isValid() accepts it and it
-  // resolves to the same document, but a naive string compare would miss it.
-  const selfUpper = ACTING_ADMIN_ID.toUpperCase();
-  t.mock.method(userRepository, 'findById', async () =>
-    fakeUser({ _id: ACTING_ADMIN_ID, role: 'admin', status: 'active' })
-  );
-  let updated = false;
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async () => {
-    updated = true;
-    return fakeUser();
-  });
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 0);
-
-  await assert.rejects(
-    () =>
-      userService.adminUpdateUser({
-        actingUserId: ACTING_ADMIN_ID,
-        targetUserId: selfUpper,
-        patch: { status: 'suspended' },
-      }),
-    (err) => {
-      assert.equal(err.code, 'ADMIN_CANNOT_MODIFY_SELF');
-      return true;
-    }
-  );
-  assert.equal(updated, false);
-});
-
-test('adminUpdateUser allows a harmless self no-op (status stays active)', async (t) => {
-  t.mock.method(userRepository, 'findById', async () =>
-    fakeUser({ _id: ACTING_ADMIN_ID, role: 'admin', status: 'active' })
-  );
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) =>
-    fakeUser({ _id: id, role: 'admin', status: desiredStatus })
-  );
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 0);
-
-  const result = await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    targetUserId: ACTING_ADMIN_ID,
-    patch: { status: 'active' },
-  });
-  assert.equal(result.status, 'active');
-});
-
-// ---------------------------------------------------------------------------
-// adminUpdateUser — session / status transition ordering
-// ---------------------------------------------------------------------------
-
-function trackOrder(t, { updateResult = fakeUser(), revoke = async () => 0 } = {}) {
-  const order = [];
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-    order.push('update');
-    return { ...updateResult, _id: id, status: desiredStatus };
-  });
-  const trackRevoke = async (userId) => {
-    order.push('revoke');
-    return revoke(userId);
-  };
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', trackRevoke);
-  return order;
-}
-
-test('active -> active (no-op status) does not revoke sessions', async (t) => {
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
-  const order = trackOrder(t);
-
-  await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    targetUserId: TARGET_USER_ID,
-    patch: { status: 'active' },
-  });
-
-  assert.deepEqual(order, ['update']);
-});
-
-test('active -> suspended persists status THEN revokes sessions (order matters)', async (t) => {
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
-  const order = trackOrder(t);
-
-  await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    targetUserId: TARGET_USER_ID,
-    patch: { status: 'suspended' },
-  });
-
-  assert.deepEqual(order, ['update', 'revoke']);
-});
-
-test('suspended -> active advances generation before bounded cleanup', async (t) => {
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'suspended' }));
-  const order = trackOrder(t);
-
-  await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    targetUserId: TARGET_USER_ID,
-    patch: { status: 'active' },
-  });
-
-  assert.deepEqual(order, ['update', 'revoke']);
-});
-
-test('suspended -> active cleanup failure cannot undo the generation-advancing recovery write', async (t) => {
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'suspended' }));
-  let updateCalled = false;
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async () => {
-    updateCalled = true;
-    return fakeUser({ status: 'active' });
-  });
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => {
-    throw new Error('session store unavailable');
-  });
-
-  await assert.rejects(
-    () =>
-      userService.adminUpdateUser({
-        actingUserId: ACTING_ADMIN_ID,
-        targetUserId: TARGET_USER_ID,
-        patch: { status: 'active' },
-      }),
-    /session store unavailable/
-  );
-  assert.equal(updateCalled, true, 'the generation-advancing recovery write precedes cleanup');
-});
-
-test('active -> suspended: if revocation fails, the status update already happened (no rollback)', async (t) => {
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
-  let updateCalled = false;
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-    updateCalled = true;
-    return fakeUser({ _id: id, status: desiredStatus });
-  });
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => {
-    throw new Error('session store unavailable');
-  });
-
-  await assert.rejects(
-    () =>
-      userService.adminUpdateUser({
-        actingUserId: ACTING_ADMIN_ID,
-        targetUserId: TARGET_USER_ID,
-        patch: { status: 'suspended' },
-      }),
-    /session store unavailable/
-  );
-  assert.equal(updateCalled, true, 'suspension is persisted before the revoke attempt');
-});
-
-test('a role key alongside status: suspended is stripped — repository sees status only, normal suspend ordering', async (t) => {
-  t.mock.method(userRepository, 'findById', async () =>
-    fakeUser({ role: 'admin', status: 'active' })
-  );
-  let capturedWrite;
-  const order = [];
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-    order.push('update');
-    capturedWrite = { expectedStatus, desiredStatus };
-    return fakeUser({ _id: id, status: desiredStatus });
-  });
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => {
-    order.push('revoke');
-    return 2;
-  });
-
-  await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    targetUserId: TARGET_USER_ID,
-    patch: { role: 'user', status: 'suspended' },
-  });
-
-  assert.deepEqual(capturedWrite, { expectedStatus: 'active', desiredStatus: 'suspended' });
-  assert.equal('role' in capturedWrite, false);
-  assert.deepEqual(order, ['update', 'revoke']);
-});
-
-test('a role key alongside status: active on a suspended user is stripped — status only', async (t) => {
-  t.mock.method(userRepository, 'findById', async () =>
-    fakeUser({ role: 'user', status: 'suspended' })
-  );
-  let capturedWrite;
-  const order = [];
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-    order.push('update');
-    capturedWrite = { expectedStatus, desiredStatus };
-    return fakeUser({ _id: id, status: desiredStatus });
-  });
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => {
-    order.push('revoke');
-    return 1;
-  });
-
-  await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    targetUserId: TARGET_USER_ID,
-    patch: { role: 'admin', status: 'active' },
-  });
-
-  assert.deepEqual(capturedWrite, { expectedStatus: 'suspended', desiredStatus: 'active' });
-  assert.equal('role' in capturedWrite, false);
-  assert.deepEqual(order, ['update', 'revoke']);
-});
-
-test('adminUpdateUser throws USER_NOT_FOUND when the target is deleted between read and write', async (t) => {
-  let reads = 0;
-  t.mock.method(userRepository, 'findById', async () =>
-    reads++ === 0 ? fakeUser({ status: 'active' }) : null
-  );
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async () => null);
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 0);
-
-  await assert.rejects(
-    () =>
-      userService.adminUpdateUser({
-        actingUserId: ACTING_ADMIN_ID,
-        targetUserId: TARGET_USER_ID,
-        patch: { status: 'suspended' },
-      }),
-    (err) => {
-      assert.equal(err.code, 'USER_NOT_FOUND');
-      return true;
-    }
-  );
-});
-
-test('adminUpdateUser emits one exact success event for a persisted status transition', async (t) => {
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) =>
-    fakeUser({ _id: id, status: desiredStatus })
-  );
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 2);
-  let event;
-  auditService.record.mock.mockImplementation(async (value) => {
-    event = value;
-    return value;
-  });
-
-  await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    actingUserRole: 'admin',
-    targetUserId: TARGET_USER_ID,
-    patch: { status: 'suspended' },
-  });
-
-  assert.equal(auditService.record.mock.callCount(), 1);
-  assert.deepEqual(event, {
-    eventType: 'admin.user.status_changed',
-    actorUserId: ACTING_ADMIN_ID,
-    actorRole: 'admin',
-    targetType: 'user',
-    targetId: TARGET_USER_ID,
-    outcome: 'success',
-    metadata: { fromStatus: 'active', toStatus: 'suspended' },
-  });
-});
-
-test('adminUpdateUser emits no event for a no-op or a mutation failure before persistence', async (t) => {
-  let currentStatus = 'active';
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: currentStatus }));
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-    if (desiredStatus === 'suspended') throw new Error('write failed');
-    return fakeUser({ _id: id, status: desiredStatus });
-  });
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 0);
-
-  await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    actingUserRole: 'admin',
-    targetUserId: TARGET_USER_ID,
-    patch: { status: 'active' },
-  });
-  currentStatus = 'active';
-  await assert.rejects(() =>
-    userService.adminUpdateUser({
-      actingUserId: ACTING_ADMIN_ID,
-      actingUserRole: 'admin',
-      targetUserId: TARGET_USER_ID,
-      patch: { status: 'suspended' },
-    })
-  );
-
-  assert.equal(auditService.record.mock.callCount(), 0);
-});
-
-test('a post-persistence suspension revocation error emits partial_failure without storing it', async (t) => {
-  const infrastructureError = new Error('session provider private details');
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) =>
-    fakeUser({ _id: id, status: desiredStatus })
-  );
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => {
-    throw infrastructureError;
-  });
-  let event;
-  auditService.record.mock.mockImplementation(async (value) => {
-    event = value;
-    return value;
-  });
-
-  await assert.rejects(
-    () =>
-      userService.adminUpdateUser({
-        actingUserId: ACTING_ADMIN_ID,
-        actingUserRole: 'admin',
-        targetUserId: TARGET_USER_ID,
-        patch: { status: 'suspended' },
-      }),
-    (error) => error === infrastructureError
-  );
-
-  assert.equal(auditService.record.mock.callCount(), 1);
-  assert.deepEqual(event, {
-    eventType: 'admin.user.status_changed',
-    actorUserId: ACTING_ADMIN_ID,
-    actorRole: 'admin',
-    targetType: 'user',
-    targetId: TARGET_USER_ID,
-    outcome: 'partial_failure',
-    reasonCode: 'SESSION_REVOCATION_FAILED',
-    metadata: { fromStatus: 'active', toStatus: 'suspended' },
-  });
-  assert.equal(JSON.stringify(event).includes(infrastructureError.message), false);
-});
-
-test('an audit failure does not replay or fail a successful status mutation', async (t) => {
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
-  const update = t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) =>
-    fakeUser({ _id: id, status: desiredStatus })
-  );
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 1);
-  auditService.record.mock.mockImplementation(async () => null);
-
-  const updated = await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    actingUserRole: 'admin',
-    targetUserId: TARGET_USER_ID,
-    patch: { status: 'suspended' },
-  });
-
-  assert.equal(updated.status, 'suspended');
-  assert.equal(update.mock.callCount(), 1);
-  assert.equal(auditService.record.mock.callCount(), 1);
-});
-
-test('concurrent suspension attempts produce one CAS winner, one audit, and one session sweep', async (t) => {
-  let status = 'active';
-  let initialReads = 0;
-  let releaseInitialReads;
-  const bothInitialReadsCompleted = new Promise((resolve) => {
-    releaseInitialReads = resolve;
-  });
-
-  t.mock.method(userRepository, 'findById', async () => {
-    if (initialReads < 2) {
-      const observedStatus = status;
-      initialReads += 1;
-      if (initialReads === 2) releaseInitialReads();
-      await bothInitialReadsCompleted;
-      return fakeUser({ status: observedStatus });
-    }
-    return fakeUser({ status });
-  });
-
-  let casAttempts = 0;
-  let winningWrites = 0;
-  t.mock.method(
-    userRepository,
-    'updateStatusIfCurrent',
-    async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-      casAttempts += 1;
-      if (status !== expectedStatus) return null;
-      status = desiredStatus;
-      winningWrites += 1;
-      return fakeUser({ _id: id, status });
-    }
-  );
-  const revoke = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 2);
-  const events = [];
-  auditService.record.mock.mockImplementation(async (event) => {
-    events.push(event);
-    return event;
-  });
-
-  const requests = [1, 2].map(() =>
-    userService.adminUpdateUser({
-      actingUserId: ACTING_ADMIN_ID,
-      actingUserRole: 'admin',
-      targetUserId: TARGET_USER_ID,
-      patch: { status: 'suspended' },
-    })
-  );
-  const results = await Promise.all(requests);
-
-  assert.equal(initialReads, 2, 'both requests observed the original active state');
-  assert.equal(casAttempts, 2);
-  assert.equal(winningWrites, 1);
-  assert.equal(status, 'suspended');
-  assert.equal(results.every((user) => user.status === 'suspended'), true);
-  assert.equal(revoke.mock.callCount(), 1);
-  assert.equal(events.length, 1);
-  assert.equal(events[0].outcome, 'success');
-  assert.equal('reasonCode' in events[0], false);
-  assert.deepEqual(events[0].metadata, {
-    fromStatus: 'active',
-    toStatus: 'suspended',
-  });
-});
-
-test('suspension recovery generation fence protects a newer session from delayed cleanup', async (t) => {
-  t.mock.method(userRepository, 'findById', async () =>
-    fakeUser({ status: 'suspended', sessionGeneration: 4 })
-  );
-  t.mock.method(
-    userRepository,
-    'updateStatusIfCurrent',
-    async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-      assert.equal(expectedStatus, 'suspended');
-      assert.equal(expectedGeneration, 4);
-      assert.equal(desiredStatus, 'active');
-      return fakeUser({ _id: id, status: 'active', sessionGeneration: 5 });
-    }
-  );
-
-  const sessions = [
-    { id: 'old', securityGeneration: 4, revoked: false },
-  ];
-  let releaseCleanup;
-  const cleanupMayFinish = new Promise((resolve) => {
-    releaseCleanup = resolve;
-  });
-  let cleanupStarted;
-  const cleanupDidStart = new Promise((resolve) => {
-    cleanupStarted = resolve;
-  });
-  t.mock.method(
-    sessionService,
-    'revokeAllSessionsBeforeGeneration',
-    async (_userId, committedGeneration) => {
-      assert.equal(committedGeneration, 5);
-      cleanupStarted();
-      await cleanupMayFinish;
-      for (const session of sessions) {
-        if (session.securityGeneration < committedGeneration) session.revoked = true;
-      }
-      return 1;
-    }
-  );
-
-  const recovery = userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    actingUserRole: 'admin',
-    targetUserId: TARGET_USER_ID,
-    patch: { status: 'active' },
-  });
-  await cleanupDidStart;
-  const newSession = { id: 'new', securityGeneration: 5, revoked: false };
-  sessions.push(newSession);
-  releaseCleanup();
-  const result = await recovery;
-
-  assert.equal(result.sessionGeneration, 5);
-  assert.equal(sessions[0].revoked, true);
-  assert.equal(newSession.revoked, false);
-});
-test('a lost CAS retries once when the reloaded status still needs the transition', async (t) => {
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
-  let attempts = 0;
-  t.mock.method(
-    userRepository,
-    'updateStatusIfCurrent',
-    async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-      attempts += 1;
-      if (attempts === 1) return null;
-      return fakeUser({ _id: id, status: desiredStatus });
-    }
-  );
-  const revoke = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 1);
-
-  const result = await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    actingUserRole: 'admin',
-    targetUserId: TARGET_USER_ID,
-    patch: { status: 'suspended' },
-  });
-
-  assert.equal(result.status, 'suspended');
-  assert.equal(attempts, 2);
-  assert.equal(revoke.mock.callCount(), 1);
-  assert.equal(auditService.record.mock.callCount(), 1);
-});
-
-test('status CAS retries are bounded to one retry', async (t) => {
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
-  const cas = t.mock.method(userRepository, 'updateStatusIfCurrent', async () => null);
-  const revoke = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 0);
-
-  await assert.rejects(
-    () =>
-      userService.adminUpdateUser({
-        actingUserId: ACTING_ADMIN_ID,
-        actingUserRole: 'admin',
-        targetUserId: TARGET_USER_ID,
-        patch: { status: 'suspended' },
-      }),
-    (error) => error.code === 'USER_STATUS_UPDATE_CONFLICT' && error.statusCode === 409
-  );
-
-  assert.equal(cas.mock.callCount(), 2);
-  assert.equal(revoke.mock.callCount(), 0);
-  assert.equal(auditService.record.mock.callCount(), 0);
-});
-// ---------------------------------------------------------------------------
-// updateOwnProfile  (self-profile, PATCH /api/v1/users/me)
-// ---------------------------------------------------------------------------
-
-const SELF_ID = '507f1f77bcf86cd799439077';
 
 test('updateOwnProfile passes the exact caller id to the repository and returns its result', async (t) => {
   let capturedId;
@@ -1628,104 +1037,6 @@ test('verifyEmailWithToken gives one safe error when the atomic token match lose
   );
 });
 
-test('adminUpdateUser delegates a suspension through the status compare-and-set path', async (t) => {
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
-  let capturedWrite;
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-    capturedWrite = { id, expectedStatus, desiredStatus };
-    return fakeUser({ _id: id, status: 'suspended' });
-  });
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 1);
-
-  await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    targetUserId: TARGET_USER_ID,
-    patch: { status: 'suspended' },
-  });
-
-  assert.deepEqual(capturedWrite, {
-    id: TARGET_USER_ID,
-    expectedStatus: 'active',
-    desiredStatus: 'suspended',
-  });
-});
-
-test('adminUpdateUser suspended-to-suspended remains unaudited', async (t) => {
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'suspended' }));
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id) => {
-    return fakeUser({ _id: id, status: 'suspended' });
-  });
-  const revoke = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 0);
-
-  await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    targetUserId: TARGET_USER_ID,
-    patch: { status: 'suspended' },
-  });
-
-  assert.equal(revoke.mock.callCount(), 1);
-  assert.equal(auditService.record.mock.callCount(), 0);
-});
-
-test('a reset credential cleared by suspension cannot revive after reactivation', async (t) => {
-  let status = 'active';
-  let resetCredentialActive = true;
-  const order = [];
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ status }));
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-    order.push(`update:${desiredStatus}`);
-    assert.equal(status, expectedStatus);
-    status = desiredStatus;
-    if (desiredStatus === 'suspended') {
-      resetCredentialActive = false;
-    }
-    return fakeUser({ _id: id, status });
-  });
-  const trackRevoke = async () => {
-    order.push(`revoke:${status}`);
-    return 1;
-  };
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', trackRevoke);
-
-  await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    targetUserId: TARGET_USER_ID,
-    patch: { status: 'suspended' },
-  });
-  await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    targetUserId: TARGET_USER_ID,
-    patch: { status: 'active' },
-  });
-
-  assert.equal(resetCredentialActive, false);
-  assert.deepEqual(order, [
-    'update:suspended',
-    'revoke:suspended',
-    'update:active',
-    'revoke:active',
-  ]);
-});
-
-test('adminUpdateUser active-to-active does not clear reset credentials', async (t) => {
-  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
-  let capturedWrite;
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-    capturedWrite = { expectedStatus, desiredStatus };
-    return fakeUser({ _id: id, status: 'active' });
-  });
-  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 0);
-
-  await userService.adminUpdateUser({
-    actingUserId: ACTING_ADMIN_ID,
-    targetUserId: TARGET_USER_ID,
-    patch: { status: 'active' },
-  });
-
-  assert.deepEqual(capturedWrite, { expectedStatus: 'active', desiredStatus: 'active' });
-  assert.equal(auditService.record.mock.callCount(), 0);
-});
-
 test('email-change duplicate at commit invalidates only the exact losing pending generation', async (t) => {
   const rawToken = 'A'.repeat(43);
   const tokenHash = hashEmailChangeToken(rawToken);
@@ -1849,5 +1160,590 @@ test('deactivation returns the exact generation from the winning write', async (
   const result = await userService.deactivate({ userId: TARGET_USER_ID });
   assert.deepEqual(captured, { userId: TARGET_USER_ID });
   assert.deepEqual(result, { userId: TARGET_USER_ID, sessionGeneration: 9 });
+});
+
+function adminStatus(status, targetUserId = TARGET_USER_ID) {
+  return userService.adminUpdateUser({ actingUserId: ACTING_ADMIN_ID,
+    actingSessionId: ACTING_SESSION_ID, targetUserId, patch: { status } });
+}
+
+// Keep the installed driver's real start/abort/commit/withTransaction code.
+// Replace only command execution and business repositories: no connection or
+// physical MongoDB behavior is claimed by these regression fixtures.
+function installedTransaction(t, onCommit, onAbort = () => {}) {
+  const client = new installedDriver.MongoClient('mongodb://127.0.0.1:27017/audit_unit_no_connection');
+  t.mock.method(client, 'connect', async () => assert.fail('No network access is allowed.'));
+  const session = client.startSession();
+  t.after(async () => { await session.endSession(); await client.close(); });
+  const starts = t.mock.method(session, 'startTransaction');
+  const commits = t.mock.method(session, 'commitTransaction');
+  const aborts = t.mock.method(session, 'abortTransaction');
+  const ends = t.mock.method(session, 'endSession');
+  const execute = t.mock.method(driverExecution, 'executeOperation', async (owner, operation) => {
+    assert.equal(owner, client);
+    assert.equal(operation.session, session);
+    if (operation.command.commitTransaction === 1) {
+      assert.equal(operation.command.writeConcern.w, 'majority');
+      return onCommit();
+    }
+    assert.equal(operation.command.abortTransaction, 1);
+    onAbort();
+    return { ok: 1 };
+  });
+  mongoose.startSession.mock.mockImplementation(async () => session);
+  userRepository.findPrivilegedActor.mock.mockImplementation(async (userId, sessionId, capability, transaction) => {
+    assert.deepEqual([userId, sessionId, capability], [ACTING_ADMIN_ID, ACTING_SESSION_ID, 'users.manage']);
+    assert.equal(transaction, session);
+    // The mocked authority read stands in for the first transaction command.
+    session.transaction.transition('TRANSACTION_IN_PROGRESS');
+    return fakeUser({ _id: ACTING_ADMIN_ID, role: 'admin' });
+  });
+  return { session, starts, commits, aborts, ends, execute };
+}
+
+function driverCommitError(label) {
+  const error = new installedDriver.MongoServerError({ message: 'private commit failure' });
+  error.addErrorLabel(label);
+  return error;
+}
+
+for (const fault of ['unlabelled selection failure', 'transient failure after unknown',
+  'internal retry loses label', 'confirmed retry']) {
+  test(`installed driver: ${fault} preserves the original commit outcome without replay`, async (t) => {
+    let commands = 0;
+    let stagedStatus = 'active';
+    let committedStatus = 'active';
+    let committedAudit;
+    let stagedAudit;
+    const selection = new installedDriver.MongoServerSelectionError('private unavailable primary', {});
+    const native = installedTransaction(t, () => {
+      commands += 1;
+      if (commands === 1) {
+        // Model acceptance with a lost acknowledgment. The client cannot infer
+        // this fixture's committed state from a subsequent failed commit retry.
+        committedStatus = stagedStatus;
+        committedAudit = stagedAudit;
+        throw driverCommitError(fault === 'internal retry loses label'
+          ? 'RetryableWriteError' : 'UnknownTransactionCommitResult');
+      }
+      if (fault === 'confirmed retry') return { ok: 1 };
+      if (fault === 'transient failure after unknown') throw driverCommitError('TransientTransactionError');
+      throw selection;
+    });
+    const build = t.mock.method(auditService, 'buildV2');
+    const reads = t.mock.method(userRepository, 'findById', async () => fakeUser());
+    const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async (...args) => {
+      assert.equal(args[4], native.session);
+      stagedStatus = 'suspended';
+      return fakeUser({ status: stagedStatus, sessionGeneration: 1 });
+    });
+    auditLogRepository.create.mock.mockImplementation(async (row, session) => {
+      assert.equal(session, native.session);
+      stagedAudit = row;
+      return row;
+    });
+    const lookup = t.mock.method(auditLogRepository, 'findMany', async () => assert.fail('No reconciliation guess.'));
+    const cleanup = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => {
+      assert.equal(fault, 'confirmed retry');
+      assert.equal(commands, 2);
+    });
+    const logged = t.mock.method(console, 'error', () => {});
+    if (fault === 'confirmed retry') {
+      assert.equal((await adminStatus('suspended')).status, 'suspended');
+      assert.equal(cleanup.mock.callCount(), 1);
+      assert.equal(logged.mock.callCount(), 0);
+    } else {
+      await assert.rejects(() => adminStatus('suspended'), {
+        statusCode: 503, code: 'AUDIT_TXN_INDETERMINATE',
+        message: 'Audit transaction outcome is indeterminate.',
+      });
+      assert.equal(cleanup.mock.callCount(), 0);
+      assert.equal(logged.mock.callCount(), 1);
+      const signal = JSON.parse(logged.mock.calls[0].arguments[0]);
+      assert.deepEqual(Object.keys(signal).sort(), ['code', 'count', 'operation', 'timeBucket']);
+      assert.equal(signal.code, 'AUDIT_TXN_UNKNOWN');
+      assert.equal(signal.operation, 'ADMIN_USER_STATUS');
+      assert.equal(/private|507f1f77|rollback|success/i.test(JSON.stringify(signal)), false);
+    }
+    assert.equal(commands, 2);
+    assert.equal(native.commits.mock.callCount(), fault === 'internal retry loses label' ? 1 : 2);
+    assert.equal(native.starts.mock.callCount(), 1);
+    assert.equal(native.aborts.mock.callCount(), 0);
+    assert.equal(native.ends.mock.callCount(), 1);
+    assert.equal(native.session.commitTransaction, native.commits);
+    assert.equal(native.session.startTransaction, native.starts);
+    assert.equal(mongoose.startSession.mock.callCount(), 1);
+    assert.equal(userRepository.findPrivilegedActor.mock.callCount(), 1);
+    assert.equal(reads.mock.callCount(), 2);
+    assert.equal(write.mock.callCount(), 1);
+    assert.equal(auditLogRepository.create.mock.callCount(), 1);
+    assert.equal(build.mock.callCount(), 1);
+    assert.equal(lookup.mock.callCount(), 0);
+    assert.equal(committedStatus, 'suspended');
+    assert.equal(committedAudit, stagedAudit);
+    assert.equal(auditService.verifyV2(committedAudit), true);
+    assert.deepEqual(selection.errorLabels, []);
+  });
+}
+
+test('installed driver still retries a proven-aborted transient commit with the same signed row', async (t) => {
+  let commands = 0;
+  const native = installedTransaction(t, () => {
+    if (++commands === 1) throw driverCommitError('TransientTransactionError');
+    return { ok: 1 };
+  });
+  const build = t.mock.method(auditService, 'buildV2');
+  t.mock.method(userRepository, 'findById', async () => fakeUser());
+  const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async () =>
+    fakeUser({ status: 'suspended', sessionGeneration: 1 }));
+  const cleanup = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => {
+    assert.equal(commands, 2);
+  });
+  const logged = t.mock.method(console, 'error', () => {});
+  await adminStatus('suspended');
+  assert.equal(native.starts.mock.callCount(), 2);
+  assert.equal(native.commits.mock.callCount(), 2);
+  assert.equal(write.mock.callCount(), 2);
+  const calls = auditLogRepository.create.mock.calls;
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].arguments[0], calls[1].arguments[0]);
+  assert.equal(build.mock.callCount(), 1);
+  assert.equal(cleanup.mock.callCount(), 1);
+  assert.equal(logged.mock.callCount(), 0);
+});
+
+test('installed driver aborts an unexpected domain failure before the redacted 503 and signal', async (t) => {
+  let stagedStatus = 'active';
+  let aborted = false;
+  const native = installedTransaction(t, () => assert.fail('No commit after domain failure.'), () => {
+    stagedStatus = 'active';
+    aborted = true;
+  });
+  t.mock.method(userRepository, 'findById', async () => fakeUser());
+  const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async () => {
+    stagedStatus = 'suspended';
+    throw Error('private domain failure with credentials');
+  });
+  const cleanup = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 0);
+  const logged = t.mock.method(console, 'error', () => {});
+  await assert.rejects(() => adminStatus('suspended'), {
+    statusCode: 503, code: 'AUDIT_WRITE_UNAVAILABLE', message: 'Audit transaction is unavailable.',
+  });
+  assert.equal(aborted, true);
+  assert.equal(stagedStatus, 'active');
+  assert.equal(native.starts.mock.callCount(), 1);
+  assert.equal(native.aborts.mock.callCount(), 1);
+  assert.equal(native.commits.mock.callCount(), 0);
+  assert.equal(write.mock.callCount(), 1);
+  assert.equal(auditLogRepository.create.mock.callCount(), 0);
+  assert.equal(cleanup.mock.callCount(), 0);
+  assert.equal(logged.mock.callCount(), 1);
+  const signal = JSON.parse(logged.mock.calls[0].arguments[0]);
+  assert.deepEqual(Object.keys(signal).sort(), ['code', 'count', 'operation', 'timeBucket']);
+  assert.equal(signal.code, 'AUDIT_WRITE_FAILED');
+  assert.equal(signal.operation, 'ADMIN_USER_STATUS');
+  assert.equal(/private|credentials|507f1f77/i.test(JSON.stringify(signal)), false);
+});
+
+test('status rejects missing targets and self suspension before a transaction', async (t) => {
+  t.mock.method(userRepository, 'findById', async () => null);
+  await assert.rejects(() => adminStatus('suspended'), { code: 'USER_NOT_FOUND' });
+  userRepository.findById.mock.mockImplementation(async () => fakeUser({ _id: ACTING_ADMIN_ID }));
+  await assert.rejects(() => adminStatus('suspended', ACTING_ADMIN_ID),
+    { code: 'ADMIN_CANNOT_MODIFY_SELF' });
+  assert.equal(mongoose.startSession.mock.callCount(), 0);
+});
+
+test('status no-op reads fresh authority but does not write or append', async (t) => {
+  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
+  const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async () => { throw Error(); });
+  const cleanup = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 0);
+  assert.equal((await adminStatus('active')).status, 'active');
+  assert.equal(write.mock.callCount(), 0);
+  assert.equal(cleanup.mock.callCount(), 0);
+  assert.equal(auditLogRepository.create.mock.callCount(), 0);
+  assert.equal(userRepository.findPrivilegedActor.mock.callCount(), 1);
+});
+
+test('direct status caller cannot pass a role field into the CAS write', async (t) => {
+  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
+  let written;
+  t.mock.method(userRepository, 'updateStatusIfCurrent', async (...args) => {
+    written = args;
+    return fakeUser({ status: 'suspended', sessionGeneration: 1 });
+  });
+  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 1);
+  const result = await userService.adminUpdateUser({ actingUserId: ACTING_ADMIN_ID,
+    actingSessionId: ACTING_SESSION_ID, targetUserId: TARGET_USER_ID,
+    patch: { role: 'admin', status: 'suspended' } });
+  assert.equal(result.status, 'suspended');
+  assert.deepEqual(written.slice(0, 4), [TARGET_USER_ID, 'active', 0, 'suspended']);
+  assert.equal(JSON.stringify(written).includes('"role"'), false);
+});
+
+test('winning suspension commits one signed v2 row in the same session before cleanup', async (t) => {
+  const order = [];
+  const build = t.mock.method(auditService, 'buildV2');
+  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
+  const transaction = { withTransaction: async (fn, options) => {
+    assert.deepEqual(options.writeConcern, { w: 'majority' });
+    const result = await fn(); order.push('commit'); return result;
+  }, endSession: async () => {} };
+  mongoose.startSession.mock.mockImplementation(async () => {
+    assert.equal(build.mock.callCount(), 1);
+    order.push('start'); return transaction;
+  });
+  const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async (...args) => {
+    order.push('domain'); assert.equal(args[4], transaction);
+    return fakeUser({ status: 'suspended', sessionGeneration: 1 });
+  });
+  auditLogRepository.create.mock.mockImplementation(async (row, session) => {
+    order.push('audit'); assert.equal(session, transaction);
+    assert.equal(row.schemaVersion, 2);
+    assert.equal(row.eventType, 'admin.user.status_changed');
+    assert.equal(row.actorSessionId.toString(), ACTING_SESSION_ID);
+    assert.deepEqual(row.metadata, { fromStatus: 'active', toStatus: 'suspended' });
+    assert.equal(row.integrity.digest.length, 64);
+    return row;
+  });
+  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async (_, generation) => {
+    order.push('cleanup'); assert.equal(generation, 1); return 1;
+  });
+  assert.equal((await adminStatus('suspended')).status, 'suspended');
+  assert.equal(write.mock.callCount(), 1);
+  assert.deepEqual(order, ['start', 'domain', 'audit', 'commit', 'cleanup']);
+});
+
+test('audit insert failure aborts the status mutation and returns generic 503', async (t) => {
+  let status = 'active';
+  t.mock.method(userRepository, 'findById', async () => fakeUser({ status }));
+  const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async () => {
+    status = 'suspended'; return fakeUser({ status });
+  });
+  mongoose.startSession.mock.mockImplementation(async () => ({
+    withTransaction: async (fn) => { try { return await fn(); } catch (error) {
+      status = 'active'; throw error;
+    } }, endSession: async () => {},
+  }));
+  auditLogRepository.create.mock.mockImplementation(async () => { throw Error('private database error'); });
+  const cleanup = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 1);
+  t.mock.method(console, 'error', () => {});
+  await assert.rejects(() => adminStatus('suspended'), (error) =>
+    error.statusCode === 503 && error.code === 'AUDIT_WRITE_UNAVAILABLE'
+      && !error.message.includes('private'));
+  assert.equal(status, 'active');
+  assert.equal(write.mock.callCount(), 1);
+  assert.equal(cleanup.mock.callCount(), 0);
+});
+
+test('audit signing failure rejects before opening a transaction or mutating status', async (t) => {
+  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
+  t.mock.method(auditService, 'buildV2', () => { throw Error('private key failure'); });
+  t.mock.method(console, 'error', () => {});
+  const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async () => fakeUser());
+  await assert.rejects(() => adminStatus('suspended'),
+    { statusCode: 503, code: 'AUDIT_WRITE_UNAVAILABLE' });
+  assert.equal(mongoose.startSession.mock.callCount(), 0);
+  assert.equal(write.mock.callCount(), 0);
+});
+
+test('known commit failure yields generic 503 without reporting success or cleanup', async (t) => {
+  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
+  t.mock.method(userRepository, 'updateStatusIfCurrent', async () =>
+    fakeUser({ status: 'suspended', sessionGeneration: 1 }));
+  mongoose.startSession.mock.mockImplementation(async () => ({
+    withTransaction: async (fn) => { await fn(); throw Error('private commit failure'); },
+    endSession: async () => {},
+  }));
+  const cleanup = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 0);
+  t.mock.method(console, 'error', () => {});
+  await assert.rejects(() => adminStatus('suspended'),
+    { statusCode: 503, code: 'AUDIT_WRITE_UNAVAILABLE' });
+  assert.equal(auditLogRepository.create.mock.callCount(), 1);
+  assert.equal(cleanup.mock.callCount(), 0);
+});
+
+test('fresh actor denial prevents a privileged status write', async (t) => {
+  t.mock.method(userRepository, 'findById', async () => fakeUser());
+  userRepository.findPrivilegedActor.mock.mockImplementation(async () => {
+    throw new AppError('Forbidden.', { statusCode: 403, code: 'FORBIDDEN' });
+  });
+  const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async () => fakeUser());
+  await assert.rejects(() => adminStatus('suspended'), { code: 'FORBIDDEN' });
+  assert.equal(write.mock.callCount(), 0);
+  assert.equal(auditLogRepository.create.mock.callCount(), 0);
+});
+
+test('unknown commit remains indeterminate and never triggers cleanup or replay', async (t) => {
+  t.mock.method(userRepository, 'findById', async () => fakeUser());
+  const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async () =>
+    fakeUser({ status: 'suspended', sessionGeneration: 1 }));
+  mongoose.startSession.mock.mockImplementation(async () => ({
+    withTransaction: async (fn) => { await fn(); throw {
+      hasErrorLabel: (label) => label === 'UnknownTransactionCommitResult',
+    }; }, endSession: async () => {},
+  }));
+  t.mock.method(console, 'error', () => {});
+  const cleanup = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 0);
+  await assert.rejects(() => adminStatus('suspended'),
+    { code: 'AUDIT_TXN_INDETERMINATE', statusCode: 503 });
+  assert.equal(write.mock.callCount(), 1);
+  assert.equal(auditLogRepository.create.mock.callCount(), 1);
+  assert.equal(cleanup.mock.callCount(), 0);
+});
+
+test('known transient status callback retry reuses exactly the same signed row', async (t) => {
+  const build = t.mock.method(auditService, 'buildV2');
+  let committedStatus = 'active';
+  let committedAudit = null;
+  let stagedAudit;
+  t.mock.method(userRepository, 'findById', async () => fakeUser({ sessionGeneration: 4 }));
+  t.mock.method(userRepository, 'updateStatusIfCurrent', async () =>
+    fakeUser({ status: 'suspended', sessionGeneration: 5 }));
+  const cleanup = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => {
+    assert.equal(committedStatus, 'suspended');
+    assert.ok(committedAudit);
+  });
+  auditLogRepository.create.mock.mockImplementation(async (row) => { stagedAudit = row; return row; });
+  mongoose.startSession.mock.mockImplementation(async () => ({
+    withTransaction: async (fn) => {
+      await fn(); // Driver discards this known-aborted attempt before callback retry.
+      stagedAudit = null;
+      assert.equal(committedStatus, 'active');
+      assert.equal(committedAudit, null);
+      const result = await fn();
+      committedStatus = result.updated.status;
+      committedAudit = stagedAudit;
+      return result;
+    }, endSession: async () => {},
+  }));
+  await adminStatus('suspended');
+  const calls = auditLogRepository.create.mock.calls;
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].arguments[0], calls[1].arguments[0]);
+  assert.equal(build.mock.callCount(), 1);
+  assert.equal(cleanup.mock.callCount(), 1);
+});
+
+test('status event validation fails before any business session', async (t) => {
+  t.mock.method(userRepository, 'findById', async () => fakeUser());
+  const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async () => fakeUser());
+  const signal = t.mock.method(auditService, 'signal', () => {});
+  await assert.rejects(() => userService.adminUpdateUser({
+    actingUserId: 'invalid-object-id', actingSessionId: ACTING_SESSION_ID,
+    targetUserId: TARGET_USER_ID, patch: { status: 'suspended' },
+  }), { statusCode: 503, code: 'AUDIT_WRITE_UNAVAILABLE' });
+  assert.equal(mongoose.startSession.mock.callCount(), 0);
+  assert.equal(write.mock.callCount(), 0);
+  assert.equal(auditLogRepository.create.mock.callCount(), 0);
+  assert.deepEqual(signal.mock.calls.map(call => call.arguments),
+    [['AUDIT_WRITE_FAILED', 'ADMIN_USER_STATUS']]);
+});
+
+for (const loss of ['revoked session', 'generation mismatch', 'lost capability']) {
+  test(`final status fence denies ${loss} before CAS`, async (t) => {
+    t.mock.method(userRepository, 'findById', async () => fakeUser());
+    const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async () => fakeUser());
+    const denied = loss === 'lost capability'
+      ? { statusCode: 403, code: 'FORBIDDEN' }
+      : { statusCode: 401, code: 'AUTH_SESSION_INVALID' };
+    const transaction = { withTransaction: async fn => fn(), endSession: async () => {} };
+    mongoose.startSession.mock.mockImplementation(async () => transaction);
+    userRepository.findPrivilegedActor.mock.mockImplementation(async (...args) => {
+      assert.deepEqual(args, [ACTING_ADMIN_ID, ACTING_SESSION_ID, 'users.manage', transaction]);
+      throw new AppError('Denied.', denied);
+    });
+    await assert.rejects(() => adminStatus('suspended'), denied);
+    assert.equal(write.mock.callCount(), 0);
+    assert.equal(auditLogRepository.create.mock.callCount(), 0);
+  });
+}
+
+// These are evidence traps, not an operator recovery implementation. Neither an
+// absent row nor plausible candidates may drive an automatic decision or replay.
+for (const evidence of ['exact row unavailable', 'missing exact ID after crash',
+  'multiple time-window candidates', 'mismatched signed row', 'intervening status/generation',
+  'absent audit row', 'matching current status']) {
+  test(`exhausted unknown commit stays indeterminate with ${evidence}`, async (t) => {
+    const reads = t.mock.method(userRepository, 'findById', async () => fakeUser());
+    const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async () =>
+      fakeUser({ status: 'suspended', sessionGeneration: 1 }));
+    let signedRow;
+    auditLogRepository.create.mock.mockImplementation(async row => { signedRow = row; return row; });
+    const lookup = t.mock.method(auditLogRepository, 'findMany', async () => {
+      if (evidence === 'exact row unavailable') throw Error('private read failure');
+      if (evidence === 'absent audit row') return [];
+      if (evidence === 'mismatched signed row') return [{ ...signedRow, targetId: ACTING_ADMIN_ID }];
+      return [signedRow, { ...signedRow, _id: new mongoose.Types.ObjectId() }];
+    });
+    const cleanup = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 0);
+    const logged = t.mock.method(console, 'error', () => {});
+    let callbacks = 0;
+    let commitAttempts = 0;
+    const unknown = Object.assign(new Error('private commit acknowledgment lost'), {
+      hasErrorLabel: label => label === 'UnknownTransactionCommitResult',
+    });
+    const commit = async () => { commitAttempts += 1; throw unknown; };
+    mongoose.startSession.mock.mockImplementation(async () => ({
+      withTransaction: async fn => {
+        callbacks += 1;
+        await fn();
+        // Simulate driver-only commit retries, without re-running the callback.
+        for (let i = 0; i < 2; i += 1) await commit().catch(() => {});
+        if (evidence === 'missing exact ID after crash') signedRow = undefined;
+        if (evidence === 'intervening status/generation') {
+          reads.mock.mockImplementation(async () => fakeUser({ status: 'active', sessionGeneration: 3 }));
+        }
+        return commit();
+      },
+      endSession: async () => { throw Error('private session cleanup'); },
+    }));
+    await assert.rejects(() => adminStatus('suspended'), {
+      statusCode: 503, code: 'AUDIT_TXN_INDETERMINATE',
+      message: 'Audit transaction outcome is indeterminate.',
+    });
+    assert.equal(callbacks, 1);
+    assert.equal(commitAttempts, 3);
+    assert.equal(mongoose.startSession.mock.callCount(), 1);
+    assert.equal(write.mock.callCount(), 1);
+    assert.equal(auditLogRepository.create.mock.callCount(), 1);
+    assert.equal(reads.mock.callCount(), 2); // Initial target and transaction only.
+    assert.equal(lookup.mock.callCount(), 0);
+    assert.equal(cleanup.mock.callCount(), 0);
+    assert.equal(logged.mock.callCount(), 1);
+    const signal = JSON.parse(logged.mock.calls[0].arguments[0]);
+    assert.deepEqual(Object.keys(signal).sort(), ['code', 'count', 'operation', 'timeBucket']);
+    assert.equal(signal.code, 'AUDIT_TXN_UNKNOWN');
+    assert.equal(signal.operation, 'ADMIN_USER_STATUS');
+    assert.equal(signal.count, 1);
+    assert.equal(/private|507f1f77|rollback|success/i.test(JSON.stringify(signal)), false);
+  });
+}
+
+test('a confirmed driver commit retry permits cleanup without replaying status', async (t) => {
+  t.mock.method(userRepository, 'findById', async () => fakeUser());
+  const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async () =>
+    fakeUser({ status: 'suspended', sessionGeneration: 1 }));
+  let confirmed = false;
+  let commitAttempts = 0;
+  const commit = async () => {
+    if (++commitAttempts === 1) throw Error('lost acknowledgment');
+    confirmed = true;
+  };
+  mongoose.startSession.mock.mockImplementation(async () => ({
+    withTransaction: async fn => {
+      const result = await fn();
+      await commit().catch(() => {});
+      await commit();
+      return result;
+    }, endSession: async () => {},
+  }));
+  const cleanup = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => {
+    assert.equal(confirmed, true);
+  });
+  assert.equal((await adminStatus('suspended')).status, 'suspended');
+  assert.equal(commitAttempts, 2);
+  assert.equal(write.mock.callCount(), 1);
+  assert.equal(auditLogRepository.create.mock.callCount(), 1);
+  assert.equal(cleanup.mock.callCount(), 1);
+});
+
+test('a losing status race does not append or perform cleanup', async (t) => {
+  let reads = 0;
+  t.mock.method(userRepository, 'findById', async () => fakeUser({
+    status: reads++ === 0 ? 'active' : 'suspended', sessionGeneration: 1,
+  }));
+  const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async () => null);
+  assert.equal((await adminStatus('suspended')).status, 'suspended');
+  assert.equal(write.mock.callCount(), 0);
+  assert.equal(auditLogRepository.create.mock.callCount(), 0);
+});
+
+test('status CAS retries only once and never logs a losing write', async (t) => {
+  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
+  const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async () => null);
+  await assert.rejects(() => adminStatus('suspended'),
+    { code: 'USER_STATUS_UPDATE_CONFLICT', statusCode: 409 });
+  assert.equal(write.mock.callCount(), 2);
+  assert.equal(auditLogRepository.create.mock.callCount(), 0);
+});
+
+test('cleanup failure keeps the committed status and appends a separate best-effort event', async (t) => {
+  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
+  t.mock.method(userRepository, 'updateStatusIfCurrent', async () =>
+    fakeUser({ status: 'suspended', sessionGeneration: 1 }));
+  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => { throw Error('private'); });
+  assert.equal((await adminStatus('suspended')).status, 'suspended');
+  assert.deepEqual(auditLogRepository.create.mock.calls.map((call) => call.arguments[0].eventType),
+    ['admin.user.status_changed', 'session.cleanup_failed']);
+});
+
+test('simultaneous status requests have one CAS winner and one signed row', async (t) => {
+  let status = 'active';
+  let reads = 0;
+  let release;
+  const bothRead = new Promise((resolve) => { release = resolve; });
+  t.mock.method(userRepository, 'findById', async () => {
+    const observed = status;
+    if (++reads <= 2) {
+      if (reads === 2) release();
+      await bothRead;
+    }
+    return fakeUser({ status: observed });
+  });
+  const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async (_, from, __, to) => {
+    if (status !== from) return null;
+    status = to;
+    return fakeUser({ status, sessionGeneration: 1 });
+  });
+  const cleanup = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 1);
+  const results = await Promise.all([adminStatus('suspended'), adminStatus('suspended')]);
+  assert.equal(results.every((result) => result.status === 'suspended'), true);
+  assert.equal(status, 'suspended');
+  assert.equal(write.mock.callCount(), 2);
+  assert.equal(auditLogRepository.create.mock.callCount(), 1);
+  assert.equal(cleanup.mock.callCount(), 1);
+});
+
+test('expected public status mutation failure aborts without a success row or cleanup', async (t) => {
+  t.mock.method(userRepository, 'findById', async () => fakeUser({ status: 'active' }));
+  t.mock.method(userRepository, 'updateStatusIfCurrent', async () => {
+    throw new AppError('domain failure', { statusCode: 409, code: 'USER_STATUS_UPDATE_CONFLICT' });
+  });
+  const cleanup = t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => 0);
+  await assert.rejects(() => adminStatus('suspended'), /domain failure/);
+  assert.equal(auditLogRepository.create.mock.callCount(), 0);
+  assert.equal(cleanup.mock.callCount(), 0);
+});
+
+test('status cleanup is generation bounded after the committed transition', async (t) => {
+  t.mock.method(userRepository, 'findById', async () => fakeUser({
+    status: 'suspended', sessionGeneration: 4,
+  }));
+  t.mock.method(userRepository, 'updateStatusIfCurrent', async (_id, from, generation, to) => {
+    assert.equal(from, 'suspended');
+    assert.equal(generation, 4);
+    assert.equal(to, 'active');
+    return fakeUser({ status: 'active', sessionGeneration: 5 });
+  });
+  let resolveCleanup;
+  const mayFinish = new Promise((resolve) => { resolveCleanup = resolve; });
+  let started;
+  const didStart = new Promise((resolve) => { started = resolve; });
+  const sessions = [{ generation: 4, revoked: false }];
+  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async (_, generation) => {
+    assert.equal(generation, 5);
+    started();
+    await mayFinish;
+    for (const session of sessions) if (session.generation < generation) session.revoked = true;
+  });
+  const recovery = adminStatus('active');
+  await didStart;
+  const newer = { generation: 5, revoked: false };
+  sessions.push(newer);
+  resolveCleanup();
+  assert.equal((await recovery).sessionGeneration, 5);
+  assert.equal(sessions[0].revoked, true);
+  assert.equal(newer.revoked, false);
 });
 

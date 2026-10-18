@@ -176,11 +176,6 @@ test('staff filters reject bracketed Mongo operators before query construction',
 test('audit filters reject bracketed Mongo operators before query construction', async (t) => {
   mockAdminAuth(t);
   t.mock.method(auditLogRepository, 'findMany', failIfCalled('auditLogRepository.findMany'));
-  t.mock.method(
-    auditLogRepository,
-    'countByFilter',
-    failIfCalled('auditLogRepository.countByFilter')
-  );
 
   const response = await authenticated(
     request(app).get('/api/v1/admin/audit-logs?actorUserId%5B%24ne%5D=')

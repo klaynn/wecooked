@@ -2,59 +2,28 @@ const { z } = require('zod');
 const { objectIdSchema } = require('../../shared/validation/object-id');
 const { EVENT_TYPES, TARGET_TYPES, OUTCOMES } = require('./audit-log.model');
 
-// Express query values are strings, but its parser can also produce arrays or
-// objects for repeated/bracketed keys. Only a missing value or a true scalar
-// reaches the underlying schema; every composite shape fails validation.
-function scalarNumber(schema) {
-  return z.preprocess(
-    (value) =>
-      value === undefined || typeof value === 'string' || typeof value === 'number'
-        ? value
-        : Number.NaN,
-    schema
-  );
+function scalar(schema) {
+  return z.preprocess((value) => value === undefined || typeof value === 'string' ? value : null,
+    schema.optional());
 }
-
-function optionalScalarString(schema) {
-  return z.preprocess(
-    (value) => (value === undefined || typeof value === 'string' ? value : null),
-    schema.optional()
-  );
-}
-
-const pageSchema = scalarNumber(z.coerce.number().int().min(1).default(1));
-const limitSchema = scalarNumber(z.coerce.number().int().min(1).max(100).default(20));
-const optionalObjectIdSchema = optionalScalarString(objectIdSchema);
-const optionalTimestampSchema = optionalScalarString(
-  z
-    .string()
-    .datetime({ offset: true, message: 'Expected an ISO-8601 timestamp with timezone.' })
-    .transform((value) => new Date(value))
-);
-
-const listAuditLogsSchema = z.object({
-  query: z
-    .object({
-      eventType: optionalScalarString(z.enum(EVENT_TYPES, 'Invalid audit event type.')),
-      actorUserId: optionalObjectIdSchema,
-      targetType: optionalScalarString(z.enum(TARGET_TYPES, 'Invalid audit target type.')),
-      targetId: optionalObjectIdSchema,
-      outcome: optionalScalarString(z.enum(OUTCOMES, 'Invalid audit outcome.')),
-      from: optionalTimestampSchema,
-      to: optionalTimestampSchema,
-      page: pageSchema,
-      limit: limitSchema,
-    })
-    .strict()
-    .superRefine((query, ctx) => {
-      if (query.from && query.to && query.from > query.to) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['to'],
-          message: 'to must be at or after from.',
-        });
-      }
-    }),
+const timestamp = z.string().datetime({ offset: true }).transform((value) => new Date(value));
+const querySchema = z.object({
+  eventType: scalar(z.enum(EVENT_TYPES)),
+  actorUserId: scalar(objectIdSchema),
+  targetType: scalar(z.enum(TARGET_TYPES)),
+  targetId: scalar(objectIdSchema),
+  outcome: scalar(z.enum(OUTCOMES)),
+  from: scalar(timestamp),
+  to: scalar(timestamp),
+  limit: scalar(z.coerce.number().int().min(1).max(100).default(20)),
+  cursor: scalar(z.string().min(1).max(2048).regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/)),
+}).strict().superRefine((query, ctx) => {
+  if (query.targetId && !query.targetType) ctx.addIssue({ code: 'custom', path: ['targetId'], message: 'targetType is required.' });
+  if (query.from && query.to && (query.from >= query.to ||
+    query.to.getTime() - query.from.getTime() > 90 * 86400000)) {
+    ctx.addIssue({ code: 'custom', path: ['to'], message: 'Invalid audit time span.' });
+  }
 });
 
+const listAuditLogsSchema = z.object({ query: querySchema });
 module.exports = { listAuditLogsSchema };

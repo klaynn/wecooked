@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const userRepository = require('./user.repository');
 const sessionService = require('../sessions/session.service');
 const auditService = require('../audit/audit.service');
+const auditLogRepository = require('../audit/audit-log.repository');
 const { hashPassword, comparePassword } = require('../../shared/security/password');
 const { hashPasswordResetToken } = require('../../shared/security/password-reset-token');
 const { hashEmailVerificationToken } = require('../../shared/security/email-verification-token');
@@ -13,6 +14,94 @@ const { AppError } = require('../../shared/errors/app-error');
 
 const DUPLICATE_KEY_ERROR_CODE = 11000;
 const MAX_STATUS_CAS_ATTEMPTS = 2;
+
+function auditUnavailable(unknown = false) {
+  return new AppError(unknown ? 'Audit transaction outcome is indeterminate.'
+    : 'Audit transaction is unavailable.', {
+    statusCode: 503, code: unknown ? 'AUDIT_TXN_INDETERMINATE' : 'AUDIT_WRITE_UNAVAILABLE',
+  });
+}
+
+// One preallocated signed row survives driver callback retries. The driver may
+// retry a commit, but this code never replays a mutation after an unknown commit.
+async function runPrivilegedAuditTransaction({ actorUserId, actorSessionId, capability,
+  event, operation = event?.eventType, mutate }) {
+  let row;
+  try {
+    if (event) row = auditService.buildV2(event);
+  } catch {
+    auditService.signal('AUDIT_WRITE_FAILED', operation);
+    throw auditUnavailable();
+  }
+  let transaction;
+  let auditFailed = false;
+  let commitUncertain = false;
+  let commitTransaction;
+  let startTransaction;
+  try {
+    transaction = await mongoose.startSession();
+    // Observe the driver's commit boundary, including its internal commit
+    // retries. A later unlabelled error cannot establish that an earlier
+    // commit aborted. Only a confirmed commit clears this uncertainty.
+    if (typeof transaction.commitTransaction === 'function') {
+      commitTransaction = transaction.commitTransaction;
+      transaction.commitTransaction = async (...args) => {
+        try {
+          const result = await commitTransaction.apply(transaction, args);
+          commitUncertain = false;
+          return result;
+        } catch (error) {
+          if (error?.hasErrorLabel?.('UnknownTransactionCommitResult')
+            || !error?.hasErrorLabel?.('TransientTransactionError')) commitUncertain = true;
+          throw error;
+        }
+      };
+    }
+    if (typeof transaction.startTransaction === 'function') {
+      startTransaction = transaction.startTransaction;
+      transaction.startTransaction = (...args) => {
+        // withTransaction can otherwise restart its callback if a commit retry
+        // returns a transient label after an earlier uncertain commit.
+        if (commitUncertain) throw auditUnavailable(true);
+        return startTransaction.apply(transaction, args);
+      };
+    }
+    return await transaction.withTransaction(async () => {
+      if (commitUncertain) throw auditUnavailable(true);
+      const actor = await userRepository.findPrivilegedActor(
+        actorUserId, actorSessionId, capability, transaction
+      );
+      const outcome = await mutate(transaction, actor);
+      if (outcome.winner) {
+        if (!row) throw new TypeError('Required audit event missing.');
+        try { await auditLogRepository.create(row, transaction); }
+        catch {
+          auditFailed = true;
+          auditService.signal('AUDIT_WRITE_FAILED', operation);
+          throw auditUnavailable();
+        }
+      }
+      return outcome;
+    }, { writeConcern: { w: 'majority' } });
+  } catch (error) {
+    if (commitUncertain || error?.hasErrorLabel?.('UnknownTransactionCommitResult')) {
+      auditService.signal('AUDIT_TXN_UNKNOWN', operation);
+      throw auditUnavailable(true);
+    }
+    if (auditFailed || error?.code === 'AUDIT_WRITE_UNAVAILABLE') throw auditUnavailable();
+    if (error instanceof AppError) throw error;
+    auditService.signal('AUDIT_WRITE_FAILED', operation);
+    throw auditUnavailable();
+  } finally {
+    // Closing the client session cannot change a commit outcome already
+    // returned by the driver, or replace the original transaction error.
+    if (transaction) {
+      if (commitTransaction) transaction.commitTransaction = commitTransaction;
+      if (startTransaction) transaction.startTransaction = startTransaction;
+      try { await transaction.endSession(); } catch { /* connection cleanup only */ }
+    }
+  }
+}
 
 // Fixed list-sort map. Every entry carries `_id` as a final tiebreaker so
 // pagination is deterministic even when the primary key (createdAt / name) is
@@ -251,10 +340,10 @@ async function listUsers({ search, role, status, sort, page, limit }) {
  * that committed generation, so it cannot remove a current/newer session and
  * its timing is never part of the validity decision.
  *
- * Cross-module revocation goes through SessionService only; this module
- * never imports the Session model or repository.
+ * Cross-module cleanup goes through SessionService. The fresh staff decision
+ * check is performed by UserRepository against Session and User in the transaction.
  */
-async function adminUpdateUser({ actingUserId, actingUserRole, targetUserId, patch }) {
+async function adminUpdateUser({ actingUserId, actingSessionId, targetUserId, patch }) {
   // Canonicalise the target id before any identity comparison. It arrives as a
   // validated-but-not-normalised hex string — mongoose.Types.ObjectId.isValid()
   // accepts a 24-char hex string in ANY case — while actingUserId is already
@@ -294,18 +383,31 @@ async function adminUpdateUser({ actingUserId, actingUserRole, targetUserId, pat
 
   for (let attempt = 0; attempt < MAX_STATUS_CAS_ATTEMPTS; attempt += 1) {
     const fromStatus = target.status;
-    const statusChanged = update.status !== fromStatus;
-    const observedGeneration = effectiveSessionGeneration(target);
-    const suspending = update.status === 'suspended';
-
-    const updated = await userRepository.updateStatusIfCurrent(
-      targetId,
-      fromStatus,
-      observedGeneration,
-      update.status
-    );
-
-    if (!updated) {
+    const event = update.status === fromStatus ? null : {
+      eventType: 'admin.user.status_changed', actorKind: 'verified_user',
+      actorUserId: actingUserId, actorRole: 'admin', actorSessionId: actingSessionId,
+      targetType: 'user', targetId, outcome: 'success', reasonCode: null,
+      metadata: { fromStatus, toStatus: update.status },
+    };
+    const outcome = await runPrivilegedAuditTransaction({
+      actorUserId: actingUserId, actorSessionId: actingSessionId,
+      capability: 'users.manage', event, operation: 'ADMIN_USER_STATUS',
+      mutate: async (transaction) => {
+        const current = await userRepository.findById(targetId, transaction);
+        if (!current) throw userNotFoundError();
+        if (!event && current.status !== fromStatus) return { winner: false, retry: true };
+        if (current.status === update.status) return { winner: false, updated: current };
+        if (current.status !== fromStatus
+          || effectiveSessionGeneration(current) !== effectiveSessionGeneration(target)) {
+          return { winner: false, retry: true };
+        }
+        const updated = await userRepository.updateStatusIfCurrent(
+          targetId, fromStatus, effectiveSessionGeneration(current), update.status, transaction
+        );
+        return updated ? { winner: true, updated } : { winner: false, retry: true };
+      },
+    });
+    if (outcome.retry) {
       const current = await userRepository.findById(targetId);
       if (!current) {
         throw userNotFoundError();
@@ -316,43 +418,22 @@ async function adminUpdateUser({ actingUserId, actingUserRole, targetUserId, pat
       target = current;
       continue;
     }
-
-    if (statusChanged || suspending) {
+    if (outcome.winner) {
       try {
         await sessionService.revokeAllSessionsBeforeGeneration(
           targetId,
-          effectiveSessionGeneration(updated)
+          effectiveSessionGeneration(outcome.updated)
         );
-      } catch (error) {
-        if (statusChanged) {
-          await auditService.record({
-            eventType: 'admin.user.status_changed',
-            actorUserId: actingUserId,
-            actorRole: actingUserRole,
-            targetType: 'user',
-            targetId,
-            outcome: 'partial_failure',
-            reasonCode: 'SESSION_REVOCATION_FAILED',
-            metadata: { fromStatus, toStatus: update.status },
-          });
-        }
-        throw error;
+      } catch {
+        await auditService.insertV2({
+          eventType: 'session.cleanup_failed', actorKind: 'verified_user',
+          actorUserId: actingUserId, actorRole: 'admin', actorSessionId: actingSessionId,
+          targetType: 'user', targetId, outcome: 'failure',
+          reasonCode: 'SESSION_REVOCATION_FAILED', metadata: {},
+        }, { operation: 'session.cleanup_failed' });
       }
     }
-
-    if (statusChanged) {
-      await auditService.record({
-        eventType: 'admin.user.status_changed',
-        actorUserId: actingUserId,
-        actorRole: actingUserRole,
-        targetType: 'user',
-        targetId,
-        outcome: 'success',
-        metadata: { fromStatus, toStatus: update.status },
-      });
-    }
-
-    return updated;
+    return outcome.updated;
   }
 
   throw statusUpdateConflictError();
@@ -740,6 +821,7 @@ module.exports = {
   linkAuthIdentity,
   listUsers,
   adminUpdateUser,
+  runPrivilegedAuditTransaction,
   updateOwnProfile,
   persistAvatarIfCurrent,
   changePassword,

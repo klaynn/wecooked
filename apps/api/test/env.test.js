@@ -12,7 +12,54 @@ const REQUIRED_EMAIL_ENV = {
   EMAIL_VERIFICATION_URL: 'http://localhost:5173/verify-email',
   EMAIL_CHANGE_VERIFICATION_URL: 'wecooked://verify-email-change',
   GOOGLE_OAUTH_CLIENT_IDS: 'test-web-client-1.apps.googleusercontent.com',
+  AUDIT_HMAC_KEYS: JSON.stringify({ key_one: 'synthetic-integrity-key-000000000001' }),
+  AUDIT_HMAC_CURRENT_KEY_ID: 'key_one',
+  AUDIT_CURSOR_HMAC_KEY: 'synthetic-cursor-key-00000000000001',
+  AUDIT_SOURCE_HASH_KEY: 'synthetic-source-key-00000000000001',
 };
+
+test('atomic auditing starts without a journal configuration and exposes only S0 audit keys', () => {
+  const config = parseEnv({ ...REQUIRED_EMAIL_ENV,
+    MONGODB_URI: 'mongodb://127.0.0.1:27017/wecooked_dev',
+    JWT_ACCESS_SECRET: VALID_JWT_ACCESS_SECRET });
+  assert.deepEqual(Object.keys(config.audit).sort(),
+    ['currentKeyId', 'cursorKey', 'keyring', 'sourceHashKey']);
+});
+
+test('audit keyring is required outside tests, distinct, and rotation keeps prior verification keys', () => {
+  const base = { ...REQUIRED_EMAIL_ENV, MONGODB_URI: 'mongodb://127.0.0.1:27017/wecooked_dev',
+    JWT_ACCESS_SECRET: VALID_JWT_ACCESS_SECRET };
+  assert.throws(() => parseEnv({ ...base, AUDIT_HMAC_KEYS: undefined }), /AUDIT_HMAC_KEYS/);
+  assert.throws(() => parseEnv({ ...base, AUDIT_HMAC_CURRENT_KEY_ID: 'missing' }), /AUDIT_HMAC_CURRENT_KEY_ID/);
+  assert.throws(() => parseEnv({ ...base, AUDIT_CURSOR_HMAC_KEY: base.AUDIT_SOURCE_HASH_KEY }), /distinct/);
+  const config = parseEnv({ ...base, AUDIT_HMAC_KEYS: JSON.stringify({ key_one: 'synthetic-integrity-key-000000000001', key_two: 'synthetic-integrity-key-000000000002' }),
+    AUDIT_HMAC_CURRENT_KEY_ID: 'key_two' });
+  assert.equal(config.audit.currentKeyId, 'key_two');
+  assert.equal(Object.keys(config.audit.keyring).length, 2);
+});
+
+test('removing the journal does not relax HMAC, cursor, or source key validation', () => {
+  const base = { ...REQUIRED_EMAIL_ENV, NODE_ENV: 'development',
+    MONGODB_URI: 'mongodb://127.0.0.1:27017/wecooked_dev',
+    JWT_ACCESS_SECRET: VALID_JWT_ACCESS_SECRET };
+  for (const patch of [
+    { AUDIT_HMAC_KEYS: '{invalid' },
+    { AUDIT_HMAC_KEYS: '{}' },
+    { AUDIT_HMAC_KEYS: JSON.stringify({ key_one: 'short' }) },
+    { AUDIT_HMAC_KEYS: '{"__proto__":"synthetic-integrity-key-000000000001"}' },
+    { AUDIT_HMAC_CURRENT_KEY_ID: undefined },
+    { AUDIT_CURSOR_HMAC_KEY: undefined },
+    { AUDIT_CURSOR_HMAC_KEY: 'short' },
+    { AUDIT_SOURCE_HASH_KEY: undefined },
+    { AUDIT_SOURCE_HASH_KEY: ' '.repeat(32) },
+    { AUDIT_CURSOR_HMAC_KEY: base.JWT_ACCESS_SECRET },
+    { AUDIT_SOURCE_HASH_KEY: base.JWT_ACCESS_SECRET },
+    { AUDIT_CURSOR_HMAC_KEY: JSON.parse(base.AUDIT_HMAC_KEYS).key_one },
+    { AUDIT_SOURCE_HASH_KEY: JSON.parse(base.AUDIT_HMAC_KEYS).key_one },
+  ]) {
+    assert.throws(() => parseEnv({ ...base, ...patch }), /AUDIT_/);
+  }
+});
 
 test('parseEnv accepts a valid configuration', () => {
   const result = parseEnv({

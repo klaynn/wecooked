@@ -9,9 +9,50 @@ const assert = require('node:assert/strict');
 const express = require('express');
 const request = require('supertest');
 
-const { requireCapability } = require('../src/middleware/require-capability.middleware');
+const { requireCapability, operationFor, recordDenied } = require('../src/middleware/require-capability.middleware');
+const auditService = require('../src/modules/audit/audit.service');
 const { CAPABILITIES } = require('../src/shared/security/capabilities');
 const { errorMiddleware } = require('../src/middleware/error.middleware');
+
+test('only exact mapped protected mutations receive a denial operation code', () => {
+  assert.equal(operationFor({ method: 'GET', originalUrl: '/api/v1/admin/audit-logs?x=y' }, 'monitoring.read'), 'AUDIT_LOGS_LIST');
+  assert.equal(operationFor({ method: 'PATCH', originalUrl: '/api/v1/users/507f1f77bcf86cd799439301' }, 'users.manage'), 'ADMIN_USER_STATUS');
+  assert.equal(operationFor({ method: 'POST', originalUrl: '/api/v1/staff/moderator-applications/id/approve' }, 'staff.manage'), 'STAFF_APPLICATION_APPROVE');
+  assert.equal(operationFor({ method: 'POST', originalUrl: '/api/v1/recipes/drafts' }, 'catalog.write'), 'CATALOG_RECIPE_WRITE');
+  assert.equal(operationFor({ method: 'POST', originalUrl: '/api/v1/ingredients' }, 'catalog.write'), 'CATALOG_INGREDIENT_WRITE');
+  assert.equal(operationFor({ method: 'PATCH', originalUrl: '/api/v1/ingredients/id' }, 'catalog.write'), 'CATALOG_INGREDIENT_WRITE');
+  assert.equal(operationFor({ method: 'DELETE', originalUrl: '/api/v1/ingredients/id' }, 'catalog.write'), 'CATALOG_INGREDIENT_WRITE');
+  assert.equal(operationFor({ method: 'POST', originalUrl: '/api/v1/ingredients/resolve' }, 'catalog.write'), null);
+  assert.equal(operationFor({ method: 'POST', originalUrl: '/api/v1/ingredients/alias-collisions' }, 'catalog.write'), null);
+  assert.equal(operationFor({ method: 'GET', originalUrl: '/api/v1/users' }, 'users.manage'), null);
+});
+
+test('mapped verified denial records only exact server-owned metadata', async (t) => {
+  let captured;
+  t.mock.method(auditService, 'insertV2', async (event) => { captured = event; return event; });
+  await recordDenied({ auth: { userId: '507f1f77bcf86cd799439301', role: 'moderator',
+    sessionId: '507f1f77bcf86cd799439302' }, ip: '192.0.2.1' },
+  'monitoring.read', 'AUDIT_LOGS_LIST');
+  assert.deepEqual(captured.metadata, { operationCode: 'AUDIT_LOGS_LIST', capability: 'monitoring.read' });
+  assert.equal(captured.reasonCode, 'CAPABILITY_DENIED');
+  assert.equal(JSON.stringify(captured).includes('192.0.2.1'), false);
+});
+
+test('repeated anonymous denials beyond the source budget emit a bounded drop signal', async (t) => {
+  const warnings = [];
+  const insert = t.mock.method(auditService, 'insertV2', async (event) => event);
+  t.mock.method(console, 'error', (value) => warnings.push(JSON.parse(value)));
+  const req = { ip: '192.0.2.251' };
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    await recordDenied(req, 'monitoring.read', 'AUDIT_LOGS_LIST');
+  }
+  assert.equal(insert.mock.callCount(), 5);
+  const dropped = warnings.filter((warning) => warning.code === 'AUDIT_RATE_DROPPED');
+  assert.equal(dropped.length, 1);
+  assert.deepEqual(Object.keys(dropped[0]).sort(), ['code', 'count', 'operation', 'timeBucket']);
+  assert.equal(dropped[0].operation, 'AUDIT_LOGS_LIST');
+  assert.equal(JSON.stringify(warnings).includes(req.ip), false);
+});
 
 function buildTestApp({ role, capability = CAPABILITIES.CATALOG_WRITE, includeAuth = true }) {
   const app = express();

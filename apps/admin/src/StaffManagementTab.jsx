@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   AlertCircle, Check, Clock, RefreshCw,
   ShieldCheck, UserMinus, X,
@@ -13,6 +13,7 @@ import {
 import { staffErrorMessage } from './staffErrorMessage.js';
 import { classifyApprovedApplications } from './approvedApplicationPolicy.js';
 import ManagementPagination from './ManagementPagination.jsx';
+import { adminMutationSafety, adminMutationSafetyMessage, AdminMutationSafetyError } from './adminMutationSafety.js';
 
 const STATUSES = ['pending', 'approved', 'rejected'];
 const PAGE_LIMIT = 20;
@@ -29,7 +30,7 @@ function label(value) {
   return value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ');
 }
 
-function DecisionDialog({ action, application, busy, error, onCancel, onConfirm }) {
+function DecisionDialog({ action, application, busy, blocked, error, onCancel, onConfirm }) {
   const rejecting = action === 'reject';
   const demoting = action === 'demote';
   const [reason, setReason] = useState('');
@@ -45,6 +46,7 @@ function DecisionDialog({ action, application, busy, error, onCancel, onConfirm 
 
   function submit(event) {
     event.preventDefault();
+    if (busy || blocked) return;
     if (rejecting && (!trimmedReason || trimmedReason.length > 500)) return;
     onConfirm(rejecting ? trimmedReason : undefined);
   }
@@ -81,7 +83,7 @@ function DecisionDialog({ action, application, busy, error, onCancel, onConfirm 
           {error && <div className="wc-staff-alert" role="alert"><AlertCircle size={15} /> {error}</div>}
           <div className="wc-staff-modal-actions">
             <button type="button" className="wc-staff-button secondary" onClick={onCancel} disabled={busy}>Cancel</button>
-            <button type="submit" className={`wc-staff-button ${rejecting || demoting ? 'danger' : 'primary'}`} disabled={busy || (rejecting && !trimmedReason)}>
+            <button type="submit" className={`wc-staff-button ${rejecting || demoting ? 'danger' : 'primary'}`} disabled={busy || blocked || (rejecting && !trimmedReason)}>
               {busy ? 'Working…' : title}
             </button>
           </div>
@@ -92,6 +94,10 @@ function DecisionDialog({ action, application, busy, error, onCancel, onConfirm 
 }
 
 export default function StaffManagementTab({ onAuthorityLost }) {
+  const safety = useSyncExternalStore(adminMutationSafety.subscribe,
+    adminMutationSafety.getSnapshot, adminMutationSafety.getServerSnapshot);
+  const mutationBlocked = safety !== 'ready';
+  const actionBusyRef = useRef(false);
   const [status, setStatus] = useState('pending');
   const [page, setPage] = useState(1);
   const [nonce, setNonce] = useState(0);
@@ -129,7 +135,8 @@ export default function StaffManagementTab({ onAuthorityLost }) {
   }
 
   async function confirmAction(reason) {
-    if (!dialog || actionBusy) return;
+    if (!dialog || actionBusyRef.current || adminMutationSafety.getSnapshot() !== 'ready') return;
+    actionBusyRef.current = true;
     setActionBusy(true);
     setActionError('');
     try {
@@ -144,12 +151,19 @@ export default function StaffManagementTab({ onAuthorityLost }) {
       setDialog(null);
       refresh();
     } catch (error) {
-      setActionError(staffErrorMessage(error));
+      setActionError(error instanceof AdminMutationSafetyError ? error.message : staffErrorMessage(error));
       if (['MODERATOR_APPLICATION_NOT_PENDING', 'MODERATOR_APPLICATION_NOT_ELIGIBLE', 'MODERATOR_TARGET_INVALID'].includes(error?.code)) refresh();
       if (error?.isForbidden && typeof onAuthorityLost === 'function') onAuthorityLost();
     } finally {
+      actionBusyRef.current = false;
       setActionBusy(false);
     }
+  }
+
+  function openDecision(action, application) {
+    if (actionBusyRef.current || adminMutationSafety.getSnapshot() !== 'ready') return;
+    setActionError('');
+    setDialog({ action, application });
   }
 
   const approvedRows = useMemo(
@@ -216,6 +230,7 @@ export default function StaffManagementTab({ onAuthorityLost }) {
         {state.pagination && <span>{totalItems} {status} application{totalItems === 1 ? '' : 's'}</span>}
       </div>
 
+      {mutationBlocked && <div className="wc-staff-alert" role="alert">{adminMutationSafetyMessage(safety)}</div>}
       {notice && <div className="wc-staff-notice" role="status"><Check size={15} /> {notice}</div>}
       {state.error && <div className="wc-staff-alert" role="alert"><AlertCircle size={15} /> {state.error}</div>}
 
@@ -251,11 +266,11 @@ export default function StaffManagementTab({ onAuthorityLost }) {
                         <td>
                           <div className="wc-staff-actions">
                             {status === 'pending' && <>
-                              <button type="button" className="wc-staff-button primary" onClick={() => { setActionError(''); setDialog({ action: 'approve', application }); }}><ShieldCheck size={14} /> Approve</button>
-                              <button type="button" className="wc-staff-button danger" onClick={() => { setActionError(''); setDialog({ action: 'reject', application }); }}>Reject</button>
+                              <button type="button" className="wc-staff-button primary" disabled={actionBusy || mutationBlocked} onClick={() => openDecision('approve', application)}><ShieldCheck size={14} /> Approve</button>
+                              <button type="button" className="wc-staff-button danger" disabled={actionBusy || mutationBlocked} onClick={() => openDecision('reject', application)}>Reject</button>
                             </>}
                             {status === 'approved' && isCurrentAuthority && (
-                              <button type="button" className="wc-staff-button danger" onClick={() => { setActionError(''); setDialog({ action: 'demote', application }); }}><UserMinus size={14} /> Demote Moderator</button>
+                              <button type="button" className="wc-staff-button danger" disabled={actionBusy || mutationBlocked} onClick={() => openDecision('demote', application)}><UserMinus size={14} /> Demote Moderator</button>
                             )}
                             {status === 'approved' && !isCurrentAuthority && <span>No demotion action</span>}
                             {status === 'rejected' && <span>No actions</span>}
@@ -269,7 +284,7 @@ export default function StaffManagementTab({ onAuthorityLost }) {
             )}
       </div>
 
-      {dialog && <DecisionDialog action={dialog.action} application={dialog.application} busy={actionBusy} error={actionError} onCancel={() => { if (!actionBusy) setDialog(null); }} onConfirm={confirmAction} />}
+      {dialog && <DecisionDialog action={dialog.action} application={dialog.application} busy={actionBusy} blocked={mutationBlocked} error={actionError} onCancel={() => { if (!actionBusy) setDialog(null); }} onConfirm={confirmAction} />}
     </div>
   );
 }

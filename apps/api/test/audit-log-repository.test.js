@@ -1,86 +1,43 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-
 const AuditLog = require('../src/modules/audit/audit-log.model');
 const repository = require('../src/modules/audit/audit-log.repository');
 
-test('repository creates and returns an allowlisted audit event', async (t) => {
-  const event = {
-    eventType: 'admin.staff.moderator_demoted',
-    actorUserId: '507f1f77bcf86cd799439301',
-    actorRole: 'admin',
-    targetType: 'user',
-    targetId: '507f1f77bcf86cd799439302',
-    outcome: 'success',
-    metadata: { fromRole: 'moderator', toRole: 'user' },
-  };
-  const created = { _id: '507f1f77bcf86cd799439303', ...event };
-  let captured;
-  t.mock.method(AuditLog, 'create', async (value) => {
-    captured = value;
-    return created;
+test('repository inserts with the supplied transaction session', async (t) => {
+  const session = { marker: true };
+  const saved = { _id: '507f1f77bcf86cd799439301' };
+  const save = t.mock.method(AuditLog.prototype, 'save', async function (options) {
+    assert.equal(options.session, session);
+    return saved;
   });
-
-  const result = await repository.create(event);
-
-  assert.equal(captured, event);
-  assert.equal(result, created);
+  assert.equal(await repository.create({ eventType: 'security.audit_log.read', schemaVersion: 2,
+    integrity: { version: 1, keyId: 'test', digest: 'a'.repeat(64) } }, session), saved);
+  assert.equal(save.mock.callCount(), 1);
 });
 
-test('repository applies the fixed stable newest-first sort, skip, and limit', async (t) => {
+test('repository refuses unsigned new events before a persistence call and accepts legacy', async (t) => {
+  const create = t.mock.method(AuditLog, 'create', async (event) => event);
+  const save = t.mock.method(AuditLog.prototype, 'save', async function () { return this; });
+  for (const eventType of AuditLog.EVENT_TYPES.filter((type) => !AuditLog.LEGACY_EVENT_TYPES.includes(type))) {
+    assert.throws(() => repository.create({ eventType }), /signed v2/);
+    assert.throws(() => repository.create({ eventType }, {}), /signed v2/);
+  }
+  assert.equal(create.mock.callCount(), 0);
+  assert.equal(save.mock.callCount(), 0);
+  const legacy = { eventType: AuditLog.LEGACY_EVENT_TYPES[0] };
+  assert.equal(await repository.create(legacy), legacy);
+});
+
+test('repository uses stable descending keyset work without skip or count', async (t) => {
   const calls = [];
-  const expected = [{ _id: '507f1f77bcf86cd799439399' }];
-  const query = {
-    sort(value) {
-      calls.push(['sort', value]);
-      return this;
-    },
-    skip(value) {
-      calls.push(['skip', value]);
-      return this;
-    },
-    limit(value) {
-      calls.push(['limit', value]);
-      return Promise.resolve(expected);
-    },
-  };
-  const filter = { eventType: 'admin.user.status_changed' };
-  const find = t.mock.method(AuditLog, 'find', (value) => {
-    calls.push(['find', value]);
-    return query;
-  });
-
-  const result = await repository.findMany({ filter, skip: 40, limit: 20 });
-
-  assert.equal(find.mock.callCount(), 1);
-  assert.deepEqual(calls, [
-    ['find', filter],
-    ['sort', { createdAt: -1, _id: -1 }],
-    ['skip', 40],
-    ['limit', 20],
-  ]);
-  assert.equal(result, expected);
-});
-
-test('repository counts by the already-constructed filter', async (t) => {
-  const filter = { outcome: 'partial_failure' };
-  let captured;
-  t.mock.method(AuditLog, 'countDocuments', async (value) => {
-    captured = value;
-    return 7;
-  });
-  assert.equal(await repository.countByFilter(filter), 7);
-  assert.equal(captured, filter);
-});
-
-test('repository exposes create and read operations only, never mutations', () => {
-  assert.deepEqual(Object.keys(repository).sort(), ['countByFilter', 'create', 'findMany']);
-  assert.equal(repository.update, undefined);
-  assert.equal(repository.delete, undefined);
-  assert.equal(repository.updateById, undefined);
-  assert.equal(repository.deleteById, undefined);
-  assert.equal(repository.replace, undefined);
-  assert.equal(repository.upsert, undefined);
-  assert.equal(repository.updateMany, undefined);
-  assert.equal(repository.deleteMany, undefined);
+  const expected = [{ _id: '507f1f77bcf86cd799439302' }];
+  const query = { sort(value) { calls.push(['sort', value]); return this; },
+    limit(value) { calls.push(['limit', value]); return this; },
+    lean() { calls.push(['lean']); return expected; } };
+  t.mock.method(AuditLog, 'find', (value) => { calls.push(['find', value]); return query; });
+  const filter = { eventType: 'security.audit_log.read' };
+  assert.equal(await repository.findMany({ filter, limit: 21 }), expected);
+  assert.deepEqual(calls, [ ['find', filter], ['sort', { createdAt: -1, _id: -1 }],
+    ['limit', 21], ['lean'] ]);
+  assert.deepEqual(Object.keys(repository).sort(), ['create', 'findMany']);
 });

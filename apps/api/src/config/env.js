@@ -56,6 +56,25 @@ const googleOAuthClientIdsSchema = z
     'Each GOOGLE_OAUTH_CLIENT_IDS entry must be 255 characters or fewer'
   );
 
+const auditKeyIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,32}$/);
+const auditSecretSchema = z.string().refine((value) =>
+  Buffer.byteLength(value, 'utf8') >= 32 && Buffer.byteLength(value, 'utf8') <= 4096
+  && value.trim().length > 0, 'audit secret must contain 32 to 4096 nonblank bytes');
+const auditKeyringSchema = z.string().transform((value, ctx) => {
+  try {
+    const keys = JSON.parse(value);
+    if (!keys || Array.isArray(keys) || typeof keys !== 'object'
+      || Object.keys(keys).length === 0 || Object.keys(keys).length > 10
+      || Object.entries(keys).some(([id, secret]) =>
+        !auditKeyIdSchema.safeParse(id).success || ['__proto__', 'constructor', 'prototype'].includes(id)
+        || !auditSecretSchema.safeParse(secret).success)) throw new Error();
+    return keys;
+  } catch {
+    ctx.addIssue({ code: 'custom', message: 'AUDIT_HMAC_KEYS must be a JSON object of valid key IDs and secrets' });
+    return z.NEVER;
+  }
+});
+
 function hasExplicitMongoDatabase(uri) {
   const schemeEnd = uri.indexOf('://');
   const pathStart = uri.indexOf('/', schemeEnd + 3);
@@ -125,8 +144,23 @@ const envSchema = z
     OPENAI_API_KEY: z.string().trim().optional().default(''),
     OPENAI_MODEL: z.string().trim().optional().default(''),
     EXPO_PUSH_ACCESS_TOKEN: z.string().trim().max(2048).optional().default(''),
+    AUDIT_HMAC_KEYS: auditKeyringSchema,
+    AUDIT_HMAC_CURRENT_KEY_ID: auditKeyIdSchema,
+    AUDIT_CURSOR_HMAC_KEY: auditSecretSchema,
+    AUDIT_SOURCE_HASH_KEY: auditSecretSchema,
   })
   .superRefine((value, ctx) => {
+    if (value.AUDIT_HMAC_KEYS && !Object.hasOwn(value.AUDIT_HMAC_KEYS, value.AUDIT_HMAC_CURRENT_KEY_ID)) {
+      ctx.addIssue({ code: 'custom', path: ['AUDIT_HMAC_CURRENT_KEY_ID'], message: 'current audit key is absent from keyring' });
+    }
+    if (value.AUDIT_HMAC_KEYS && (Object.values(value.AUDIT_HMAC_KEYS).includes(value.AUDIT_CURSOR_HMAC_KEY)
+      || Object.values(value.AUDIT_HMAC_KEYS).includes(value.AUDIT_SOURCE_HASH_KEY)
+      || Object.values(value.AUDIT_HMAC_KEYS).includes(value.JWT_ACCESS_SECRET)
+      || value.AUDIT_CURSOR_HMAC_KEY === value.AUDIT_SOURCE_HASH_KEY
+      || value.AUDIT_CURSOR_HMAC_KEY === value.JWT_ACCESS_SECRET
+      || value.AUDIT_SOURCE_HASH_KEY === value.JWT_ACCESS_SECRET)) {
+      ctx.addIssue({ code: 'custom', path: ['AUDIT_CURSOR_HMAC_KEY'], message: 'audit keys must be distinct' });
+    }
     if (value.NODE_ENV === 'production' && !hasExplicitMongoDatabase(value.MONGODB_URI)) {
       ctx.addIssue({
         code: 'custom',
@@ -172,6 +206,13 @@ const TEST_GOOGLE_DEFAULTS = {
   GOOGLE_OAUTH_CLIENT_IDS: 'test-google-client-id.apps.googleusercontent.com',
 };
 
+const TEST_AUDIT_DEFAULTS = {
+  AUDIT_HMAC_KEYS: JSON.stringify({ test_v1: 'test-audit-integrity-key-000000000001' }),
+  AUDIT_HMAC_CURRENT_KEY_ID: 'test_v1',
+  AUDIT_CURSOR_HMAC_KEY: 'test-audit-cursor-key-00000000000001',
+  AUDIT_SOURCE_HASH_KEY: 'test-audit-source-key-00000000000001',
+};
+
 /**
  * Pure validation function: takes a raw env-like object and returns a
  * normalized config, or throws a descriptive Error. Has no side effects,
@@ -183,7 +224,7 @@ function parseEnv(source) {
   // while development/production still fail closed when configuration is absent.
   const normalizedSource =
     source.NODE_ENV === 'test'
-      ? { ...TEST_EMAIL_DEFAULTS, ...TEST_GOOGLE_DEFAULTS, ...source }
+      ? { ...TEST_EMAIL_DEFAULTS, ...TEST_GOOGLE_DEFAULTS, ...TEST_AUDIT_DEFAULTS, ...source }
       : source;
   const result = envSchema.safeParse(normalizedSource);
 
@@ -231,6 +272,12 @@ function parseEnv(source) {
       model: parsed.OPENAI_MODEL,
     },
     expoPushAccessToken: parsed.EXPO_PUSH_ACCESS_TOKEN,
+    audit: {
+      keyring: parsed.AUDIT_HMAC_KEYS,
+      currentKeyId: parsed.AUDIT_HMAC_CURRENT_KEY_ID,
+      cursorKey: parsed.AUDIT_CURSOR_HMAC_KEY,
+      sourceHashKey: parsed.AUDIT_SOURCE_HASH_KEY,
+    },
   };
 }
 

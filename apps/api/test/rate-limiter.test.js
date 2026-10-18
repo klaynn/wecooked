@@ -19,7 +19,34 @@ const {
   createAssistantRateLimiters,
   AVATAR_UPLOAD_RATE_LIMIT,
   createAvatarUploadRateLimiter,
+  createAnonymousAuditBudget,
+  createAuditReadRateLimiter,
 } = require('../src/middleware/rate-limiter');
+
+test('anonymous audit budget is per hashed source and capped per process', () => {
+  let time = 0;
+  const allow = createAnonymousAuditBudget({ now: () => time,
+    key: () => 'synthetic-source-key-00000000000001' });
+  for (let i = 0; i < 5; i++) assert.equal(allow({ ip: '192.0.2.1' }), true);
+  assert.equal(allow({ ip: '192.0.2.1' }), false);
+  assert.equal(allow({ ip: '192.0.2.2' }), true);
+  for (let source = 3; source <= 20; source++) {
+    for (let i = 0; i < 5; i++) assert.equal(allow({ ip: `192.0.2.${source}` }), true);
+  }
+  for (let i = 0; i < 4; i++) assert.equal(allow({ ip: '192.0.2.21' }), true);
+  assert.equal(allow({ ip: '192.0.2.22' }), false);
+  time = 15 * 60 * 1000;
+  assert.equal(allow({ ip: '192.0.2.1' }), true);
+});
+
+test('audit read limiter is a dedicated per-user 60/15-minute limiter', async () => {
+  const app = express();
+  app.use((req, res, next) => { req.auth = { userId: 'audit-reader-1' }; next(); });
+  app.get('/audit', createAuditReadRateLimiter(), (req, res) => res.json({ ok: true }));
+  app.use(errorMiddleware);
+  for (let i = 0; i < 60; i++) assert.equal((await request(app).get('/audit')).status, 200);
+  assert.equal((await request(app).get('/audit')).status, 429);
+});
 const { errorMiddleware } = require('../src/middleware/error.middleware');
 const { createApp, configureProxyTrust } = require('../src/app');
 

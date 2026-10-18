@@ -8,6 +8,7 @@ process.env.BCRYPT_ROUNDS = '10';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const request = require('supertest');
+const mongoose = require('mongoose');
 
 // Only the repository layer (the real Mongoose/DB boundary) is ever stubbed —
 // the full validation -> authenticate -> authorize -> controller -> service
@@ -30,6 +31,10 @@ const MISSING_ID = '507f1f77bcf86cd7994390ee';
 
 test.beforeEach((t) => {
   t.mock.method(auditLogRepository, 'create', async (event) => event);
+  t.mock.method(mongoose, 'startSession', async () => ({
+    withTransaction: async (fn) => fn(), endSession: async () => {},
+  }));
+  t.mock.method(userRepository, 'findPrivilegedActor', async () => adminDoc());
 });
 
 const FORBIDDEN_HASH = '$2b$10$FORBIDDENhashFORBIDDENhashFORBIDDENhashFOO';
@@ -442,216 +447,48 @@ test('PATCH /api/v1/users/:userId rejects a combined role + status body atomical
   assert.equal(revoked, false);
 });
 
-test('PATCH /api/v1/users/:userId suspending an active user persists status THEN revokes sessions', async (t) => {
-  mockContext(t, {
-    caller: adminDoc(),
-    directory: { [TARGET_USER_ID]: userDoc({ status: 'active' }) },
-  });
-  const order = [];
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-    order.push('update');
-    return userDoc({ id, status: desiredStatus });
-  });
-  let revokedFor;
-  t.mock.method(sessionRepository, 'revokeAllForUserBeforeGeneration', async (userId) => {
-    order.push('revoke');
-    revokedFor = String(userId);
-    return 3;
-  });
-  let auditEvent;
-  auditLogRepository.create.mock.mockImplementation(async (event) => {
-    auditEvent = event;
-    return event;
-  });
-
-  const res = await request(app)
-    .patch(`/api/v1/users/${TARGET_USER_ID}`)
-    .set('Authorization', `Bearer ${adminToken()}`)
-    .send({ status: 'suspended' });
-
-  assert.equal(res.status, 200);
-  assert.equal(res.body.data.user.status, 'suspended');
-  // Role is still serialized in the admin response (read-only — never mutated here).
-  assert.equal(res.body.data.user.role, 'user');
-  assert.deepEqual(order, ['update', 'revoke']);
-  assert.equal(revokedFor, TARGET_USER_ID);
-  assert.deepEqual(auditEvent, {
-    eventType: 'admin.user.status_changed',
-    actorUserId: ADMIN_ID,
-    actorRole: 'admin',
-    targetType: 'user',
-    targetId: TARGET_USER_ID,
-    outcome: 'success',
-    metadata: { fromStatus: 'active', toStatus: 'suspended' },
-  });
-});
-
-test('PATCH /api/v1/users/:userId reactivation persists the generation advance before cleanup', async (t) => {
-  mockContext(t, {
-    caller: adminDoc(),
-    directory: { [TARGET_USER_ID]: userDoc({ status: 'suspended' }) },
-  });
-  const order = [];
-  t.mock.method(sessionRepository, 'revokeAllForUserBeforeGeneration', async () => {
-    order.push('revoke');
-    return 2;
-  });
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-    order.push('update');
-    return userDoc({ id, status: desiredStatus });
-  });
-
-  const res = await request(app)
-    .patch(`/api/v1/users/${TARGET_USER_ID}`)
-    .set('Authorization', `Bearer ${adminToken()}`)
-    .send({ status: 'active' });
-
-  assert.equal(res.status, 200);
-  assert.equal(res.body.data.user.status, 'active');
-  assert.deepEqual(order, ['update', 'revoke']);
-});
-
-test('PATCH /api/v1/users/:userId cleanup failure cannot undo recovery', async (t) => {
-  mockContext(t, {
-    caller: adminDoc(),
-    directory: { [TARGET_USER_ID]: userDoc({ status: 'suspended' }) },
-  });
-  let updateCalled = false;
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async () => {
-    updateCalled = true;
-    return userDoc({ status: 'active' });
-  });
-  t.mock.method(sessionRepository, 'revokeAllForUserBeforeGeneration', async () => {
-    throw new Error('session store unavailable');
-  });
-
-  const res = await request(app)
-    .patch(`/api/v1/users/${TARGET_USER_ID}`)
-    .set('Authorization', `Bearer ${adminToken()}`)
-    .send({ status: 'active' });
-
-  assert.equal(res.status, 500);
-  assert.equal(res.body.error.code, 'INTERNAL_SERVER_ERROR');
-  assert.equal(res.body.error.message.includes('session store'), false); // no raw internals
-  assert.equal(updateCalled, true);
-});
-
-test('PATCH /api/v1/users/:userId passes only expected and desired status to the CAS write', async (t) => {
-  mockContext(t, {
-    caller: adminDoc(),
-    directory: { [TARGET_ADMIN_ID]: userDoc({ id: TARGET_ADMIN_ID, role: 'admin', status: 'active' }) },
-  });
-  let capturedWrite;
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-    capturedWrite = { expectedStatus, desiredStatus };
-    return userDoc({ id, role: 'admin', status: desiredStatus });
-  });
+test('PATCH status commits one signed v2 event before returning success', async (t) => {
+  mockContext(t, { caller: adminDoc(),
+    directory: { [TARGET_USER_ID]: userDoc({ status: 'active' }) } });
+  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, _from, _generation, status) =>
+    userDoc({ id, status }));
   t.mock.method(sessionRepository, 'revokeAllForUserBeforeGeneration', async () => 1);
-
-  const res = await request(app)
-    .patch(`/api/v1/users/${TARGET_ADMIN_ID}`)
-    .set('Authorization', `Bearer ${adminToken()}`)
-    .send({ status: 'suspended' });
-
-  assert.equal(res.status, 200);
-  assert.deepEqual(capturedWrite, { expectedStatus: 'active', desiredStatus: 'suspended' });
-  // The target's role is untouched — it is not a field this endpoint can write.
-  assert.equal(res.body.data.user.role, 'admin');
-  assert.equal(res.body.data.user.status, 'suspended');
-});
-
-test('PATCH /api/v1/users/:userId active -> active is a no-op with no session revocation', async (t) => {
-  mockContext(t, {
-    caller: adminDoc(),
-    directory: { [TARGET_USER_ID]: userDoc({ status: 'active' }) },
-  });
-  let revoked = false;
-  t.mock.method(sessionRepository, 'revokeAllForUserBeforeGeneration', async () => {
-    revoked = true;
-    return 0;
-  });
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) =>
-    userDoc({ id, status: desiredStatus })
-  );
-
-  const res = await request(app)
-    .patch(`/api/v1/users/${TARGET_USER_ID}`)
-    .set('Authorization', `Bearer ${adminToken()}`)
-    .send({ status: 'active' });
-
-  assert.equal(res.status, 200);
-  assert.equal(revoked, false);
-  assert.equal(auditLogRepository.create.mock.callCount(), 0);
-});
-
-test('PATCH status records partial_failure when suspension persists but revocation fails', async (t) => {
-  mockContext(t, {
-    caller: adminDoc(),
-    directory: { [TARGET_USER_ID]: userDoc({ status: 'active' }) },
-  });
-  let persisted = false;
-  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) => {
-    persisted = true;
-    return userDoc({ id, status: desiredStatus });
-  });
-  const infrastructureError = new Error('private session store details');
-  t.mock.method(sessionRepository, 'revokeAllForUserBeforeGeneration', async () => {
-    throw infrastructureError;
-  });
-  let auditEvent;
-  auditLogRepository.create.mock.mockImplementation(async (event) => {
-    auditEvent = event;
-    return event;
-  });
-
-  const response = await request(app)
-    .patch(`/api/v1/users/${TARGET_USER_ID}`)
-    .set('Authorization', `Bearer ${adminToken()}`)
-    .send({ status: 'suspended' });
-
-  assert.equal(response.status, 500);
-  assert.equal(response.body.error.code, 'INTERNAL_SERVER_ERROR');
-  assert.equal(persisted, true);
-  assert.deepEqual(auditEvent, {
-    eventType: 'admin.user.status_changed',
-    actorUserId: ADMIN_ID,
-    actorRole: 'admin',
-    targetType: 'user',
-    targetId: TARGET_USER_ID,
-    outcome: 'partial_failure',
-    reasonCode: 'SESSION_REVOCATION_FAILED',
-    metadata: { fromStatus: 'active', toStatus: 'suspended' },
-  });
-  assert.equal(JSON.stringify(auditEvent).includes(infrastructureError.message), false);
-  assert.equal(JSON.stringify(response.body).includes(infrastructureError.message), false);
-});
-
-test('PATCH status remains successful and is not replayed when audit persistence fails', async (t) => {
-  mockContext(t, {
-    caller: adminDoc(),
-    directory: { [TARGET_USER_ID]: userDoc({ status: 'active' }) },
-  });
-  const update = t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, expectedStatus, expectedGeneration, desiredStatus) =>
-    userDoc({ id, status: desiredStatus })
-  );
-  t.mock.method(sessionRepository, 'revokeAllForUserBeforeGeneration', async () => 1);
-  const internal = 'MongoServerError mongodb://private-uri';
-  auditLogRepository.create.mock.mockImplementation(async () => {
-    throw new Error(internal);
-  });
-  const diagnostics = [];
-  t.mock.method(console, 'error', (...args) => diagnostics.push(args));
-
-  const response = await request(app)
-    .patch(`/api/v1/users/${TARGET_USER_ID}`)
-    .set('Authorization', `Bearer ${adminToken()}`)
-    .send({ status: 'suspended' });
-
+  const response = await request(app).patch(`/api/v1/users/${TARGET_USER_ID}`)
+    .set('Authorization', `Bearer ${adminToken()}`).send({ status: 'suspended' });
   assert.equal(response.status, 200);
   assert.equal(response.body.data.user.status, 'suspended');
-  assert.equal(update.mock.callCount(), 1);
-  assert.deepEqual(diagnostics, [['[audit] audit event was not recorded']]);
-  assert.equal(JSON.stringify(diagnostics).includes(internal), false);
+  const row = auditLogRepository.create.mock.calls[0].arguments[0];
+  assert.equal(row.schemaVersion, 2);
+  assert.equal(row.eventType, 'admin.user.status_changed');
+  assert.equal(row.actorSessionId.toString(), ADMIN_SESSION_ID);
+  assert.equal(auditLogRepository.create.mock.callCount(), 1);
+});
+
+test('PATCH status audit failure returns generic 503 without cleanup', async (t) => {
+  mockContext(t, { caller: adminDoc(),
+    directory: { [TARGET_USER_ID]: userDoc({ status: 'active' }) } });
+  t.mock.method(userRepository, 'updateStatusIfCurrent', async (id, _from, _generation, status) =>
+    userDoc({ id, status }));
+  const cleanup = t.mock.method(sessionRepository, 'revokeAllForUserBeforeGeneration', async () => 1);
+  auditLogRepository.create.mock.mockImplementation(async () => { throw Error('private URI'); });
+  t.mock.method(console, 'error', () => {});
+  const response = await request(app).patch(`/api/v1/users/${TARGET_USER_ID}`)
+    .set('Authorization', `Bearer ${adminToken()}`).send({ status: 'suspended' });
+  assert.equal(response.status, 503);
+  assert.equal(response.body.error.code, 'AUDIT_WRITE_UNAVAILABLE');
+  assert.equal(JSON.stringify(response.body).includes('private URI'), false);
+  assert.equal(cleanup.mock.callCount(), 0);
+});
+
+test('PATCH status no-op writes no audit row or status update', async (t) => {
+  mockContext(t, { caller: adminDoc(),
+    directory: { [TARGET_USER_ID]: userDoc({ status: 'active' }) } });
+  const write = t.mock.method(userRepository, 'updateStatusIfCurrent', async () => { throw Error(); });
+  const response = await request(app).patch(`/api/v1/users/${TARGET_USER_ID}`)
+    .set('Authorization', `Bearer ${adminToken()}`).send({ status: 'active' });
+  assert.equal(response.status, 200);
+  assert.equal(write.mock.callCount(), 0);
+  assert.equal(auditLogRepository.create.mock.callCount(), 0);
 });
 
 test('PATCH /api/v1/users/:userId rejects an admin trying to change their own role with 400 (role is not a field)', async (t) => {

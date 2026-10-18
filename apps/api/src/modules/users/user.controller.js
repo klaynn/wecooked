@@ -36,7 +36,7 @@ const updateUser = asyncHandler(async (req, res) => {
 
   const updated = await userService.adminUpdateUser({
     actingUserId: req.auth.userId,
-    actingUserRole: req.auth.role,
+    actingSessionId: req.auth.sessionId,
     targetUserId: userId,
     patch: req.body,
   });

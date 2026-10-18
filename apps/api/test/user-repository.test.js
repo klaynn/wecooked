@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const User = require('../src/modules/users/user.model');
+const Session = require('../src/modules/sessions/session.model');
 const userRepository = require('../src/modules/users/user.repository');
 
 test('createUser rejects a missing or empty passwordHash before persistence', async (t) => {
@@ -460,4 +461,65 @@ test('Sign Out All Devices advances generation in one active-user write', async 
       projection: { _id: 1, sessionGeneration: 1 },
     },
   });
+});
+
+test('fresh privileged actor check binds live session, generation, role and transaction', async (t) => {
+  const actorId = '507f1f77bcf86cd799439001';
+  const sessionId = '507f1f77bcf86cd799439002';
+  const transaction = { marker: 'staff audit transaction' };
+  let role = 'admin';
+  let userGeneration = 4;
+  let sessionGeneration = 4;
+  let revoked = false;
+  const sessionQuery = t.mock.method(Session, 'findOne', (filter) => {
+    assert.deepEqual(filter._id, sessionId);
+    assert.deepEqual(filter.userId, actorId);
+    assert.equal(filter.revokedAt, null);
+    assert.ok(filter.expiresAt.$gt instanceof Date);
+    return { session: async (value) => {
+      assert.equal(value, transaction);
+      return revoked ? null : { userId: actorId, securityGeneration: sessionGeneration };
+    } };
+  });
+  t.mock.method(User, 'findById', (id) => {
+    assert.equal(String(id), actorId);
+    return { session: async (value) => {
+      assert.equal(value, transaction);
+      return { _id: actorId, status: 'active', role, sessionGeneration: userGeneration };
+    } };
+  });
+  assert.equal((await userRepository.findPrivilegedActor(actorId, sessionId,
+    'staff.manage', transaction)).role, 'admin');
+  role = 'moderator';
+  assert.equal((await User.findById(actorId).session(transaction)).role, 'moderator');
+  assert.equal(require('../src/shared/security/capabilities').hasCapability('moderator',
+    'staff.manage'), false);
+  await assert.rejects(() => userRepository.findPrivilegedActor(actorId, sessionId,
+    'staff.manage', transaction), { code: 'FORBIDDEN', statusCode: 403 });
+  role = 'admin';
+  userGeneration = 5;
+  await assert.rejects(() => userRepository.findPrivilegedActor(actorId, sessionId,
+    'staff.manage', transaction), { code: 'AUTH_SESSION_INVALID', statusCode: 401 });
+  userGeneration = 4;
+  revoked = true;
+  await assert.rejects(() => userRepository.findPrivilegedActor(actorId, sessionId,
+    'staff.manage', transaction), { code: 'AUTH_SESSION_INVALID', statusCode: 401 });
+  assert.equal(sessionQuery.mock.callCount(), 4);
+});
+
+test('status and hard-coded role CAS pass a supplied Mongo session', async (t) => {
+  const transaction = { marker: 'staff audit transaction' };
+  const calls = [];
+  t.mock.method(User, 'findOneAndUpdate', (...args) => {
+    calls.push(args);
+    return Promise.resolve({ _id: 'user-1' });
+  });
+  await userRepository.updateStatusIfCurrent('user-1', 'active', 0, 'suspended', transaction);
+  await userRepository.promoteEligibleUserToModerator('user-1', transaction);
+  await userRepository.demoteModeratorToUser('user-1', transaction);
+  assert.equal(calls.length, 3);
+  for (const call of calls) assert.equal(call[2].session, transaction);
+  assert.equal(calls[0][1].$inc.sessionGeneration, 1);
+  assert.deepEqual(calls[1][1], { $set: { role: 'moderator' } });
+  assert.deepEqual(calls[2][1], { $set: { role: 'user' } });
 });

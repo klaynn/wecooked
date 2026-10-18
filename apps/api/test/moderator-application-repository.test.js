@@ -32,28 +32,6 @@ test('approval and rejection atomically match pending', async (t) => {
   assert.equal(calls[1][2].runValidators, true);
 });
 
-test('approval rollback matches the exact decision and clears review metadata', async (t) => {
-  let captured;
-  t.mock.method(Model, 'findOneAndUpdate', async (...args) => {
-    captured = args;
-    return {};
-  });
-  const reviewedAt = new Date();
-  await repository.rollbackApproval('app-1', { reviewedAt, reviewedBy: 'admin-1' });
-  assert.deepEqual(captured[0], {
-    _id: 'app-1',
-    status: 'approved',
-    reviewedAt,
-    reviewedBy: 'admin-1',
-  });
-  assert.deepEqual(captured[1].$set, {
-    status: 'pending',
-    reviewedAt: null,
-    reviewedBy: null,
-    rejectionReason: null,
-  });
-});
-
 test('promotion and demotion are hard-coded conditional transitions', async (t) => {
   const calls = [];
   t.mock.method(User, 'findOneAndUpdate', (...args) => {
@@ -134,4 +112,20 @@ test('findLatestByUserId deterministically requests createdAt DESC then _id DESC
   assert.equal(String(latest._id), '700000000000000000000005');
   assert.equal(latest.status, 'rejected');
   assert.equal(latest.createdAt.toISOString(), tiedNewest.toISOString());
+});
+
+test('approval and rejection use the supplied transaction session', async (t) => {
+  const transaction = { marker: 'staff audit transaction' };
+  const calls = [];
+  t.mock.method(Model, 'findOneAndUpdate', (...args) => {
+    calls.push(args); return Promise.resolve({ _id: 'app-1' });
+  });
+  await repository.approvePending('app-1', { reviewedAt: new Date(), reviewedBy: 'admin-1' }, transaction);
+  await repository.rejectPending('app-1', { reviewedAt: new Date(), reviewedBy: 'admin-1',
+    rejectionReason: 'private' }, transaction);
+  assert.equal(calls.length, 2);
+  for (const call of calls) {
+    assert.equal(call[0].status, 'pending');
+    assert.equal(call[2].session, transaction);
+  }
 });

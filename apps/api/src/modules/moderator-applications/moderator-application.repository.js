@@ -12,8 +12,9 @@ function findLatestByUserId(userId) {
   return ModeratorApplication.findOne({ userId }).sort({ createdAt: -1, _id: -1 });
 }
 
-function findById(id) {
-  return ModeratorApplication.findById(id);
+function findById(id, session) {
+  const query = ModeratorApplication.findById(id);
+  return session ? query.session(session) : query;
 }
 
 function findManyForAdmin({ status, skip, limit }) {
@@ -28,7 +29,7 @@ function countByStatus(status) {
   return ModeratorApplication.countDocuments({ status });
 }
 
-function approvePending(id, { reviewedAt, reviewedBy }) {
+function approvePending(id, { reviewedAt, reviewedBy }, session) {
   return ModeratorApplication.findOneAndUpdate(
     { _id: id, status: 'pending' },
     {
@@ -39,32 +40,15 @@ function approvePending(id, { reviewedAt, reviewedBy }) {
         rejectionReason: null,
       },
     },
-    { returnDocument: 'after', runValidators: true }
+    { returnDocument: 'after', runValidators: true, ...(session ? { session } : {}) }
   );
 }
 
-function rejectPending(id, { reviewedAt, reviewedBy, rejectionReason }) {
+function rejectPending(id, { reviewedAt, reviewedBy, rejectionReason }, session) {
   return ModeratorApplication.findOneAndUpdate(
     { _id: id, status: 'pending' },
     { $set: { status: 'rejected', reviewedAt, reviewedBy, rejectionReason } },
-    { returnDocument: 'after', runValidators: true }
-  );
-}
-
-// Exact-decision predicate prevents one failed approver from undoing another
-// decision. This is compensation only; it never grants authority.
-function rollbackApproval(id, { reviewedAt, reviewedBy }) {
-  return ModeratorApplication.findOneAndUpdate(
-    { _id: id, status: 'approved', reviewedAt, reviewedBy },
-    {
-      $set: {
-        status: 'pending',
-        reviewedAt: null,
-        reviewedBy: null,
-        rejectionReason: null,
-      },
-    },
-    { returnDocument: 'after', runValidators: true }
+    { returnDocument: 'after', runValidators: true, ...(session ? { session } : {}) }
   );
 }
 
@@ -77,5 +61,4 @@ module.exports = {
   countByStatus,
   approvePending,
   rejectPending,
-  rollbackApproval,
 };

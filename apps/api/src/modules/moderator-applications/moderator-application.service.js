@@ -1,6 +1,6 @@
 const applicationRepository = require('./moderator-application.repository');
 const userRepository = require('../users/user.repository');
-const auditService = require('../audit/audit.service');
+const { runPrivilegedAuditTransaction } = require('../users/user.service');
 const { AppError } = require('../../shared/errors/app-error');
 
 const DUPLICATE_KEY_ERROR_CODE = 11000;
@@ -135,14 +135,14 @@ async function list({ status, page, limit }) {
   return { items, total, page, limit };
 }
 
-async function loadPendingDecision(applicationId) {
-  const application = await applicationRepository.findById(applicationId);
+async function loadPendingDecision(applicationId, session) {
+  const application = await applicationRepository.findById(applicationId, session);
   if (!application) throw applicationNotFound();
   if (application.status !== 'pending') throw applicationNotPending();
   return application;
 }
 
-async function approve({ applicationId, reviewedBy, actorRole }) {
+async function approve({ applicationId, reviewedBy, actorSessionId }) {
   const application = await loadPendingDecision(applicationId);
   const user = await userRepository.findModeratorApplicantById(application.userId);
 
@@ -168,99 +168,83 @@ async function approve({ applicationId, reviewedBy, actorRole }) {
     );
   }
 
-  const reviewedAt = new Date();
-  const approved = await applicationRepository.approvePending(applicationId, {
-    reviewedAt,
-    reviewedBy,
-  });
-  if (!approved) throw applicationNotPending();
-
-  try {
-    const promoted = await userRepository.promoteEligibleUserToModerator(application.userId);
-    if (!promoted) {
-      throw appError(
-        'The applicant is no longer eligible for approval.',
-        409,
-        'MODERATOR_APPLICATION_NOT_ELIGIBLE'
-      );
-    }
-    await auditService.record({
-      eventType: 'admin.staff.moderator_approved',
-      actorUserId: reviewedBy,
-      actorRole,
-      targetType: 'user',
-      targetId: application.userId,
-      outcome: 'success',
+  const outcome = await runPrivilegedAuditTransaction({
+    actorUserId: reviewedBy, actorSessionId, capability: 'staff.manage',
+    operation: 'STAFF_APPLICATION_APPROVE',
+    event: {
+      eventType: 'admin.staff.moderator_approved', actorKind: 'verified_user',
+      actorUserId: reviewedBy, actorRole: 'admin', actorSessionId,
+      targetType: 'user', targetId: application.userId, outcome: 'success',
+      reasonCode: null,
       metadata: { applicationId, fromRole: 'user', toRole: 'moderator' },
-    });
-    return { application: approved, user: promoted };
-  } catch (promotionError) {
-    try {
-      const rolledBack = await applicationRepository.rollbackApproval(applicationId, {
-        reviewedAt,
-        reviewedBy,
-      });
-      if (!rolledBack) {
-        console.error('[moderator-applications] approval compensation did not match', {
-          applicationId: String(applicationId),
-          reviewedBy: String(reviewedBy),
-        });
+    },
+    mutate: async (transaction) => {
+      const pending = await loadPendingDecision(applicationId, transaction);
+      const currentUser = await userRepository.findModeratorApplicantById(pending.userId, transaction);
+      if (!currentUser || currentUser.status !== 'active' || currentUser.role !== 'user') {
+        throw appError('The applicant is no longer eligible for approval.', 409,
+          'MODERATOR_APPLICATION_NOT_ELIGIBLE');
       }
-    } catch {
-      console.error('[moderator-applications] approval compensation failed', {
-        applicationId: String(applicationId),
-        reviewedBy: String(reviewedBy),
-      });
-    }
-
-    if (promotionError instanceof AppError) throw promotionError;
-    throw appError(
-      'Moderator approval could not be completed.',
-      500,
-      'MODERATOR_APPROVAL_FAILED'
-    );
-  }
+      if (!currentUser.emailVerified) throw appError(
+        'The applicant must verify their email before approval.', 409,
+        'MODERATOR_APPLICATION_EMAIL_UNVERIFIED');
+      if (!hasLocalPassword(currentUser)) throw appError(
+        'The applicant no longer has a required local password.', 409,
+        'MODERATOR_APPLICATION_PASSWORD_REQUIRED');
+      const approved = await applicationRepository.approvePending(applicationId, {
+        reviewedAt: new Date(), reviewedBy,
+      }, transaction);
+      if (!approved) throw applicationNotPending();
+      const promoted = await userRepository.promoteEligibleUserToModerator(pending.userId, transaction);
+      if (!promoted) throw appError('The applicant is no longer eligible for approval.', 409,
+        'MODERATOR_APPLICATION_NOT_ELIGIBLE');
+      return { winner: true, application: approved, user: promoted };
+    },
+  });
+  return { application: outcome.application, user: outcome.user };
 }
 
-async function reject({ applicationId, reviewedBy, actorRole, reason }) {
+async function reject({ applicationId, reviewedBy, actorSessionId, reason }) {
   await loadPendingDecision(applicationId);
-  const rejected = await applicationRepository.rejectPending(applicationId, {
-    reviewedAt: new Date(),
-    reviewedBy,
-    rejectionReason: reason,
+  const outcome = await runPrivilegedAuditTransaction({
+    actorUserId: reviewedBy, actorSessionId, capability: 'staff.manage',
+    operation: 'STAFF_APPLICATION_REJECT',
+    event: {
+      eventType: 'admin.staff.application_rejected', actorKind: 'verified_user',
+      actorUserId: reviewedBy, actorRole: 'admin', actorSessionId,
+      targetType: 'moderator_application', targetId: applicationId,
+      outcome: 'success', reasonCode: null, metadata: { applicationId },
+    },
+    mutate: async (transaction) => {
+      await loadPendingDecision(applicationId, transaction);
+      const rejected = await applicationRepository.rejectPending(applicationId, {
+        reviewedAt: new Date(), reviewedBy, rejectionReason: reason,
+      }, transaction);
+      if (!rejected) throw applicationNotPending();
+      return { winner: true, rejected };
+    },
   });
-  if (!rejected) throw applicationNotPending();
-  await auditService.record({
-    eventType: 'admin.staff.application_rejected',
-    actorUserId: reviewedBy,
-    actorRole,
-    targetType: 'moderator_application',
-    targetId: applicationId,
-    outcome: 'success',
-    metadata: { applicationId },
-  });
-  return rejected;
+  return outcome.rejected;
 }
 
-async function demote({ userId, actorUserId, actorRole }) {
-  const demoted = await userRepository.demoteModeratorToUser(userId);
-  if (!demoted) {
-    throw appError(
-      'The target is not a current Moderator.',
-      409,
-      'MODERATOR_TARGET_INVALID'
-    );
-  }
-  await auditService.record({
-    eventType: 'admin.staff.moderator_demoted',
-    actorUserId,
-    actorRole,
-    targetType: 'user',
-    targetId: userId,
-    outcome: 'success',
-    metadata: { fromRole: 'moderator', toRole: 'user' },
+async function demote({ userId, actorUserId, actorSessionId }) {
+  const outcome = await runPrivilegedAuditTransaction({
+    actorUserId, actorSessionId, capability: 'staff.manage',
+    operation: 'STAFF_MODERATOR_DEMOTE',
+    event: {
+      eventType: 'admin.staff.moderator_demoted', actorKind: 'verified_user',
+      actorUserId, actorRole: 'admin', actorSessionId, targetType: 'user',
+      targetId: userId, outcome: 'success', reasonCode: null,
+      metadata: { fromRole: 'moderator', toRole: 'user' },
+    },
+    mutate: async (transaction) => {
+      const demoted = await userRepository.demoteModeratorToUser(userId, transaction);
+      if (!demoted) throw appError('The target is not a current Moderator.', 409,
+        'MODERATOR_TARGET_INVALID');
+      return { winner: true, demoted };
+    },
   });
-  return demoted;
+  return outcome.demoted;
 }
 
 module.exports = {
