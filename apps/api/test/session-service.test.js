@@ -132,12 +132,13 @@ test('getActiveSessionsByIdsForUser rejects an invalid generation', async () => 
 
 test('revokeSession delegates to the repository with the session id', async (t) => {
   let capturedId;
+  const revoked = { _id: 'session-1', revokedAt: new Date() };
   t.mock.method(sessionRepository, 'revokeById', async (id) => {
     capturedId = id;
-    return { _id: id, revokedAt: new Date() };
+    return revoked;
   });
 
-  await sessionService.revokeSession('session-1');
+  assert.equal(await sessionService.revokeSession('session-1'), revoked);
   assert.equal(capturedId, 'session-1');
 });
 

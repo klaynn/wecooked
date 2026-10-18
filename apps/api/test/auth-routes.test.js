@@ -23,6 +23,10 @@ const sessionRepository = require('../src/modules/sessions/session.repository');
 const { hashPassword } = require('../src/shared/security/password');
 const { signAccessToken } = require('../src/shared/security/access-token');
 const emailService = require('../src/shared/email/email.service');
+const authService = require('../src/modules/auth/auth.service');
+const authController = require('../src/modules/auth/auth.controller');
+const auditService = require('../src/modules/audit/audit.service');
+const auditLogRepository = require('../src/modules/audit/audit-log.repository');
 const googleProvider = require('../src/modules/auth/providers/google.provider');
 const challengeRepository = require('../src/modules/auth/social-auth-challenge.repository');
 const { AppError } = require('../src/shared/errors/app-error');
@@ -44,6 +48,55 @@ const REGISTRATION_PASSWORD = 'GoodPassword1!';
 const CP_CURRENT = 'CurrentAdmin1!';
 const CP_NEW = 'BrandNewSecret2!';
 const RESET_NEW_PASSWORD = 'ResetPassword3!';
+
+let auditWrites;
+let auditWriteError;
+
+test.beforeEach((t) => {
+  auditWrites = [];
+  auditWriteError = null;
+  t.mock.method(auditLogRepository, 'create', async (event) => {
+    auditWrites.push(event);
+    if (auditWriteError) throw auditWriteError;
+    return event;
+  });
+});
+
+test('failed login writes only the frozen anonymous rejection fields', async (t) => {
+  t.mock.method(authService, 'login', async () => {
+    throw new AppError('Invalid email or password.', {
+      statusCode: 401,
+      code: 'AUTH_INVALID_CREDENTIALS',
+    });
+  });
+  const events = [];
+  t.mock.method(auditService, 'insertV2', async (event) => { events.push(event); });
+
+  let forwardError;
+  let finish;
+  const forwarded = new Promise((resolve) => { finish = resolve; });
+  authController.login({
+    body: { email: 'private@example.com', password: 'private-password' },
+    ip: '198.51.100.231',
+    get: () => undefined,
+  }, {}, (error) => { forwardError = error; finish(); });
+  await forwarded;
+
+  assert.equal(forwardError.code, 'AUTH_INVALID_CREDENTIALS');
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0], {
+    eventType: 'auth.login.failed',
+    actorKind: 'anonymous',
+    actorUserId: null,
+    actorRole: null,
+    actorSessionId: null,
+    targetType: null,
+    targetId: null,
+    outcome: 'denied',
+    reasonCode: 'AUTH_REJECTED',
+    metadata: {},
+  });
+});
 
 // The change-password suite below exercises many authenticated attempts through
 // the shared authRateLimiter (limit 20 / 15min / IP). Reset its per-IP counter
@@ -539,6 +592,9 @@ test('POST /api/v1/auth/register creates a user, issues tokens, and never return
   t.mock.method(userRepository, 'createUser', async (args) =>
     fakeUserDoc({ email: args.email, passwordHash: args.passwordHash })
   );
+  t.mock.method(userRepository, 'findById', async (id) =>
+    fakeUserDoc({ id, email: 'ada@example.com' })
+  );
   t.mock.method(userRepository, 'setEmailVerificationTokenForUser', async () => ({
     matchedCount: 1,
   }));
@@ -605,6 +661,9 @@ test('POST /api/v1/auth/register rejects client-supplied staff roles and status'
 test('POST /api/v1/auth/register still succeeds when verification email delivery fails', async (t) => {
   t.mock.method(userRepository, 'createUser', async (args) =>
     fakeUserDoc({ email: args.email, passwordHash: args.passwordHash })
+  );
+  t.mock.method(userRepository, 'findById', async (id) =>
+    fakeUserDoc({ id, email: 'reliable@example.com' })
   );
   t.mock.method(userRepository, 'setEmailVerificationTokenForUser', async () => ({
     matchedCount: 1,
@@ -914,6 +973,45 @@ test('POST /api/v1/auth/logout revokes the current session', async (t) => {
   assert.equal(response.status, 200);
   assert.equal(response.body.data.loggedOut, true);
   assert.equal(revokedId, AUTH_SESSION_ID);
+  assert.equal(auditWrites.length, 1);
+  assert.equal(auditWrites[0].eventType, 'session.revoked');
+  assert.equal(auditWrites[0].actorUserId.toHexString(), AUTH_USER_ID);
+  assert.equal(auditWrites[0].actorSessionId.toHexString(), AUTH_SESSION_ID);
+  assert.equal(auditWrites[0].targetId.toHexString(), AUTH_SESSION_ID);
+  assert.equal(auditWrites[0].outcome, 'success');
+  assert.equal(auditService.verifyV2(auditWrites[0]), true);
+});
+
+test('POST /api/v1/auth/logout remains successful when the audit insert fails', async (t) => {
+  t.mock.method(sessionRepository, 'findActiveById', async () => ({
+    _id: AUTH_SESSION_ID,
+    userId: AUTH_USER_ID,
+    revokedAt: null,
+  }));
+  t.mock.method(userRepository, 'findById', async () => fakeUserDoc({ id: AUTH_USER_ID }));
+  let revokedId;
+  t.mock.method(sessionRepository, 'revokeById', async (id) => {
+    revokedId = id;
+    return { _id: id, revokedAt: new Date() };
+  });
+  auditWriteError = new Error('isolated audit repository failure');
+  const diagnostics = [];
+  t.mock.method(console, 'error', (value) => diagnostics.push(value));
+
+  const token = signAccessToken({ userId: AUTH_USER_ID, role: 'user', sessionId: AUTH_SESSION_ID });
+  const response = await request(app)
+    .post('/api/v1/auth/logout')
+    .set('Authorization', `Bearer ${token}`);
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.data.loggedOut, true);
+  assert.equal(revokedId, AUTH_SESSION_ID);
+  assert.equal(auditWrites.length, 1);
+  assert.equal(auditWrites[0].eventType, 'session.revoked');
+  assert.equal(auditWrites[0].outcome, 'success');
+  assert.equal(diagnostics.length, 1);
+  assert.equal(JSON.parse(diagnostics[0]).code, 'AUDIT_WRITE_FAILED');
+  assert.equal(JSON.stringify(diagnostics).includes('isolated audit repository failure'), false);
 });
 
 test("POST /api/v1/auth/logout-all revokes all of the user's sessions", async (t) => {
@@ -941,6 +1039,14 @@ test("POST /api/v1/auth/logout-all revokes all of the user's sessions", async (t
   assert.equal(response.status, 200);
   assert.equal(response.body.data.revokedCount, 3);
   assert.equal(capturedUserId, AUTH_USER_ID);
+  assert.equal(auditWrites.length, 1);
+  assert.equal(auditWrites[0].eventType, 'session.all_revoked');
+  assert.equal(auditWrites[0].actorUserId.toHexString(), AUTH_USER_ID);
+  assert.equal(auditWrites[0].actorSessionId.toHexString(), AUTH_SESSION_ID);
+  assert.equal(auditWrites[0].targetId.toHexString(), AUTH_USER_ID);
+  assert.equal(auditWrites[0].metadata.securityGeneration, 1);
+  assert.equal(auditWrites[0].outcome, 'success');
+  assert.equal(auditService.verifyV2(auditWrites[0]), true);
 });
 
 // ---------------------------------------------------------------------------

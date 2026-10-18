@@ -320,7 +320,8 @@ function setPendingEmailChange({ userId, passwordHash, currentEmail, pendingEmai
 
 function clearPendingEmailChange(userId) {
   return User.findOneAndUpdate(
-    { _id: userId, status: 'active', deactivatedAt: { $exists: false } },
+    { _id: userId, status: 'active', deactivatedAt: { $exists: false },
+      pendingEmail: { $exists: true }, pendingEmailChangeTokenHash: { $exists: true } },
     {
       $unset: {
         pendingEmail: 1,
@@ -328,7 +329,7 @@ function clearPendingEmailChange(userId) {
         pendingEmailChangeExpiresAt: 1,
       },
     },
-    { returnDocument: 'after' }
+    { returnDocument: 'before' }
   );
 }
 

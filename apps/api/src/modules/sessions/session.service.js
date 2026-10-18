@@ -78,7 +78,7 @@ function getActiveSessionsByIdsForUser(sessionIds, userId, securityGeneration) {
 }
 
 async function revokeSession(sessionId) {
-  await sessionRepository.revokeById(sessionId, new Date());
+  return sessionRepository.revokeById(sessionId, new Date());
 }
 
 function revokeAllSessionsBeforeGeneration(userId, securityGeneration) {

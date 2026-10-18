@@ -5,6 +5,30 @@ const User = require('../src/modules/users/user.model');
 const Session = require('../src/modules/sessions/session.model');
 const userRepository = require('../src/modules/users/user.repository');
 
+test('clearPendingEmailChange is a conditional winner-only preimage update', async (t) => {
+  let captured;
+  const preimage = { _id: 'user-1', pendingEmail: 'next@example.com' };
+  t.mock.method(User, 'findOneAndUpdate', (filter, update, options) => {
+    captured = { filter, update, options };
+    return preimage;
+  });
+
+  assert.equal(await userRepository.clearPendingEmailChange('user-1'), preimage);
+  assert.deepEqual(captured.filter, {
+    _id: 'user-1',
+    status: 'active',
+    deactivatedAt: { $exists: false },
+    pendingEmail: { $exists: true },
+    pendingEmailChangeTokenHash: { $exists: true },
+  });
+  assert.deepEqual(captured.update, { $unset: {
+    pendingEmail: 1,
+    pendingEmailChangeTokenHash: 1,
+    pendingEmailChangeExpiresAt: 1,
+  } });
+  assert.deepEqual(captured.options, { returnDocument: 'before' });
+});
+
 test('createUser rejects a missing or empty passwordHash before persistence', async (t) => {
   const create = t.mock.method(User, 'create', async () => ({ _id: 'should-not-run' }));
 

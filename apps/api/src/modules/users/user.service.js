@@ -757,7 +757,10 @@ async function prepareEmailChange({ userId, newEmail, currentPassword, tokenHash
 
 async function cancelEmailChange(userId) {
   const user = await userRepository.clearPendingEmailChange(userId);
-  if (!user) throw sessionInvalidError();
+  if (user) return true;
+  const current = await userRepository.findById(userId);
+  if (!current || current.status !== 'active' || current.deactivatedAt) throw sessionInvalidError();
+  return false;
 }
 
 async function verifyEmailChangeWithToken(rawToken) {

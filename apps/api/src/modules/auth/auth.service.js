@@ -18,12 +18,94 @@ const { loadEnv } = require('../../config/env');
 const { AppError } = require('../../shared/errors/app-error');
 const googleProvider = require('./providers/google.provider');
 const socialAuthChallengeService = require('./social-auth-challenge.service');
+const auditService = require('../audit/audit.service');
 
 const { CHALLENGE_INTENT } = socialAuthChallengeService;
 
 const FORGOT_PASSWORD_MIN_RESPONSE_MS = 750;
 const RESEND_VERIFICATION_MIN_RESPONSE_MS = 750;
 const DUPLICATE_KEY_ERROR_CODE = 11000;
+
+async function recordV2(event) {
+  if (event?.actorKind === 'verified_user'
+    && (!event.actorUserId || !event.actorRole)) return;
+  try {
+    await auditService.insertV2(event);
+  } catch {
+    // Authentication and account mutations remain authoritative when audit
+    // persistence is unavailable. insertV2 also reports its own write drops.
+  }
+}
+
+function userEvent(eventType, user, actorSessionId = null) {
+  return {
+    eventType,
+    actorKind: 'verified_user',
+    actorUserId: user?._id,
+    actorRole: user?.role,
+    actorSessionId,
+    targetType: 'user',
+    targetId: user?._id,
+    outcome: 'success',
+    reasonCode: null,
+    metadata: {},
+  };
+}
+
+function sessionEvent(eventType, user, sessionId) {
+  return {
+    eventType,
+    actorKind: 'verified_user',
+    actorUserId: user?._id,
+    actorRole: user?.role,
+    actorSessionId: sessionId,
+    targetType: 'session',
+    targetId: sessionId,
+    outcome: 'success',
+    reasonCode: null,
+    metadata: {},
+  };
+}
+
+function anonymousEvent(eventType, outcome, reasonCode) {
+  return {
+    eventType,
+    actorKind: 'anonymous',
+    actorUserId: null,
+    actorRole: null,
+    actorSessionId: null,
+    targetType: null,
+    targetId: null,
+    outcome,
+    reasonCode,
+    metadata: {},
+  };
+}
+
+function actorEvent(actor, eventType, targetType, targetId, metadata = {}) {
+  return {
+    eventType,
+    actorKind: 'verified_user',
+    actorUserId: actor?.userId,
+    actorRole: actor?.role,
+    actorSessionId: actor?.sessionId,
+    targetType,
+    targetId,
+    outcome: 'success',
+    reasonCode: null,
+    metadata,
+  };
+}
+
+async function recordTokenUserEvent(eventType, userId) {
+  try {
+    const user = await userService.getUserById(userId);
+    if (user) await recordV2(userEvent(eventType, user));
+  } catch {
+    // Token consumption already committed. A follow-up read/audit failure
+    // cannot alter that result or fabricate an actor.
+  }
+}
 
 function delay(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -131,23 +213,43 @@ async function issueTokensForUser(user) {
     user._id,
     userService.effectiveSessionGeneration(user)
   );
+  let currentUser;
+  try {
+    const reread = await userService.getUserById(user._id);
+    currentUser = reread
+      && (Number.isInteger(session.securityGeneration) ? session.securityGeneration : 0)
+        === userService.effectiveSessionGeneration(reread)
+      && reread?.status === 'active'
+      && !reread.deactivatedAt
+      ? reread
+      : null;
+  } catch (error) {
+    await revokeProvisionalSession(session._id);
+    throw error;
+  }
+  if (!currentUser) {
+    await revokeProvisionalSession(session._id);
+    throw sessionInvalidError();
+  }
   const accessToken = signAccessToken({
-    userId: user._id,
-    role: user.role,
+    userId: currentUser._id,
+    role: currentUser.role,
     sessionId: session._id,
   });
-  return { accessToken, refreshToken };
+  await recordV2(sessionEvent('session.created', currentUser, session._id));
+  return { accessToken, refreshToken, user: currentUser };
 }
 
 async function register({ name, email, password }) {
   const user = await userService.registerUser({ name, email, password });
+  await recordV2(userEvent('account.registered', user));
   // Best-effort, fire-and-awaited-but-never-throwing: a Resend outage must
   // never fail registration or withhold the session issued below. The new
   // account starts emailVerified:false (the User schema default); the user
   // can always request a fresh link via resendVerification later.
   await sendRegistrationVerificationEmail(user);
   const tokens = await issueTokensForUser(user);
-  return { user, ...tokens };
+  return { user: tokens.user, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
 }
 
 function invalidCredentialsError() {
@@ -211,6 +313,7 @@ async function login({ email, password }, clientContext) {
   if (!preparedUser) {
     throw invalidCredentialsError();
   }
+  if (user.deactivatedAt) await recordV2(userEvent('account.reactivated', preparedUser));
   const securityGeneration = userService.effectiveSessionGeneration(preparedUser);
   const { session, refreshToken } = await sessionService.createSession(
     preparedUser._id,
@@ -252,6 +355,11 @@ async function login({ email, password }, clientContext) {
     userId: currentUser._id,
     role: currentUser.role,
     sessionId: session._id,
+  });
+  await recordV2(sessionEvent('session.created', currentUser, session._id));
+  await recordV2({
+    ...sessionEvent('auth.login.succeeded', currentUser, session._id),
+    eventType: 'auth.login.succeeded',
   });
   return { user: currentUser, accessToken, refreshToken };
 }
@@ -353,6 +461,9 @@ async function issueSocialLogin(user, identity, clientContext) {
         subject: identity.subject,
       })
       : user;
+    if (currentUser && user.deactivatedAt) {
+      await recordV2(userEvent('account.reactivated', currentUser));
+    }
   } catch (error) {
     throw error;
   }
@@ -392,6 +503,11 @@ async function issueSocialLogin(user, identity, clientContext) {
     userId: currentUser._id,
     role: currentUser.role,
     sessionId: session._id,
+  });
+  await recordV2(sessionEvent('session.created', currentUser, session._id));
+  await recordV2({
+    ...sessionEvent('auth.social_login.succeeded', currentUser, session._id),
+    eventType: 'auth.social_login.succeeded',
   });
   return { user: currentUser, accessToken, refreshToken };
 }
@@ -435,6 +551,7 @@ async function googleLogin({ idToken, challengeId }, clientContext) {
         linkedAt: new Date(),
       },
     });
+    await recordV2(userEvent('account.registered', user));
   } catch (error) {
     if (error?.code !== DUPLICATE_KEY_ERROR_CODE) {
       throw error;
@@ -610,6 +727,8 @@ async function refresh(rawRefreshToken) {
     sessionId: rotated.session._id,
   });
 
+  await recordV2(sessionEvent('session.rotated', currentUser, rotated.session._id));
+
   return { accessToken, refreshToken: rotated.refreshToken };
 }
 
@@ -627,9 +746,19 @@ async function refresh(rawRefreshToken) {
  * No replacement session is created and no tokens are issued: the caller must
  * sign in again.
  */
-async function changePassword({ userId, currentPassword, newPassword }) {
+async function changePassword({ userId, currentPassword, newPassword, auditActor }) {
   const changed = await userService.changePassword({ userId, currentPassword, newPassword });
-  await sessionService.revokeAllSessionsBeforeGeneration(userId, changed.sessionGeneration);
+  await recordV2(actorEvent(auditActor, 'account.password_changed', 'user', userId));
+  try {
+    await sessionService.revokeAllSessionsBeforeGeneration(userId, changed.sessionGeneration);
+  } catch (error) {
+    await recordV2({
+      ...actorEvent(auditActor, 'session.cleanup_failed', 'user', userId),
+      outcome: 'failure',
+      reasonCode: 'SESSION_REVOCATION_FAILED',
+    });
+    throw error;
+  }
   return { passwordChanged: true };
 }
 
@@ -664,6 +793,8 @@ async function forgotPassword(email) {
     await delay(remainingDelay);
   }
 
+  await recordV2(anonymousEvent('account.password_reset_requested', 'success', null));
+
   return { passwordResetRequested: true };
 }
 
@@ -672,7 +803,20 @@ async function resetPassword({ rawToken, newPassword }) {
     rawToken,
     newPassword,
   });
-  await sessionService.revokeAllSessionsBeforeGeneration(userId, sessionGeneration);
+  await recordTokenUserEvent('account.password_reset', userId);
+  try {
+    await sessionService.revokeAllSessionsBeforeGeneration(userId, sessionGeneration);
+  } catch (error) {
+    try {
+      const user = await userService.getUserById(userId);
+      if (user) await recordV2({
+        ...userEvent('session.cleanup_failed', user),
+        outcome: 'failure',
+        reasonCode: 'SESSION_REVOCATION_FAILED',
+      });
+    } catch { /* best effort after the committed password reset */ }
+    throw error;
+  }
   return { passwordReset: true };
 }
 
@@ -735,7 +879,7 @@ function logEmailChangeDeliveryFailure(stage, error) {
   console.error('[auth] email-change delivery failed', details);
 }
 
-async function requestEmailChange({ userId, newEmail, currentPassword }) {
+async function requestEmailChange({ userId, newEmail, currentPassword, auditActor }) {
   const { emailVerificationTtlMinutes, emailChangeVerificationUrl } = loadEnv();
   const rawToken = generateEmailChangeToken();
   const tokenHash = hashEmailChangeToken(rawToken);
@@ -747,6 +891,7 @@ async function requestEmailChange({ userId, newEmail, currentPassword }) {
     tokenHash,
     expiresAt,
   });
+  await recordV2(actorEvent(auditActor, 'account.email_change_requested', 'user', userId));
   const verifyUrl = buildAuthLinkUrl(emailChangeVerificationUrl, rawToken);
   await Promise.all([
     emailService.sendEmailChangeVerificationEmail({
@@ -762,17 +907,31 @@ async function requestEmailChange({ userId, newEmail, currentPassword }) {
   return { pendingEmailChange: { email: pending.pendingEmail, expiresAt } };
 }
 
-async function cancelEmailChange(userId) {
-  await userService.cancelEmailChange(userId);
+async function cancelEmailChange(userId, auditActor) {
+  const cleared = await userService.cancelEmailChange(userId);
+  if (cleared) await recordV2(actorEvent(auditActor, 'account.email_change_cancelled', 'user', userId));
   return { pendingEmailChange: null };
 }
 
 async function verifyEmailChange(rawToken) {
   const changed = await userService.verifyEmailChangeWithToken(rawToken);
-  await sessionService.revokeAllSessionsBeforeGeneration(
-    changed.userId,
-    changed.sessionGeneration
-  );
+  await recordTokenUserEvent('account.email_change_completed', changed.userId);
+  try {
+    await sessionService.revokeAllSessionsBeforeGeneration(
+      changed.userId,
+      changed.sessionGeneration
+    );
+  } catch (error) {
+    try {
+      const user = await userService.getUserById(changed.userId);
+      if (user) await recordV2({
+        ...userEvent('session.cleanup_failed', user),
+        outcome: 'failure',
+        reasonCode: 'SESSION_REVOCATION_FAILED',
+      });
+    } catch { /* best effort after the committed email change */ }
+    throw error;
+  }
   try {
     await emailService.sendEmailChangeCompletedEmail({
       to: changed.previousEmail,
@@ -784,25 +943,47 @@ async function verifyEmailChange(rawToken) {
   return { emailChanged: true };
 }
 
-async function deactivate(userId) {
+async function deactivate(userId, auditActor) {
   const deactivated = await userService.deactivate({ userId });
-  await sessionService.revokeAllSessionsBeforeGeneration(
-    userId,
-    deactivated.sessionGeneration
-  );
+  await recordV2(actorEvent(auditActor, 'account.deactivated', 'user', userId));
+  try {
+    await sessionService.revokeAllSessionsBeforeGeneration(
+      userId,
+      deactivated.sessionGeneration
+    );
+  } catch (error) {
+    await recordV2({
+      ...actorEvent(auditActor, 'session.cleanup_failed', 'user', userId),
+      outcome: 'failure',
+      reasonCode: 'SESSION_REVOCATION_FAILED',
+    });
+    throw error;
+  }
   return { deactivated: true };
 }
 
-async function logout(sessionId) {
-  await sessionService.revokeSession(sessionId);
+async function logout(sessionId, auditActor) {
+  const revoked = await sessionService.revokeSession(sessionId);
+  if (revoked) await recordV2(actorEvent(auditActor, 'session.revoked', 'session', sessionId));
 }
 
-async function logoutAll(userId) {
+async function logoutAll(userId, auditActor) {
   const sessionGeneration = await userService.advanceSessionGeneration(userId);
-  const revokedCount = await sessionService.revokeAllSessionsBeforeGeneration(
-    userId,
-    sessionGeneration
-  );
+  await recordV2(actorEvent(auditActor, 'session.all_revoked', 'user', userId, { securityGeneration: sessionGeneration }));
+  let revokedCount;
+  try {
+    revokedCount = await sessionService.revokeAllSessionsBeforeGeneration(
+      userId,
+      sessionGeneration
+    );
+  } catch (error) {
+    await recordV2({
+      ...actorEvent(auditActor, 'session.cleanup_failed', 'user', userId),
+      outcome: 'failure',
+      reasonCode: 'SESSION_REVOCATION_FAILED',
+    });
+    throw error;
+  }
   return { revokedCount };
 }
 

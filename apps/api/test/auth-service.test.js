@@ -22,8 +22,19 @@ const authService = require('../src/modules/auth/auth.service');
 const emailService = require('../src/shared/email/email.service');
 const googleProvider = require('../src/modules/auth/providers/google.provider');
 const socialAuthChallengeService = require('../src/modules/auth/social-auth-challenge.service');
+const auditService = require('../src/modules/audit/audit.service');
 const { verifyAccessToken } = require('../src/shared/security/access-token');
 const { AppError } = require('../src/shared/errors/app-error');
+const auditActor = { userId: 'user-1', role: 'user', sessionId: 'session-1' };
+
+const auditEvents = [];
+test.beforeEach((t) => {
+  auditEvents.length = 0;
+  t.mock.method(auditService, 'insertV2', async (event) => {
+    auditEvents.push(event);
+    return null;
+  });
+});
 
 function fakeUser(overrides = {}) {
   return {
@@ -73,6 +84,7 @@ function fakeSession(overrides = {}) {
 
 test('register creates the user and issues tokens tied to a new session', async (t) => {
   t.mock.method(userService, 'registerUser', async () => fakeUser());
+  t.mock.method(userService, 'getUserById', async () => fakeUser());
   t.mock.method(userService, 'startEmailVerification', async () => {});
   t.mock.method(emailService, 'sendVerificationEmail', async () => {});
   t.mock.method(sessionService, 'createSession', async () => ({
@@ -92,10 +104,16 @@ test('register creates the user and issues tokens tied to a new session', async 
   assert.equal(payload.sub, 'user-1');
   assert.equal(payload.sessionId, 'session-1');
   assert.equal(payload.role, 'user');
+  assert.deepEqual(auditEvents.map((event) => event.eventType), [
+    'account.registered', 'session.created',
+  ]);
+  assert.equal(auditEvents[0].actorSessionId, null);
+  assert.equal(auditEvents[1].actorSessionId, 'session-1');
 });
 
 test('register issues a verification token for the new user and emails a fragment link', async (t) => {
   t.mock.method(userService, 'registerUser', async () => fakeUser());
+  t.mock.method(userService, 'getUserById', async () => fakeUser());
   let started;
   t.mock.method(userService, 'startEmailVerification', async (args) => {
     started = args;
@@ -126,6 +144,7 @@ test('register issues a verification token for the new user and emails a fragmen
 
 test('register succeeds and issues a session even when verification email delivery fails', async (t) => {
   t.mock.method(userService, 'registerUser', async () => fakeUser());
+  t.mock.method(userService, 'getUserById', async () => fakeUser());
   t.mock.method(userService, 'startEmailVerification', async () => {});
   t.mock.method(emailService, 'sendVerificationEmail', async () => {
     const error = new Error('provider failed');
@@ -156,6 +175,7 @@ test('register succeeds and issues a session even when verification email delive
 
 test('register never exposes a raw verification token in its result', async (t) => {
   t.mock.method(userService, 'registerUser', async () => fakeUser());
+  t.mock.method(userService, 'getUserById', async () => fakeUser());
   let capturedToken;
   t.mock.method(emailService, 'sendVerificationEmail', async (args) => {
     capturedToken = new URL(args.verifyUrl).hash;
@@ -226,6 +246,10 @@ test('login succeeds for valid credentials on an active account and creates a se
   assert.equal(sessionCreated, true);
   assert.equal(result.refreshToken, 'raw-refresh-token');
   assert.ok(result.accessToken);
+  assert.deepEqual(auditEvents.map((event) => event.eventType), [
+    'session.created', 'auth.login.succeeded',
+  ]);
+  assert.equal(auditEvents[1].actorSessionId, 'session-1');
 });
 
 test('login racing behind password change revokes its provisional session and old credentials stay invalid', async (t) => {
@@ -898,6 +922,8 @@ test('refresh succeeds: checks the user first, then rotates, and returns a fresh
   const payload = verifyAccessToken(result.accessToken);
   assert.equal(payload.sub, 'user-1');
   assert.equal(payload.role, 'moderator');
+  assert.deepEqual(auditEvents.map((event) => event.eventType), ['session.rotated']);
+  assert.equal(auditEvents[0].targetId, 'session-1');
 });
 
 test('refresh rejects with AUTH_REFRESH_TOKEN_INVALID when the atomic rotation loses a concurrency race after the pre-check passed', async (t) => {
@@ -956,10 +982,13 @@ test('logout revokes the given session', async (t) => {
   let capturedId;
   t.mock.method(sessionService, 'revokeSession', async (id) => {
     capturedId = id;
+    return fakeSession();
   });
 
-  await authService.logout('session-1');
+  await authService.logout('session-1', auditActor);
   assert.equal(capturedId, 'session-1');
+  assert.deepEqual(auditEvents.map((event) => event.eventType), ['session.revoked']);
+  assert.equal(auditEvents[0].targetId, 'session-1');
 });
 
 test("logoutAll revokes all of the user's sessions and reports the count", async (t) => {
@@ -973,12 +1002,14 @@ test("logoutAll revokes all of the user's sessions and reports the count", async
     return 4;
   });
 
-  const result = await authService.logoutAll('user-1');
+  const result = await authService.logoutAll('user-1', auditActor);
   assert.equal(result.revokedCount, 4);
   assert.deepEqual(calls, [
     ['advance', 'user-1'],
     ['cleanup', 'user-1', 8],
   ]);
+  assert.deepEqual(auditEvents.map((event) => event.eventType), ['session.all_revoked']);
+  assert.deepEqual(auditEvents[0].metadata, { securityGeneration: 8 });
 });
 
 // ---------------------------------------------------------------------------
@@ -1000,10 +1031,12 @@ test('changePassword persists the new password FIRST, then revokes every session
     userId: 'user-1',
     currentPassword: 'old',
     newPassword: 'a-new-password',
+    auditActor,
   });
 
   assert.deepEqual(calls, ['userService.changePassword', 'sessionService.revokeAllSessionsBeforeGeneration']);
   assert.deepEqual(result, { passwordChanged: true });
+  assert.deepEqual(auditEvents.map((event) => event.eventType), ['account.password_changed']);
 });
 
 test('changePassword revokes sessions for the authenticated user id', async (t) => {
@@ -1097,6 +1130,9 @@ test('forgotPassword stores a reset credential, emails a fragment link, and enfo
   const result = await authService.forgotPassword('ada@example.com');
 
   assert.deepEqual(result, { passwordResetRequested: true });
+  assert.deepEqual(auditEvents.map((event) => event.eventType), ['account.password_reset_requested']);
+  assert.equal(auditEvents[0].actorKind, 'anonymous');
+  assert.equal(auditEvents[0].targetId, null);
   assert.match(prepared.tokenHash, /^[a-f0-9]{64}$/);
   assert.ok(prepared.expiresAt instanceof Date);
   const url = new URL(emailed.resetUrl);
@@ -1146,6 +1182,7 @@ test('resetPassword replaces credentials FIRST, then revokes every session, and 
     calls.push('resetPasswordWithToken');
     return { userId: 'user-1', sessionGeneration: 2 };
   });
+  t.mock.method(userService, 'getUserById', async () => fakeUser());
   t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => {
     calls.push('revokeAllSessionsBeforeGeneration');
     return 2;
@@ -1283,6 +1320,7 @@ test('email change stores only a digest, sends both notices, and returns no raw 
     userId: 'user-1',
     newEmail: ' NEW@example.com ',
     currentPassword: 'current-secret',
+    auditActor,
   });
 
   assert.match(prepared.tokenHash, /^[a-f0-9]{64}$/);
@@ -1292,13 +1330,15 @@ test('email change stores only a digest, sends both notices, and returns no raw 
   assert.match(new URL(verification.verifyUrl).search, /^\?token=[A-Za-z0-9_-]{43}$/);
   assert.deepEqual(result.pendingEmailChange.email, 'new@example.com');
   assert.equal(JSON.stringify(result).includes('token='), false);
+  assert.deepEqual(auditEvents.map((event) => event.eventType), ['account.email_change_requested']);
 });
 
 test('email-change cancellation delegates only the authenticated user and returns null status', async (t) => {
   let cancelledUserId;
-  t.mock.method(userService, 'cancelEmailChange', async (userId) => { cancelledUserId = userId; });
-  assert.deepEqual(await authService.cancelEmailChange('user-1'), { pendingEmailChange: null });
+  t.mock.method(userService, 'cancelEmailChange', async (userId) => { cancelledUserId = userId; return true; });
+  assert.deepEqual(await authService.cancelEmailChange('user-1', auditActor), { pendingEmailChange: null });
   assert.equal(cancelledUserId, 'user-1');
+  assert.deepEqual(auditEvents.map((event) => event.eventType), ['account.email_change_cancelled']);
 });
 
 test('email-change verification commits before generation cleanup and completion mail failure cannot roll it back', async (t) => {
@@ -1312,6 +1352,7 @@ test('email-change verification commits before generation cleanup and completion
       sessionGeneration: 6,
     };
   });
+  t.mock.method(userService, 'getUserById', async () => fakeUser());
   t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async (_id, generation) => {
     assert.equal(generation, 6);
     calls.push('revoke');

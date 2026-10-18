@@ -3,6 +3,8 @@ const socialAuthChallengeService = require('./social-auth-challenge.service');
 const { toPublicUser } = require('../users/user.serializer');
 const { sendSuccess } = require('../../shared/http/response');
 const { asyncHandler } = require('../../shared/http/async-handler');
+const auditService = require('../audit/audit.service');
+const { allowAnonymousAudit } = require('../../middleware/rate-limiter');
 
 const { CHALLENGE_INTENT } = socialAuthChallengeService;
 
@@ -34,6 +36,32 @@ async function withMfaRetryHeader(res, operation) {
   }
 }
 
+function auditActor(req) {
+  return { userId: req.auth.userId, role: req.auth.role, sessionId: req.auth.sessionId };
+}
+
+async function recordAnonymousAuthFailure(req, eventType, reasonCode) {
+  if (!allowAnonymousAudit(req)) {
+    auditService.signal('AUDIT_RATE_DROPPED', eventType);
+    return;
+  }
+  await Promise.race([
+    auditService.insertV2({
+      eventType,
+      actorKind: 'anonymous',
+      actorUserId: null,
+      actorRole: null,
+      actorSessionId: null,
+      targetType: null,
+      targetId: null,
+      outcome: 'denied',
+      reasonCode,
+      metadata: {},
+    }, { operation: eventType }),
+    new Promise((resolve) => setTimeout(resolve, 200)),
+  ]);
+}
+
 const register = asyncHandler(async (req, res) => {
   const { name, email, password } = req.body;
   const { user, accessToken, refreshToken } = await authService.register({ name, email, password });
@@ -42,7 +70,15 @@ const register = asyncHandler(async (req, res) => {
 
 const login = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
-  const result = await withMfaRetryHeader(res, () => authService.login({ email, password }, mfaClientContext(req)));
+  let result;
+  try {
+    result = await withMfaRetryHeader(res, () => authService.login({ email, password }, mfaClientContext(req)));
+  } catch (error) {
+    if (Number.isInteger(error?.statusCode) && error.statusCode >= 400 && error.statusCode < 500) {
+      await recordAnonymousAuthFailure(req, 'auth.login.failed', 'AUTH_REJECTED');
+    }
+    throw error;
+  }
   sendLoginResult(res, result);
 });
 
@@ -70,7 +106,15 @@ const socialLinkChallenge = asyncHandler(async (req, res) => {
 });
 
 const googleLogin = asyncHandler(async (req, res) => {
-  const result = await withMfaRetryHeader(res, () => authService.googleLogin(req.body, mfaClientContext(req)));
+  let result;
+  try {
+    result = await withMfaRetryHeader(res, () => authService.googleLogin(req.body, mfaClientContext(req)));
+  } catch (error) {
+    if (Number.isInteger(error?.statusCode) && error.statusCode >= 400 && error.statusCode < 500) {
+      await recordAnonymousAuthFailure(req, 'auth.social_login.failed', 'AUTH_REJECTED');
+    }
+    throw error;
+  }
   sendLoginResult(res, result);
 });
 
@@ -91,17 +135,25 @@ const googleLink = asyncHandler(async (req, res) => {
 
 const refresh = asyncHandler(async (req, res) => {
   const { refreshToken } = req.body;
-  const tokens = await authService.refresh(refreshToken);
+  let tokens;
+  try {
+    tokens = await authService.refresh(refreshToken);
+  } catch (error) {
+    if (error?.code === 'AUTH_REFRESH_TOKEN_INVALID') {
+      await recordAnonymousAuthFailure(req, 'session.refresh_rejected', 'TOKEN_REJECTED');
+    }
+    throw error;
+  }
   sendSuccess(res, tokens);
 });
 
 const logout = asyncHandler(async (req, res) => {
-  await authService.logout(req.auth.sessionId);
+  await authService.logout(req.auth.sessionId, auditActor(req));
   sendSuccess(res, { loggedOut: true });
 });
 
 const logoutAll = asyncHandler(async (req, res) => {
-  const { revokedCount } = await authService.logoutAll(req.auth.userId);
+  const { revokedCount } = await authService.logoutAll(req.auth.userId, auditActor(req));
   sendSuccess(res, { revokedCount });
 });
 
@@ -115,6 +167,7 @@ const changePassword = asyncHandler(async (req, res) => {
     userId: req.auth.userId,
     currentPassword,
     newPassword,
+    auditActor: auditActor(req),
   });
   sendSuccess(res, result);
 });
@@ -147,12 +200,13 @@ const requestEmailChange = asyncHandler(async (req, res) => {
     userId: req.auth.userId,
     newEmail: req.body.newEmail,
     currentPassword: req.body.currentPassword,
+    auditActor: auditActor(req),
   });
   sendSuccess(res, result);
 });
 
 const cancelEmailChange = asyncHandler(async (req, res) => {
-  sendSuccess(res, await authService.cancelEmailChange(req.auth.userId));
+  sendSuccess(res, await authService.cancelEmailChange(req.auth.userId, auditActor(req)));
 });
 
 const verifyEmailChange = asyncHandler(async (req, res) => {
@@ -160,7 +214,7 @@ const verifyEmailChange = asyncHandler(async (req, res) => {
 });
 
 const deactivate = asyncHandler(async (req, res) => {
-  sendSuccess(res, await authService.deactivate(req.auth.userId));
+  sendSuccess(res, await authService.deactivate(req.auth.userId, auditActor(req)));
 });
 
 function mfaManagementContext(req) {

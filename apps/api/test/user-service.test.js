@@ -1098,6 +1098,29 @@ test('email-change verification returns the exact generation advanced by the ato
   assert.equal(changed.email, 'new@example.com');
 });
 
+test('email-change cancellation reports a winner only when the conditional clear changes pending state', async (t) => {
+  t.mock.method(userRepository, 'clearPendingEmailChange', async (userId) => {
+    assert.equal(userId, 'user-1');
+    return { _id: userId, pendingEmail: 'next@example.com' };
+  });
+  assert.equal(await userService.cancelEmailChange('user-1'), true);
+});
+
+test('email-change cancellation no-op emits no winner and still accepts an active account', async (t) => {
+  t.mock.method(userRepository, 'clearPendingEmailChange', async () => null);
+  t.mock.method(userRepository, 'findById', async () => fakeUser());
+  assert.equal(await userService.cancelEmailChange('user-1'), false);
+});
+
+test('email-change cancellation distinguishes a lost account from a no-op', async (t) => {
+  t.mock.method(userRepository, 'clearPendingEmailChange', async () => null);
+  t.mock.method(userRepository, 'findById', async () => null);
+  await assert.rejects(() => userService.cancelEmailChange('user-1'), {
+    code: 'AUTH_SESSION_INVALID',
+    statusCode: 401,
+  });
+});
+
 test('password reactivation is an exact state-and-generation CAS with no timestamp authority', async (t) => {
   const deactivatedAt = new Date('2026-10-08T01:00:00.000Z');
   let captured;
