@@ -16,6 +16,12 @@ async function start() {
 
   await connectDatabase(env.mongodbUri, env.nodeEnv);
 
+  // The AI2 history indexes are schema-declared. Mongoose builds them in the
+  // background after connect, so wait for that (a no-op when automation is
+  // disabled) before the read-only verification below can race the build.
+  await Promise.all(['AssistantConversation', 'AssistantMessage', 'AssistantRequest']
+    .map((name) => mongoose.model(name).init()));
+
   // Read-only. Refuses to serve traffic when the unique auth-identity index is
   // missing or has drifted. This check never creates or repairs THAT index —
   // the auth-identity migration is its only creator. It says nothing about the

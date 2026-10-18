@@ -14,6 +14,7 @@
     "dev": "nodemon src/server.js",
     "test": "node --test",
     "audit:catalog": "node scripts/audit-catalog-consistency.js",
+    "migrate:assistant-history-indexes": "node scripts/migrate-assistant-history-indexes.js",
     "migrate:auth-identities": "node scripts/migrate-auth-identities.js",
     "migrate:notif3-startup-indexes": "node scripts/migrate-notif3-startup-indexes.js",
     "migrate:notifications-v1": "node scripts/migrate-notifications-v1.js",
