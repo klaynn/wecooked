@@ -9,6 +9,15 @@ const Message = require('../src/modules/assistant/assistant-message.model');
 const Request = require('../src/modules/assistant/assistant-request.model');
 const repository = require('../src/modules/assistant/assistant-history.repository');
 const { createHistoryService } = require('../src/modules/assistant/assistant-history.service');
+const { verifyCollectionIndexes, ASSISTANT_CONVERSATION_REQUIRED_INDEXES,
+  ASSISTANT_MESSAGE_REQUIRED_INDEXES, ASSISTANT_REQUEST_REQUIRED_INDEXES } = require('../src/config/required-indexes');
+
+async function verifyAi2Indexes() {
+  for (const [model, indexes] of [[Conversation, ASSISTANT_CONVERSATION_REQUIRED_INDEXES],
+    [Message, ASSISTANT_MESSAGE_REQUIRED_INDEXES], [Request, ASSISTANT_REQUEST_REQUIRED_INDEXES]]) {
+    assert.equal(await verifyCollectionIndexes(model.collection, indexes), indexes.length);
+  }
+}
 
 const enabled = process.env.AI2_HISTORY_MONGO_QA === '1';
 const uri = process.env.AI2_HISTORY_TEST_MONGODB_URI || '';
@@ -35,7 +44,7 @@ test('isolated Mongo target guard refuses production/Atlas/shared databases and 
 test('isolated replica-set indexes, owner isolation, create races, deletion rollback and parent-write races',
   { skip: enabled ? false : 'NOT RUN: set explicit AI2_HISTORY_MONGO_QA and dedicated loopback replica-set URI' }, async (t) => {
     assertIsolatedTarget(uri);
-    await mongoose.connect(uri, { autoIndex: false, serverSelectionTimeoutMS: 5000 });
+    await mongoose.connect(uri, { autoIndex: false, autoCreate: false, serverSelectionTimeoutMS: 5000 });
     const owner = new mongoose.Types.ObjectId();
     const other = new mongoose.Types.ObjectId();
     const userId = String(owner);
@@ -54,6 +63,7 @@ test('isolated replica-set indexes, owner isolation, create races, deletion roll
         }
       }
       const service = createHistoryService({ getSecret: () => 'isolated-history-test-secret-at-least-32-chars' });
+      await verifyAi2Indexes();
       const key = crypto.randomUUID();
       const competing = await Promise.all(Array.from({ length: 8 }, () => service.create({ userId, requestId: key })));
       assert.equal(new Set(competing.map((result) => result.conversation.id)).size, 1);
@@ -155,7 +165,7 @@ test('isolated replica-set indexes, owner isolation, create races, deletion roll
 test('isolated replica-set generation claims, retry, rollback, unknown commits and Delete fencing',
   { skip: enabled ? false : 'NOT RUN: explicit isolated replica-set opt-in required' }, async (t) => {
     assertIsolatedTarget(uri);
-    await mongoose.connect(uri, { autoIndex: false, serverSelectionTimeoutMS: 5000 });
+    await mongoose.connect(uri, { autoIndex: false, autoCreate: false, serverSelectionTimeoutMS: 5000 });
     const userId = String(new mongoose.Types.ObjectId());
     const models = [Conversation, Message, Request];
     function deferred() {
@@ -170,6 +180,7 @@ test('isolated replica-set generation claims, retry, rollback, unknown commits a
       const hello = await mongoose.connection.db.admin().command({ hello: 1 });
       assert.ok(hello.setName, 'Replica set required.');
       for (const model of models) await model.createIndexes();
+      await verifyAi2Indexes();
       await t.test('competing claims and same-key pending replay dispatch only one mocked provider', async () => {
         const started = deferred(); const wait = deferred(); let calls = 0;
         const service = createHistoryService({ chat: async () => { calls += 1; started.resolve(); return wait.promise; } });

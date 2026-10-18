@@ -52,7 +52,9 @@ function exactIndex(actual, required) {
     && (actual.unique === true) === required.unique
     && same(actual.partialFilterExpression, required.partialFilterExpression)
     && (actual.expireAfterSeconds ?? null) === required.expireAfterSeconds
-    && actual.sparse !== true;
+    && actual.sparse !== true
+    && (actual.collation == null || same(actual.collation, { locale: 'simple' }))
+    && actual.hidden !== true;
 }
 
 function analyzeIndexes(existing) {
@@ -98,6 +100,7 @@ async function migrateCollection({ collection, apply = false, logger = console }
   for (const { required } of missing) {
     await collection.createIndex(Object.fromEntries(required.key), {
       name: required.name,
+      collation: { locale: 'simple' },
       ...(required.unique ? { unique: true } : {}),
       ...(required.partialFilterExpression ? { partialFilterExpression: required.partialFilterExpression } : {}),
     });

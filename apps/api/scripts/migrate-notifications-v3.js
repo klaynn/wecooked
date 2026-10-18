@@ -39,7 +39,9 @@ function exactIndex(actual, required) {
     && (actual.unique === true) === required.unique
     && actual.partialFilterExpression == null
     && (actual.expireAfterSeconds ?? null) === required.expireAfterSeconds
-    && actual.sparse !== true;
+    && actual.sparse !== true
+    && (actual.collation == null || (actual.collation.locale === 'simple' && Object.keys(actual.collation).length === 1))
+    && actual.hidden !== true;
 }
 
 async function preflight(collection, requiredIndexes = NOTIFICATION_DELIVERY_REQUIRED_INDEXES) {
@@ -74,6 +76,7 @@ async function migrateCollection({ collection, requiredIndexes = NOTIFICATION_DE
       const required = state.required;
       await collection.createIndex(Object.fromEntries(required.key), {
         name: required.name,
+        collation: { locale: 'simple' },
         ...(required.unique ? { unique: true } : {}),
         ...(required.expireAfterSeconds !== null ? { expireAfterSeconds: required.expireAfterSeconds } : {}),
       });
@@ -405,6 +408,17 @@ async function runMigrationCommand({
         connectedReplicaSet: hello.setName, connectedHosts: hello.hosts,
         role: approval.role, roleDatabase: approval.roleDatabase,
       })}`);
+    }
+    // Inspect both collections before the first write. A delivery drift must
+    // not leave a newly created census index behind on a rejected operation.
+    for (const [target, requiredIndexes] of [
+      [installationCollection, CENSUS_INDEXES],
+      [collection, NOTIFICATION_DELIVERY_REQUIRED_INDEXES],
+    ]) {
+      const states = await preflight(target, requiredIndexes);
+      if (states.some((state) => state.drifted)) {
+        throw new Error(`${target.collectionName} index drift.`);
+      }
     }
     const installation = await migrateCollection({
       collection: installationCollection, requiredIndexes: CENSUS_INDEXES,

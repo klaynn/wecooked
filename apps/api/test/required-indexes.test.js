@@ -18,6 +18,119 @@ const {
 
 const silentLogger = { log() {} };
 
+const ai2Catalogues = [
+  ['assistantConversationCollection', 'assistant-conversation.model', 'assistantconversations', [
+    { name: 'userId_1_createRequestId_1', key: { userId: 1, createRequestId: 1 }, unique: true },
+    { name: 'userId_1_createdAt_-1__id_-1', key: { userId: 1, createdAt: -1, _id: -1 } },
+    { name: 'expiresAt_1', key: { expiresAt: 1 }, expireAfterSeconds: 0 },
+  ]],
+  ['assistantMessageCollection', 'assistant-message.model', 'assistantmessages', [
+    { name: 'userId_1_conversationId_1_sequence_1', key: { userId: 1, conversationId: 1, sequence: 1 }, unique: true },
+    { name: 'expiresAt_1', key: { expiresAt: 1 }, expireAfterSeconds: 0 },
+  ]],
+  ['assistantRequestCollection', 'assistant-request.model', 'assistantrequests', [
+    { name: 'userId_1_conversationId_1_requestId_1', key: { userId: 1, conversationId: 1, requestId: 1 }, unique: true },
+    { name: 'expiresAt_1', key: { expiresAt: 1 }, expireAfterSeconds: 0 },
+  ]],
+];
+
+for (const [option, moduleName, collectionName, catalogue] of ai2Catalogues) {
+  test(`AI2 ${collectionName}: accepts frozen schema indexes without writes`, async () => {
+    const model = require(`../src/modules/assistant/${moduleName}`);
+    assert.deepEqual(model.schema.indexes().map(([key, options]) => ({
+      name: options.name ?? Object.entries(key).flat().join('_'), key,
+      ...(options.unique ? { unique: true } : {}),
+      ...(options.expireAfterSeconds !== undefined ? { expireAfterSeconds: options.expireAfterSeconds } : {}),
+    })), catalogue);
+    await verifyRequiredIndexes({ collection: fakeCollection([validIndex()]),
+      [option]: fakeCollection(catalogue, { collectionName }), logger: silentLogger });
+  });
+
+  test(`AI2 ${collectionName}: rejects missing and malformed ownership/order/TTL indexes`, async (t) => {
+    for (const [position, original] of catalogue.entries()) {
+      const cases = [
+        ['missing', null],
+        ['renamed', { ...original, name: 'wrong_name' }],
+        ['wrong key', { ...original, key: { unrelated: 1 } }],
+        ['wrong uniqueness', { ...original, unique: !original.unique }],
+        ['partial', { ...original, partialFilterExpression: { userId: { $exists: true } } }],
+        ['sparse', { ...original, sparse: true }],
+        ['TTL changed', { ...original, expireAfterSeconds: 30 }],
+      ];
+      if (Object.keys(original.key).length > 1) {
+        cases.push(['reordered', { ...original, key: Object.fromEntries(Object.entries(original.key).reverse()) }]);
+      }
+      if (original.expireAfterSeconds === 0) {
+        const withoutTtl = { ...original }; delete withoutTtl.expireAfterSeconds;
+        cases.push(['TTL missing', withoutTtl]);
+      }
+      for (const [label, replacement] of cases) {
+        await t.test(`${original.name}: ${label}`, async () => {
+          const indexes = catalogue.flatMap((entry, index) => index === position ? (replacement ? [replacement] : []) : [entry]);
+          await assert.rejects(verifyRequiredIndexes({ collection: fakeCollection([validIndex()]),
+            [option]: fakeCollection(indexes, { collectionName }), logger: silentLogger }),
+          (error) => error.message.includes('Required AI2 index') && error.message.includes(collectionName)
+            && !error.message.includes('migrate:notif3'));
+        });
+      }
+    }
+  });
+}
+
+test('production startup verifies all 21 indexes, including all three AI2 collections', async (t) => {
+  const config = require('../src/config/required-indexes');
+  const modelSets = [
+    ['users/user.model', config.REQUIRED_INDEXES],
+    ['moderator-applications/moderator-application.model', config.MODERATOR_APPLICATION_REQUIRED_INDEXES],
+    ['notifications/notification.model', config.NOTIFICATION_REQUIRED_INDEXES],
+    ['push-installations/push-installation.model', config.PUSH_INSTALLATION_REQUIRED_INDEXES],
+    ['notifications/notification-delivery.model', config.NOTIFICATION_DELIVERY_REQUIRED_INDEXES],
+    ['assistant/assistant-conversation.model', config.ASSISTANT_CONVERSATION_REQUIRED_INDEXES],
+    ['assistant/assistant-message.model', config.ASSISTANT_MESSAGE_REQUIRED_INDEXES],
+    ['assistant/assistant-request.model', config.ASSISTANT_REQUEST_REQUIRED_INDEXES],
+  ];
+  const reads = [];
+  for (const [moduleName, specs] of modelSets) {
+    const model = require(`../src/modules/${moduleName}`);
+    t.mock.method(model.collection, 'listIndexes', () => {
+      reads.push(moduleName);
+      return { toArray: async () => specs.map((spec) => ({ name: spec.name, key: Object.fromEntries(spec.key),
+        unique: spec.unique, partialFilterExpression: spec.partialFilterExpression,
+        ...(spec.expireAfterSeconds !== null ? { expireAfterSeconds: spec.expireAfterSeconds } : {}) })) };
+    });
+    for (const method of ['createIndex', 'createIndexes', 'dropIndex', 'dropIndexes']) {
+      t.mock.method(model.collection, method, () => { throw new Error('startup must never write'); });
+    }
+  }
+  const lines = [];
+  await verifyRequiredIndexes({ logger: { log: (line) => lines.push(line) } });
+  assert.deepEqual(reads, modelSets.map(([moduleName]) => moduleName));
+  assert.deepEqual(lines, ['[database] verified 21 required index(es) across security-critical collections']);
+});
+
+test('all 14 NOTIF3 indexes reject hidden/non-simple drift and accept effective simple collation', async () => {
+  const config = require('../src/config/required-indexes');
+  for (const specs of [config.REQUIRED_INDEXES, config.MODERATOR_APPLICATION_REQUIRED_INDEXES,
+    config.NOTIFICATION_REQUIRED_INDEXES, config.PUSH_INSTALLATION_REQUIRED_INDEXES,
+    config.NOTIFICATION_DELIVERY_REQUIRED_INDEXES]) {
+    const indexes = specs.map((spec) => ({ name: spec.name, key: Object.fromEntries(spec.key),
+      unique: spec.unique, partialFilterExpression: spec.partialFilterExpression,
+      ...(spec.expireAfterSeconds !== null ? { expireAfterSeconds: spec.expireAfterSeconds } : {}) }));
+    for (const position of indexes.keys()) {
+      await assert.rejects(config.verifyCollectionIndexes(fakeCollection([
+        ...indexes, { ...indexes[position], name: 'alternate_locale', collation: { locale: 'en', strength: 2 } },
+      ]), specs), /conflicting same-key index/);
+      for (const drift of [{ collation: { locale: 'en', strength: 2 } }, { hidden: true }]) {
+        await assert.rejects(config.verifyCollectionIndexes(fakeCollection(indexes.map((entry, index) =>
+          index === position ? { ...entry, ...drift } : entry)), specs), /collation|visible/);
+      }
+    }
+    await config.verifyCollectionIndexes(fakeCollection(indexes), specs);
+    await config.verifyCollectionIndexes(fakeCollection(indexes.map((entry) =>
+      ({ ...entry, collation: { locale: 'simple' }, hidden: false }))), specs);
+  }
+});
+
 // The exact shape MongoDB reports for the index the migration creates.
 function validIndex() {
   return {
@@ -164,6 +277,28 @@ function verify(indexes, options) {
 
 test('the verifier accepts the exact required index', async () => {
   await verify([{ name: '_id_', key: { _id: 1 } }, validIndex()]);
+});
+
+test('startup rejects a non-default collation or hidden required index', async () => {
+  for (const incompatible of [
+    { collation: { locale: 'en', strength: 2 } },
+    { hidden: true },
+  ]) {
+    await assert.rejects(
+      () => verify([
+        { name: '_id_', key: { _id: 1 } },
+        { ...validIndex(), ...incompatible },
+      ]),
+      /collation|visible to query planning/
+    );
+  }
+});
+
+test('startup accepts an explicit simple collation as the default index contract', async () => {
+  await verify([
+    { name: '_id_', key: { _id: 1 } },
+    { ...validIndex(), collation: { locale: 'simple' } },
+  ]);
 });
 
 test('the required shape matches the index the migration actually creates', () => {

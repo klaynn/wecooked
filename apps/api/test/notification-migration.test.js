@@ -103,7 +103,7 @@ function userCollection(documents, { conflictAt = -1, canonicalOnConflict = fals
   };
 }
 
-function notificationCollection(indexes = []) {
+function notificationCollection(indexes = [], defaultCollation = { locale: 'en', strength: 2 }) {
   const state = clone(indexes);
   const calls = { creates: [] };
   return {
@@ -111,11 +111,52 @@ function notificationCollection(indexes = []) {
     listIndexes() { return { toArray: async () => clone(state) }; },
     async createIndex(key, options) {
       calls.creates.push({ key, options });
-      state.push({ key, ...options });
+      state.push({ key, ...options, collation: options.collation ?? defaultCollation });
       return options.name;
     },
   };
 }
+
+test('both v1 modes explicitly override collection collation and rerun without writes', async () => {
+  for (const indexesOnly of [false, true]) {
+    const notifications = notificationCollection();
+    const users = userCollection([]);
+    const run = () => indexesOnly
+      ? provisionNotificationIndexes({ notificationCollection: notifications, apply: true, logger: silentLogger })
+      : migrateCollections({ userCollection: users, notificationCollection: notifications, apply: true, logger: silentLogger });
+    await run();
+    assert.equal(notifications.calls.creates.length, 4);
+    assert.ok(notifications.calls.creates.every(({ options }) => options.collation?.locale === 'simple'));
+    await run();
+    assert.equal(notifications.calls.creates.length, 4);
+  }
+});
+
+test('both v1 modes reject every hidden/locale/conflicting-key index before preference or index writes', async () => {
+  for (const indexesOnly of [false, true]) {
+    for (const position of NOTIFICATION_REQUIRED_INDEXES.keys()) {
+      for (const drift of [{ hidden: true }, { collation: { locale: 'en', strength: 2 } }, { name: 'other_name' }]) {
+        const indexes = exactIndexes();
+        indexes[position] = { ...indexes[position], ...drift };
+        const notifications = notificationCollection(indexes);
+        const users = userCollection([{ _id: ID_A }]);
+        await assert.rejects(indexesOnly
+          ? provisionNotificationIndexes({ notificationCollection: notifications, apply: true, logger: silentLogger })
+          : migrateCollections({ userCollection: users, notificationCollection: notifications, apply: true, logger: silentLogger }), /preflight/);
+        assert.equal(notifications.calls.creates.length, 0);
+        assert.equal(users.calls.updates.length, 0);
+      }
+    }
+  }
+});
+
+test('v1 rejects an incompatible same-key companion even alongside the exact named index', async () => {
+  const indexes = exactIndexes();
+  indexes.push({ ...indexes[0], name: 'other_locale', collation: { locale: 'en' } });
+  const notifications = notificationCollection(indexes);
+  await assert.rejects(provisionNotificationIndexes({ notificationCollection: notifications, apply: true, logger: silentLogger }), /preflight/);
+  assert.equal(notifications.calls.creates.length, 0);
+});
 
 test('preference mapping preserves valid canonical leaves and backfills exact defaults/alias', () => {
   assert.deepEqual(analyzePreference(undefined, false).target, canonical(true));
@@ -192,7 +233,8 @@ test('apply normalizes users, creates exact indexes, and second apply has zero p
   assert.equal(applied.pending, 0);
   assert.deepEqual(users.state[0].preferences.notifications, { ...canonical(false), email: false });
   assert.deepEqual(notifications.calls.creates.map((call) => call.options.name), NOTIFICATION_REQUIRED_INDEXES.map((index) => index.name));
-  assert.deepEqual(notifications.calls.creates[3].options, { name: 'notification_expiry_ttl', expireAfterSeconds: 0 });
+  assert.deepEqual(notifications.calls.creates[3].options, { name: 'notification_expiry_ttl', expireAfterSeconds: 0,
+    collation: { locale: 'simple' } });
 
   const updatesBefore = users.calls.updates.length;
   const createsBefore = notifications.calls.creates.length;

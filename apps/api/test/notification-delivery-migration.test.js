@@ -43,13 +43,14 @@ test('v3 migration freezes automatic schema creation before models and connectio
 function index(required) {
   return {
     name: required.name,
+    collation: { locale: 'simple' },
     key: Object.fromEntries(required.key),
     ...(required.unique ? { unique: true } : {}),
     ...(required.expireAfterSeconds !== null ? { expireAfterSeconds: required.expireAfterSeconds } : {}),
   };
 }
 
-function fakeCollection(initial = [], name = 'notificationdeliveries') {
+function fakeCollection(initial = [], name = 'notificationdeliveries', defaultCollation = { locale: 'en', strength: 2 }) {
   let indexes = [...initial];
   let writes = 0;
   return {
@@ -57,12 +58,25 @@ function fakeCollection(initial = [], name = 'notificationdeliveries') {
     listIndexes() { return { toArray: async () => indexes }; },
     async createIndex(key, options) {
       writes += 1;
-      indexes.push({ key, ...options });
+      assert.deepEqual(options.collation, { locale: 'simple' });
+      indexes.push({ key, ...options, collation: options.collation ?? defaultCollation });
     },
     get indexes() { return indexes; },
     get writes() { return writes; },
   };
 }
+
+test('v3 census and delivery indexes reject hidden/locale drift before writes', async () => {
+  for (const requiredIndexes of [NOTIFICATION_DELIVERY_REQUIRED_INDEXES, [PUSH_INSTALLATION_REQUIRED_INDEXES.at(-1)]]) {
+    for (const required of requiredIndexes) {
+      for (const drift of [{ hidden: true }, { collation: { locale: 'en', strength: 2 } }]) {
+        const collection = fakeCollection([{ ...index(required), ...drift }]);
+        await assert.rejects(migrateCollection({ collection, requiredIndexes, apply: true, logger: { log() {} } }), /drift/);
+        assert.equal(collection.writes, 0);
+      }
+    }
+  }
+});
 
 test('v3 index migration dry-run is read-only, apply is exact, and rerun is idempotent', async () => {
   const collection = fakeCollection();
@@ -321,6 +335,27 @@ test('apply rejects wrong connected host, role and extra privileges before index
       collection, installationCollection, logger: { log() {} },
     }), /mismatch|privileges|differs/);
     assert.equal(collection.writes, 0);
+    assert.equal(disconnected, true);
+  }
+});
+
+test('offline guarded v3 command rejects later collection drift before creating the census index', async () => {
+  for (const drift of [{ hidden: true }, { collation: { locale: 'en', strength: 2 } }]) {
+    const fixture = approvedFixture();
+    const collection = fakeCollection([{ ...index(NOTIFICATION_DELIVERY_REQUIRED_INDEXES[0]), ...drift }]);
+    const installationCollection = fakeCollection([], 'pushinstallations');
+    collection.conn = fixture.connection;
+    installationCollection.conn = fixture.connection;
+    let disconnected = false;
+    await assert.rejects(runMigrationCommand({
+      argv: ['--apply'], loadEnvironment: () => fixture.env,
+      getApproval: async () => fixture.approval, confirm: async () => true,
+      getAtlasCluster: async () => fixture.evidence,
+      connect: async () => fixture.connection, disconnect: async () => { disconnected = true; },
+      collection, installationCollection, logger: { log() {} },
+    }), /index drift/);
+    assert.equal(collection.writes, 0);
+    assert.equal(installationCollection.writes, 0);
     assert.equal(disconnected, true);
   }
 });

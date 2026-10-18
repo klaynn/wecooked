@@ -57,7 +57,15 @@ function exactIndex(actual, required) {
     && (actual.unique === true) === required.unique
     && sameValue(actual.partialFilterExpression ?? null, required.partialFilterExpression ?? null)
     && (actual.expireAfterSeconds ?? null) === (required.expireAfterSeconds ?? null)
-    && actual.sparse !== true;
+    && actual.sparse !== true
+    && isDefaultCollation(actual.collation)
+    && actual.hidden !== true;
+}
+
+// listIndexes reports the effective index collation. Creation must explicitly
+// request simple collation so it cannot inherit a locale-specific default.
+function isDefaultCollation(collation) {
+  return collation == null || sameValue(collation, { locale: 'simple' });
 }
 
 function canonicalize(value) {
@@ -88,9 +96,9 @@ async function inspectCollection({ collection, collectionName, indexes }) {
   const existing = await readIndexes(collection);
   const states = indexes.map((required) => {
     const byName = existing.find((index) => index.name === required.name);
-    const byKey = existing.find((index) => sameKey(index, required));
-    const match = byName || byKey;
-    return { required, exists: !!byName && exactIndex(byName, required), drifted: !!match && !exactIndex(match, required) };
+    const matches = existing.filter((index) => index.name === required.name || sameKey(index, required));
+    return { required, exists: !!byName && exactIndex(byName, required),
+      drifted: matches.some((index) => !exactIndex(index, required)) };
   });
   const blockers = states.filter(({ drifted }) => drifted).map(({ required }) => required.name);
   if (blockers.length) throw Object.assign(new Error(`Startup index drift on ${collectionName}.`), { blockers });
@@ -100,6 +108,7 @@ async function inspectCollection({ collection, collectionName, indexes }) {
 function createIndexOptions(required) {
   return {
     name: required.name,
+    collation: { locale: 'simple' },
     ...(required.unique ? { unique: true } : {}),
     ...(required.partialFilterExpression ? { partialFilterExpression: required.partialFilterExpression } : {}),
     ...(required.expireAfterSeconds !== null ? { expireAfterSeconds: required.expireAfterSeconds } : {}),

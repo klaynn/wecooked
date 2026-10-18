@@ -104,7 +104,9 @@ function exactIndex(actual, required) {
     && (actual.unique === true) === required.unique
     && (actual.partialFilterExpression ?? null) === null
     && (actual.expireAfterSeconds ?? null) === (required.expireAfterSeconds ?? null)
-    && actual.sparse !== true;
+    && actual.sparse !== true
+    && (actual.collation == null || (actual.collation.locale === 'simple' && Object.keys(actual.collation).length === 1))
+    && actual.hidden !== true;
 }
 
 function analyzeIndexes(indexes) {
@@ -112,9 +114,9 @@ function analyzeIndexes(indexes) {
   const blockers = [];
   for (const required of NOTIFICATION_REQUIRED_INDEXES) {
     const byName = indexes.find((index) => index.name === required.name);
-    const byKey = indexes.find((index) => sameKey(index, required));
+    const byKey = indexes.filter((index) => sameKey(index, required));
     if (byName && !exactIndex(byName, required)) blockers.push(required.name);
-    else if (byKey && !exactIndex(byKey, required)) blockers.push(required.name);
+    else if (byKey.some((index) => !exactIndex(index, required))) blockers.push(required.name);
     else states.push({ required, exists: !!byName });
   }
   return { states, blockers };
@@ -148,6 +150,7 @@ async function provisionNotificationIndexes({ notificationCollection, apply = fa
   for (const required of missing) {
     await notificationCollection.createIndex(Object.fromEntries(required.key), {
       name: required.name,
+      collation: { locale: 'simple' },
       ...(required.unique ? { unique: true } : {}),
       ...(required.partialFilterExpression ? { partialFilterExpression: required.partialFilterExpression } : {}),
       ...(required.expireAfterSeconds !== null ? { expireAfterSeconds: required.expireAfterSeconds } : {}),
@@ -257,6 +260,7 @@ async function migrateCollections({ userCollection, notificationCollection, appl
     if (exists) continue;
     await notificationCollection.createIndex(Object.fromEntries(required.key), {
       name: required.name,
+      collation: { locale: 'simple' },
       ...(required.unique ? { unique: true } : {}),
       ...(required.expireAfterSeconds !== null
         ? { expireAfterSeconds: required.expireAfterSeconds }

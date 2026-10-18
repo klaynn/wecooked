@@ -3,6 +3,36 @@ const ModeratorApplication = require('../modules/moderator-applications/moderato
 const Notification = require('../modules/notifications/notification.model');
 const PushInstallation = require('../modules/push-installations/push-installation.model');
 const NotificationDelivery = require('../modules/notifications/notification-delivery.model');
+const AssistantConversation = require('../modules/assistant/assistant-conversation.model');
+const AssistantMessage = require('../modules/assistant/assistant-message.model');
+const AssistantRequest = require('../modules/assistant/assistant-request.model');
+
+// AI2's frozen ownership, pagination and fixed-retention indexes. Keep these
+// independent of schema declarations so startup detects schema/database drift.
+const ASSISTANT_CONVERSATION_REQUIRED_INDEXES = Object.freeze([
+  Object.freeze({ name: 'userId_1_createRequestId_1',
+    key: Object.freeze([Object.freeze(['userId', 1]), Object.freeze(['createRequestId', 1])]),
+    unique: true, partialFilterExpression: null, expireAfterSeconds: null }),
+  Object.freeze({ name: 'userId_1_createdAt_-1__id_-1',
+    key: Object.freeze([Object.freeze(['userId', 1]), Object.freeze(['createdAt', -1]), Object.freeze(['_id', -1])]),
+    unique: false, partialFilterExpression: null, expireAfterSeconds: null }),
+  Object.freeze({ name: 'expiresAt_1', key: Object.freeze([Object.freeze(['expiresAt', 1])]),
+    unique: false, partialFilterExpression: null, expireAfterSeconds: 0 }),
+]);
+const ASSISTANT_MESSAGE_REQUIRED_INDEXES = Object.freeze([
+  Object.freeze({ name: 'userId_1_conversationId_1_sequence_1',
+    key: Object.freeze([Object.freeze(['userId', 1]), Object.freeze(['conversationId', 1]), Object.freeze(['sequence', 1])]),
+    unique: true, partialFilterExpression: null, expireAfterSeconds: null }),
+  Object.freeze({ name: 'expiresAt_1', key: Object.freeze([Object.freeze(['expiresAt', 1])]),
+    unique: false, partialFilterExpression: null, expireAfterSeconds: 0 }),
+]);
+const ASSISTANT_REQUEST_REQUIRED_INDEXES = Object.freeze([
+  Object.freeze({ name: 'userId_1_conversationId_1_requestId_1',
+    key: Object.freeze([Object.freeze(['userId', 1]), Object.freeze(['conversationId', 1]), Object.freeze(['requestId', 1])]),
+    unique: true, partialFilterExpression: null, expireAfterSeconds: null }),
+  Object.freeze({ name: 'expiresAt_1', key: Object.freeze([Object.freeze(['expiresAt', 1])]),
+    unique: false, partialFilterExpression: null, expireAfterSeconds: 0 }),
+]);
 
 /**
  * Read-only startup verification of the security-relevant database indexes the
@@ -210,6 +240,14 @@ function describeKey(key) {
 }
 
 function indexVerificationError(collectionName, name, reason) {
+  if ([AssistantConversation, AssistantMessage, AssistantRequest]
+    .some((model) => model.collection.collectionName === collectionName)) {
+    return new Error(
+      `Required AI2 index "${name}" on collection "${collectionName}" ${reason}. ` +
+        'Provision the frozen AI2 indexes only through separately approved database operations. ' +
+        'This verifier never creates, repairs, or drops indexes.'
+    );
+  }
   if (collectionName === ModeratorApplication.collection.collectionName) {
     return new Error(
       `Required index "${name}" on collection "${collectionName}" ${reason}. ` +
@@ -276,6 +314,13 @@ function assertIndex(collectionName, required, existing) {
 
   assertKeyOrder(collectionName, required, actual);
 
+  const conflictingKey = existing.find((index) => index.name !== required.name
+    && JSON.stringify(Object.entries(index.key || {})) === JSON.stringify(required.key));
+  if (conflictingKey) {
+    throw indexVerificationError(collectionName, required.name,
+      `has a conflicting same-key index "${conflictingKey.name}"`);
+  }
+
   if ((actual.unique === true) !== required.unique) {
     throw indexVerificationError(
       collectionName,
@@ -306,6 +351,21 @@ function assertIndex(collectionName, required, existing) {
 
   if (actual.sparse === true) {
     throw indexVerificationError(collectionName, required.name, 'must not be sparse');
+  }
+
+  // listIndexes reports effective collation, including inherited locale
+  // settings. This is not the same as omitting collation at creation time.
+  const collation = actual.collation ?? null;
+  if (collation !== null && !sameFilter(collation, { locale: 'simple' })) {
+    throw indexVerificationError(
+      collectionName,
+      required.name,
+      `must use the default simple collation, found ${JSON.stringify(collation)}`
+    );
+  }
+
+  if (actual.hidden === true) {
+    throw indexVerificationError(collectionName, required.name, 'must be visible to query planning');
   }
 }
 
@@ -354,6 +414,17 @@ async function verifyRequiredIndexes(options = {}) {
   const notificationDeliveryCollection =
     options.notificationDeliveryCollection ??
     (Object.hasOwn(options, 'collection') ? null : NotificationDelivery.collection);
+  const assistantCollections = [
+    [options.assistantConversationCollection ??
+      (Object.hasOwn(options, 'collection') ? null : AssistantConversation.collection),
+    ASSISTANT_CONVERSATION_REQUIRED_INDEXES],
+    [options.assistantMessageCollection ??
+      (Object.hasOwn(options, 'collection') ? null : AssistantMessage.collection),
+    ASSISTANT_MESSAGE_REQUIRED_INDEXES],
+    [options.assistantRequestCollection ??
+      (Object.hasOwn(options, 'collection') ? null : AssistantRequest.collection),
+    ASSISTANT_REQUEST_REQUIRED_INDEXES],
+  ];
 
   let verified = await verifyCollectionIndexes(collection, REQUIRED_INDEXES);
   if (moderatorApplicationCollection) {
@@ -377,8 +448,13 @@ async function verifyRequiredIndexes(options = {}) {
     );
   }
 
+  for (const [assistantCollection, indexes] of assistantCollections) {
+    if (assistantCollection) verified += await verifyCollectionIndexes(assistantCollection, indexes);
+  }
+
   logger.log(
     moderatorApplicationCollection || notificationCollection || pushInstallationCollection || notificationDeliveryCollection
+      || assistantCollections.some(([assistantCollection]) => assistantCollection)
       ? `[database] verified ${verified} required index(es) across security-critical collections`
       : `[database] verified ${verified} required index(es) on "${collection.collectionName}"`
   );
@@ -392,6 +468,9 @@ module.exports = {
   PUSH_INSTALLATION_V3_CENSUS_INDEXES,
   PUSH_INSTALLATION_REQUIRED_INDEXES,
   NOTIFICATION_DELIVERY_REQUIRED_INDEXES,
+  ASSISTANT_CONVERSATION_REQUIRED_INDEXES,
+  ASSISTANT_MESSAGE_REQUIRED_INDEXES,
+  ASSISTANT_REQUEST_REQUIRED_INDEXES,
   verifyCollectionIndexes,
   verifyRequiredIndexes,
 };

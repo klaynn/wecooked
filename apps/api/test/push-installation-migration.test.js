@@ -41,7 +41,7 @@ test('v2 migration freezes automatic schema creation before models and connectio
   });
 });
 
-function collection(initial = [{ name: '_id_', key: { _id: 1 } }]) {
+function collection(initial = [{ name: '_id_', key: { _id: 1 } }], defaultCollation = { locale: 'en', strength: 2 }) {
   const indexes = structuredClone(initial);
   let writes = 0;
   return {
@@ -49,13 +49,25 @@ function collection(initial = [{ name: '_id_', key: { _id: 1 } }]) {
     listIndexes: () => ({ toArray: async () => structuredClone(indexes) }),
     createIndex: async (key, options) => {
       writes += 1;
-      indexes.push({ key, ...options });
+      assert.deepEqual(options.collation, { locale: 'simple' });
+      indexes.push({ key, ...options, collation: options.collation ?? defaultCollation });
     },
     get writes() { return writes; },
   };
 }
 
-test('dry-run writes nothing; apply creates exact indexes; rerun is idempotent', async () => {
+test('all three v2 indexes reject hidden and non-simple drift before writes', async () => {
+  for (const required of PUSH_INSTALLATION_V2_REQUIRED_INDEXES) {
+    for (const drift of [{ hidden: true }, { collation: { locale: 'en', strength: 2 } }]) {
+      const target = collection([{ name: required.name, key: Object.fromEntries(required.key),
+        unique: required.unique, partialFilterExpression: required.partialFilterExpression, ...drift }]);
+      await assert.rejects(migration.migrateCollection({ collection: target, apply: true, logger: { log() {} } }), /preflight/);
+      assert.equal(target.writes, 0);
+    }
+  }
+});
+
+test('dry-run writes nothing; apply overrides collection collation exactly; rerun is idempotent', async () => {
   const target = collection();
   const dry = await migration.migrateCollection({ collection: target, logger: { log() {} } });
   assert.equal(dry.pending, 3);
