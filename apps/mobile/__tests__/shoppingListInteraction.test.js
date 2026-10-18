@@ -929,6 +929,28 @@ it('reconciles an ambiguous destructive outcome without replaying the delete', a
   expect(shoppingListService.getShoppingList).toHaveBeenCalledTimes(readsBeforeMutation + 1);
 });
 
+it('reconciles an ambiguous check outcome so Clear checked cannot target a stale checked set', async () => {
+  const rice = item();
+  const network = Object.assign(new Error('offline'), { code: 'NETWORK_ERROR', kind: 'network' });
+  // The check committed on the server even though its response was lost.
+  shoppingListService.getShoppingList.mockImplementation(() => Promise.resolve(
+    shoppingListService.updateItem.mock.calls.length > 0
+      ? list([item({ isChecked: true })])
+      : list([rice])
+  ));
+  shoppingListService.updateItem.mockRejectedValue(network);
+  const view = renderScreen();
+  await waitFor(() => expect(view.getByLabelText('Check Rice')).toBeOnTheScreen());
+  const readsBeforeMutation = shoppingListService.getShoppingList.mock.calls.length;
+
+  fireEvent.press(view.getByLabelText('Check Rice'));
+
+  await waitFor(() => expect(view.getByLabelText('Uncheck Rice')).toBeOnTheScreen());
+  expect(view.getByLabelText('Clear 1 checked item')).toBeOnTheScreen();
+  expect(shoppingListService.updateItem).toHaveBeenCalledTimes(1);
+  expect(shoppingListService.getShoppingList).toHaveBeenCalledTimes(readsBeforeMutation + 1);
+});
+
 it('keeps a row visible after definitive delete failure and allows an explicit retry', async () => {
   const rice = item();
   const failure = Object.assign(new Error('Delete rejected'), {

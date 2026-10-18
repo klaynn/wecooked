@@ -308,7 +308,8 @@ describe('SHOP4 strict authority, concurrency, and gesture boundaries', () => {
     expect(errorsCode).not.toMatch(/err\.status === 404/);
     const mutation = uniqueRegion(contextCode, 'const runMutation = useCallback(', 'const addItem = useCallback(');
     expect(mutation).toMatch(/isShoppingListStale\(err\)/);
-    expect(mutation).toMatch(/destructive && isAmbiguousShoppingMutationOutcome\(err\)/);
+    expect(mutation).toMatch(/\(destructive \|\| reconcileAmbiguous\) && isAmbiguousShoppingMutationOutcome\(err\)/);
+    expect(contextCode).toMatch(/\{ reconcileAmbiguous: true \}/);
     expect(mutation).toMatch(/await reconcileAfterMutation\(session\)/);
     expect(mutation).not.toMatch(/await fn\(\)[\s\S]*?await fn\(\)/);
   });

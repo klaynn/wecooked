@@ -240,7 +240,7 @@ export function ShoppingListProvider({ children }) {
 
   // --- one mutation at a time ---------------------------------------------
   const runMutation = useCallback(
-    async (action, fn, { destructive = false, idempotentDelete = false } = {}) => {
+    async (action, fn, { destructive = false, idempotentDelete = false, reconcileAmbiguous = false } = {}) => {
       if (!authUserIdRef.current) {
         return { ok: false, error: 'Your session has expired. Please log in again.' };
       }
@@ -279,7 +279,7 @@ export function ShoppingListProvider({ children }) {
         const alreadyGone = idempotentDelete && isItemAlreadyGone(err);
         const mustReconcile = alreadyGone
           || isShoppingListStale(err)
-          || (destructive && isAmbiguousShoppingMutationOutcome(err));
+          || ((destructive || reconcileAmbiguous) && isAmbiguousShoppingMutationOutcome(err));
 
         if (mustReconcile) {
           const reconciled = await reconcileAfterMutation(session);
@@ -341,9 +341,11 @@ export function ShoppingListProvider({ children }) {
 
   const setChecked = useCallback(
     (itemId, isChecked, type = 'ingredient') =>
+      // A lost check/uncheck response must reconcile: Clear checked deletes the
+      // server's checked set, which a stale local list could misrepresent.
       runMutation({ type: 'setChecked', itemId }, () =>
         shoppingListService.updateItem(itemId, { type, isChecked })
-      ),
+      , { reconcileAmbiguous: true }),
     [runMutation]
   );
 
