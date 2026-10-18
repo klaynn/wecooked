@@ -233,7 +233,10 @@ describe('Shopping List identity, states, and navigation', () => {
     expect(code).toMatch(/navigation\.goBack\(\)/);
     expect(code).not.toMatch(/navigation\.(navigate|reset|replace)\(/);
     expect(nav).toMatch(/<Stack\.Screen name="List" component=\{ShoppingListScreen\} \/>/);
-    expect(recipe).toMatch(/await addRecipe\(recipe\.id\)/);
+    expect(recipe).toMatch(/const selection = \{ servings, expectedRecipeUpdatedAt: recipe\.updatedAt \}/);
+    expect(recipe).toMatch(/if \(spiceLevels\.length > 0\) selection\.spiceLevel = spiceLevel/);
+    expect(recipe).toMatch(/await addRecipe\(recipe\.id, selection\)/);
+    expect(serviceCode).toMatch(/selection === undefined \? api\.post\(path\) : api\.post\(path, selection\)/);
   });
 });
 

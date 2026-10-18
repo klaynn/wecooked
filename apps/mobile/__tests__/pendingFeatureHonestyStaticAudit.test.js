@@ -14,7 +14,8 @@ describe('production-reachable deferred features remain honest', () => {
     expect(assistant).toMatch(/styles\.prompts/);
     expect(assistant).toMatch(/styles\.composer/);
     expect(assistant).toMatch(/placeholder="Ask anything\.\.\."/);
-    expect(assistant).toMatch(/sendAssistantMessage/);
+    expect(assistant).toMatch(/useAssistantHistory/);
+    expect(read('screens/assistantHistoryState.js')).toMatch(/history\.sendMessage|sendHistoryMessage|from '\.\.\/api\/assistantHistoryService'/);
     expect(service).toMatch(/api\.post\('\/assistant\/chat'/);
     expect(`${assistant}\n${service}`).not.toMatch(
       /data\/mockData|AsyncStorage|loadJSON|saveJSON|setTimeout|\bfetch\s*\(|EXPO_PUBLIC_OPENAI_/
