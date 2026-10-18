@@ -45,6 +45,7 @@ async function recordAnonymousAuthFailure(req, eventType, reasonCode) {
     auditService.signal('AUDIT_RATE_DROPPED', eventType);
     return;
   }
+  let timer;
   await Promise.race([
     auditService.insertV2({
       eventType,
@@ -58,8 +59,8 @@ async function recordAnonymousAuthFailure(req, eventType, reasonCode) {
       reasonCode,
       metadata: {},
     }, { operation: eventType }),
-    new Promise((resolve) => setTimeout(resolve, 200)),
-  ]);
+    new Promise((resolve) => { timer = setTimeout(resolve, 200); }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 const register = asyncHandler(async (req, res) => {

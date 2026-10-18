@@ -1502,3 +1502,29 @@ test('Google reactivation has password-login parity and binds the committed gene
   assert.equal(result.user.sessionGeneration, 4);
   assert.equal(result.refreshToken, 'google-reactivated-refresh');
 });
+
+test('winner-only audit: a logout that revokes nothing writes no session.revoked row', async (t) => {
+  t.mock.method(sessionService, 'revokeSession', async () => null);
+  await authService.logout('already-revoked', auditActor);
+  assert.deepEqual(auditEvents, []);
+});
+
+test('winner-only audit: a no-op email-change cancellation writes no cancellation row', async (t) => {
+  t.mock.method(userService, 'cancelEmailChange', async () => false);
+  assert.deepEqual(await authService.cancelEmailChange('user-1', auditActor), { pendingEmailChange: null });
+  assert.deepEqual(auditEvents, []);
+});
+
+test('password reactivation audits account.reactivated exactly once after the committed reactivation', async (t) => {
+  t.mock.method(userService, 'verifyCredentials', async () => fakeUser({
+    deactivatedAt: new Date('2026-10-08T00:00:00.000Z'), sessionGeneration: 4,
+  }));
+  t.mock.method(userService, 'completePasswordLogin', async () => fakeUser({ deactivatedAt: undefined, sessionGeneration: 5 }));
+  t.mock.method(sessionService, 'revokeAllSessionsBeforeGeneration', async () => {});
+  t.mock.method(userService, 'getUserIfPasswordHashMatches', async () => fakeUser());
+  t.mock.method(sessionService, 'createSession', async () => ({ session: fakeSession(), refreshToken: 'fresh' }));
+  await authService.login({ email: 'ada@example.com', password: 'correct' });
+  const types = auditEvents.map((event) => event.eventType);
+  assert.equal(types.filter((type) => type === 'account.reactivated').length, 1);
+  assert.ok(types.indexOf('account.reactivated') < types.indexOf('session.created'));
+});
