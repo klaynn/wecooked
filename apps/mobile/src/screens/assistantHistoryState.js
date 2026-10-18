@@ -137,10 +137,12 @@ export function useAssistantHistory(auth) {
       commit({ status: 'idle', error: safeError(error), failedRequest: { kind: 'create' } });
     }
   }
-  async function open(id, cursor) {
+  async function open(id, cursor, keepDraft) {
     if (!owner || scope.current.session !== session || scope.current.deletedIds.has(id)) return;
     if (cursor && (scope.current.busy || stateRef.current.conversation?.id !== id)) return;
+    const draft = stateRef.current.input;
     if (!cursor) reset();
+    if (keepDraft && draft) commit({ input: draft });
     scope.current.selectedId = id;
     const token = capture();
     scope.current.busy = 'open';
@@ -282,7 +284,7 @@ export function useAssistantHistory(auth) {
       if (next !== 'active' || scope.current.session !== session) return;
       const parent = stateRef.current.conversation;
       if (parent && !isLiveConversation(parent)) unavailable();
-      else if (parent) open(parent.id);
+      else if (parent) open(parent.id, undefined, true);
       loadList();
     });
     return () => subscription.remove();
