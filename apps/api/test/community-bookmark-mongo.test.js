@@ -26,7 +26,11 @@ function isolatedUri() {
   return { uri, databaseName };
 }
 
-test('real Mongo enforces bookmark uniqueness and both physical indexes', async (t) => {
+// Opt-in: skipped (visibly) unless the isolated live-Mongo URI is provided. Once it
+// is provided every guard below still fails hard on an unsafe target or a real defect.
+test('real Mongo enforces bookmark uniqueness and both physical indexes', {
+  skip: process.env.COMMUNITY_BOOKMARK_MONGO_URI ? false : 'Set COMMUNITY_BOOKMARK_MONGO_URI to an isolated *comm5*test* database',
+}, async (t) => {
   const { uri, databaseName } = isolatedUri();
   const userId = new mongoose.Types.ObjectId();
   const sessionId = new mongoose.Types.ObjectId();

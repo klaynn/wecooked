@@ -27,7 +27,11 @@ function isolatedUri() {
   return { uri, databaseName };
 }
 
-test('real Mongo unique index makes concurrent follow API requests idempotent with one row', async (t) => {
+// Opt-in: skipped (visibly) unless the isolated live-Mongo URI is provided. Once it
+// is provided every guard below still fails hard on an unsafe target or a real defect.
+test('real Mongo unique index makes concurrent follow API requests idempotent with one row', {
+  skip: process.env.COMMUNITY_FOLLOW_MONGO_URI ? false : 'Set COMMUNITY_FOLLOW_MONGO_URI to an isolated *comm4*test* database',
+}, async (t) => {
   const { uri, databaseName } = isolatedUri();
   const followerId = new mongoose.Types.ObjectId();
   const followedUserId = new mongoose.Types.ObjectId();
