@@ -132,3 +132,35 @@ test('the sign-in screen shows no challenge field until a login reports mfaRequi
   assert.equal(html.includes('staff-mfa-code'), false);
   assert.equal(html.includes('Sign In'), true);
 });
+
+test('Admin sends the admin client family on login and verification requests', async () => {
+  const calls = stub(reply(200, session));
+  auth.__test.acceptPrimaryLoginResponse(challengeData);
+  await auth.verifyMfaChallenge({ factor: 'totp', code: '123456' });
+  assert.equal(calls[0].init.headers['X-WeCooked-Client'], 'admin');
+});
+
+test('a normal login response must carry both tokens and a user, otherwise it fails closed', () => {
+  for (const bad of [{}, { mfaRequired: 'true' }, { accessToken: 'a', refreshToken: 'r' }, { accessToken: '', refreshToken: 'r', user: {} },
+    { accessToken: 'a', refreshToken: 'r', user: 'x' }, null]) {
+    assert.throws(() => auth.__test.acceptPrimaryLoginResponse(bad), (e) => e.code === 'AUTH_RESPONSE_INVALID');
+    assert.equal(auth.getPendingMfaChallenge(), null);
+  }
+});
+
+test('a cancelled verification does not clear the verifying flag of a newer one', async () => {
+  auth.__test.acceptPrimaryLoginResponse(challengeData);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  stub(async () => { await gate; return { ok: true, status: 200, json: async () => session }; });
+  const old = auth.verifyMfaChallenge({ factor: 'totp', code: '111111' });
+  auth.cancelMfaChallenge();
+  auth.__test.acceptPrimaryLoginResponse(challengeData);
+  const calls = stub(async () => { await new Promise(() => {}); });
+  const fresh = auth.verifyMfaChallenge({ factor: 'totp', code: '222222' });
+  release();
+  await assert.rejects(old);
+  await assert.rejects(auth.verifyMfaChallenge({ factor: 'totp', code: '333333' }), (e) => e.code === 'MFA_IN_PROGRESS');
+  assert.equal(calls.length, 1);
+  void fresh;
+});

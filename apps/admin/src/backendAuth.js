@@ -30,12 +30,14 @@ let sessionGeneration = 0;
 // the local deadline is the contract's fixed 5-minute lifetime from receipt.
 const MFA_CHALLENGE_LIFETIME_MS = 5 * 60 * 1000;
 const MFA_MAX_PROOF_ATTEMPTS = 5;
+// Binds the MFA protocol family only; it grants no role or capability.
+const ADMIN_CLIENT_HEADERS = Object.freeze({ 'X-WeCooked-Client': 'admin' });
 const MFA_TERMINAL_CODES = new Set([
   'MFA_CHALLENGE_INVALID', 'MFA_CHALLENGE_EXPIRED', 'MFA_STATE_CHANGED', 'MFA_INVALID_REQUEST',
   'MFA_COMMIT_UNKNOWN', 'AUTH_RESPONSE_INVALID', 'ACCOUNT_NOT_AUTHORIZED',
 ]);
 let pendingMfa = null;
-let mfaVerifying = false;
+let mfaVerifying = null;
 // Set by the active useBackendAuth() hook so a hard session failure (refresh
 // rejected) can flip the UI back to the sign-in screen.
 let onSessionExpired = null;
@@ -115,6 +117,13 @@ setAuthAdapter({
 
 // An enrolled account answers primary login with 202 { mfaRequired, challengeId,
 // expiresAt } and no credentials. Anything else is a normal session response.
+function validSessionResponse(data) {
+  return Boolean(data) && data.mfaRequired !== true
+    && typeof data.accessToken === 'string' && data.accessToken.length > 0
+    && typeof data.refreshToken === 'string' && data.refreshToken.length > 0
+    && Boolean(data.user) && typeof data.user === 'object';
+}
+
 function acceptPrimaryLoginResponse(data) {
   if (data?.mfaRequired === true) {
     const serverExpiry = typeof data.expiresAt === 'string' ? Date.parse(data.expiresAt) : NaN;
@@ -132,6 +141,10 @@ function acceptPrimaryLoginResponse(data) {
     };
     return { mfaRequired: true, expiresAt: pendingMfa.expiresAt };
   }
+  if (!validSessionResponse(data)) {
+    pendingMfa = null;
+    throw new ApiError('Authentication response is invalid.', { code: 'AUTH_RESPONSE_INVALID' });
+  }
   pendingMfa = null;
   setTokens(data);
   return data.user;
@@ -145,7 +158,7 @@ export function getPendingMfaChallenge() {
 
 export function cancelMfaChallenge() {
   pendingMfa = null;
-  mfaVerifying = false;
+  mfaVerifying = null;
 }
 
 export async function verifyMfaChallenge({ factor, code }) {
@@ -159,15 +172,16 @@ export async function verifyMfaChallenge({ factor, code }) {
     throw new ApiError('Too many incorrect codes. Sign in again.', { code: 'MFA_ATTEMPTS_EXHAUSTED' });
   }
   if (mfaVerifying) throw new ApiError('Verification is already running.', { code: 'MFA_IN_PROGRESS', status: 409 });
-  mfaVerifying = true;
+  const operation = {};
+  mfaVerifying = operation;
   try {
     const data = await api.post('/auth/mfa/challenges/verify', {
       auth: false,
+      headers: ADMIN_CLIENT_HEADERS,
       body: { challengeId: pending.challengeId, factor, code },
     });
     if (pendingMfa !== pending) throw new ApiError('Sign-in was cancelled.', { code: 'MFA_CHALLENGE_INVALID' });
-    if (data?.mfaRequired === true || data?.mfaAuthenticated !== true
-      || typeof data.accessToken !== 'string' || typeof data.refreshToken !== 'string') {
+    if (data?.mfaAuthenticated !== true || !validSessionResponse(data)) {
       throw new ApiError('Authentication response is invalid.', { code: 'AUTH_RESPONSE_INVALID' });
     }
     setTokens(data);
@@ -183,13 +197,14 @@ export async function verifyMfaChallenge({ factor, code }) {
     }
     throw error;
   } finally {
-    mfaVerifying = false;
+    if (mfaVerifying === operation) mfaVerifying = null;
   }
 }
 
 async function loginRequest(email, password) {
   const data = await api.post('/auth/login', {
     auth: false,
+    headers: ADMIN_CLIENT_HEADERS,
     body: { email, password },
   });
   return acceptPrimaryLoginResponse(data);

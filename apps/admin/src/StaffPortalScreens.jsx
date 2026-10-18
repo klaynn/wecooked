@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle, ArrowRight, Check, CheckCircle2, Clock, Eye, EyeOff,
   Leaf, Lock, Mail, ShieldAlert, User, XCircle,
@@ -160,6 +160,9 @@ export function StaffPortalAuthScreen({ onSignIn, onVerifyMfa, onRegisterAndAppl
   const [challenge, setChallenge] = useState(false);
   const [mfaFactor, setMfaFactor] = useState('totp');
   const [mfaCode, setMfaCode] = useState('');
+  const mfaTitleRef = useRef(null);
+  // The sign-in form unmounts when the challenge opens; move focus to the new step.
+  useEffect(() => { if (challenge) mfaTitleRef.current?.focus(); }, [challenge]);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -258,7 +261,8 @@ export function StaffPortalAuthScreen({ onSignIn, onVerifyMfa, onRegisterAndAppl
 
   async function submitChallenge(event) {
     event.preventDefault();
-    const code = mfaCode.trim();
+    if (submitting) return;
+    const code = mfaCode.replace(/s+/g, mfaFactor === 'totp' ? '' : ' ').trim();
     if (!code) {
       setError(mfaFactor === 'totp' ? 'Enter the 6-digit code from your authenticator app.' : 'Enter one of your recovery codes.');
       return;
@@ -270,6 +274,10 @@ export function StaffPortalAuthScreen({ onSignIn, onVerifyMfa, onRegisterAndAppl
     } catch (requestError) {
       setMfaCode('');
       const stillPending = getPendingMfaChallenge();
+      if (requestError?.code === 'MFA_RATE_LIMITED') {
+        setError('Too many attempts. Wait 15 minutes, then sign in again.');
+        return;
+      }
       if (!stillPending || stillPending.exhausted) {
         leaveChallenge(staffErrorMessage(requestError, 'Sign in again to continue.'));
       } else {
@@ -285,6 +293,7 @@ export function StaffPortalAuthScreen({ onSignIn, onVerifyMfa, onRegisterAndAppl
     return (
       <StaffSignInFrame>
         <form onSubmit={submitChallenge} noValidate aria-busy={submitting}>
+          <h2 className="wc-auth-mfa-title" id="staff-mfa-title" tabIndex={-1} ref={mfaTitleRef}>Two-step verification</h2>
           <p id="staff-mfa-help">
             {recovery
               ? 'Enter one of your one-time recovery codes. Each code works once.'
@@ -304,13 +313,13 @@ export function StaffPortalAuthScreen({ onSignIn, onVerifyMfa, onRegisterAndAppl
                 maxLength={64}
                 value={mfaCode}
                 onChange={(changeEvent) => setMfaCode(changeEvent.target.value)}
-                aria-describedby="staff-mfa-help"
+                aria-describedby={error ? 'staff-mfa-help staff-mfa-error' : 'staff-mfa-help'}
                 aria-invalid={Boolean(error)}
                 required
               />
             </div>
           </div>
-          {error && <div className="wc-auth-error" role="alert"><AlertCircle size={14} /> {error}</div>}
+          {error && <div id="staff-mfa-error" className="wc-auth-error" role="alert"><AlertCircle size={14} /> {error}</div>}
           <button type="submit" className="wc-btn-primary wc-auth-submit" disabled={submitting}>
             {submitting ? 'Verifying…' : 'Verify'} <ArrowRight size={15} />
           </button>

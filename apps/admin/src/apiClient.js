@@ -87,8 +87,8 @@ async function parseBody(res) {
   }
 }
 
-async function request(path, { method = 'GET', body, query, auth = true, _retried = false } = {}) {
-  const headers = {};
+async function request(path, { method = 'GET', body, query, auth = true, _retried = false, headers: extraHeaders } = {}) {
+  const headers = { ...(extraHeaders || {}) };
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
   // Never set multipart Content-Type ourselves: the browser supplies its
   // generated boundary. Existing JSON calls keep their original behavior.
