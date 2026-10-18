@@ -133,14 +133,14 @@ function DailyPanel({ title, dataKey, total, buckets, days, kind, color, seriesL
   const partialDate = buckets[buckets.length - 1].localDate;
   const partialMarker = (
     <ReferenceLine x={partialDate} stroke="var(--text-muted)" strokeDasharray="4 3"
-      label={{ value: 'Today (partial)', position: 'insideTopLeft', fontSize: 11 }} />
+      label={{ value: 'Today (partial)', position: 'insideTopRight', fontSize: 11, fill: 'var(--text-muted)' }} />
   );
   return (
     <section className="wc-dashboard-chart-panel" aria-label={title}>
       <h4>{title}</h4>
       <p>Last {days} Manila calendar days: <strong>{total}</strong> retained records.</p>
       {!hasValues && <p role="status">No retained records were created in this window.</p>}
-      <ul className="wc-chart-legend" aria-label={title + ' legend'}>
+      <ul className="wc-chart-legend" role="list" aria-label={title + ' legend'}>
         <li><span className="wc-chart-swatch" style={{ background: color }} aria-hidden="true" />
           {seriesLabel}: {total} in the last {days} days</li>
         <li><span className="wc-chart-partial-swatch" aria-hidden="true" />
@@ -193,7 +193,7 @@ function DistributionPanel({ title, rows, kind, empty }) {
     <section className="wc-dashboard-chart-panel" aria-label={title}>
       <h4>{title}</h4>
       {!empty && kind === 'pie' && (
-        <ul className="wc-chart-legend" aria-label={title + ' legend'}>
+        <ul className="wc-chart-legend" role="list" aria-label={title + ' legend'}>
           {rows.map((row, index) => (
             <li key={row.name}><span className="wc-chart-swatch" style={{ background: ROLE_COLORS[index] }}
               aria-hidden="true" />{row.name}: {row.value}</li>
