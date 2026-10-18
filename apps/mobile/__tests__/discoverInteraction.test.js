@@ -176,12 +176,68 @@ it('renders the Search shell and eight visible sort controls in the one list hea
   const { view } = renderSearch();
   await waitFor(() => expect(listRecipes).toHaveBeenCalledTimes(1));
   expect(view.UNSAFE_getByType('TopBar').props.title).toBe('Search');
+  expect(view.UNSAFE_getByType('TopBar').props.variant).toBe('discover');
+  expect(view.UNSAFE_getByType('TopBar').props.transparent).toBe(true);
   expect(view.getByLabelText('Search recipes').props.placeholder).toBe('Search recipes...');
   for (const label of [
     'Sort: Title: A-Z', 'Sort: Title: Z-A', 'Sort: Newest added',
     'Sort: Oldest added', 'Sort: Prep time: low to high', 'Sort: Prep time: high to low',
     'Sort: Relevance', 'Sort: Top Rated',
   ]) expect(view.getByLabelText(label)).toBeOnTheScreen();
+});
+
+it('starts with a collapsed accessible filter panel and available refresh/pagination', async () => {
+  listRecipes
+    .mockResolvedValueOnce(page([recipe('a', 'A')], 1, 2))
+    .mockResolvedValueOnce(page([recipe('b', 'B')], 2, 2))
+    .mockResolvedValueOnce(page([recipe('a', 'A')], 1, 1));
+  const { view } = renderSearch();
+  await view.findByText('A');
+  expect(view.getByLabelText('Filters, none active').props.accessibilityState.expanded).toBe(false);
+  expect(view.queryByText('Region')).toBeNull();
+  act(() => view.UNSAFE_getByType('FlatList').props.onEndReached());
+  await view.findByText('B');
+  expect(listRecipes).toHaveBeenLastCalledWith({ sort: 'titleAsc', page: 2, limit: 20 });
+  await act(async () => { refreshCallback(); await Promise.resolve(); });
+  await waitFor(() => expect(listRecipes).toHaveBeenLastCalledWith({ sort: 'titleAsc', page: 1, limit: 20 }));
+  fireEvent.press(view.getByLabelText('Filters, none active'));
+  expect(view.getByLabelText('Filters, none active').props.accessibilityState.expanded).toBe(true);
+  for (const label of ['Region', 'Category', 'Dietary', 'Total time', 'Maximum prep minutes', 'Ingredient']) {
+    expect(view.getByText(label)).toBeOnTheScreen();
+  }
+  expect(view.queryByText(/Vibe|Craving/)).toBeNull();
+});
+
+it('keeps all 18 regions in a bounded chooser and stages selection until Apply', () => {
+  const { props, view } = renderSheet();
+  const trigger = view.getByLabelText('Region: Any');
+  expect(trigger.props.accessibilityState.expanded).toBe(false);
+  expect(view.queryByLabelText(`Region: ${REGION_OPTIONS[1].label}`)).toBeNull();
+  fireEvent.press(trigger);
+  expect(view.UNSAFE_getByType('ScrollView').props.nestedScrollEnabled).toBe(true);
+  for (const option of REGION_OPTIONS) {
+    expect(view.getAllByLabelText(`Region: ${option.label}`).length).toBeGreaterThan(0);
+  }
+  expect(REGION_OPTIONS).toHaveLength(19);
+  fireEvent.press(view.getByLabelText(`Region: ${REGION_OPTIONS[18].label}`));
+  expect(view.getByLabelText(`Region: ${REGION_OPTIONS[18].label}`).props.accessibilityState.expanded).toBe(false);
+  expect(props.onApply).not.toHaveBeenCalled();
+  fireEvent.press(view.getByLabelText('Apply recipe filters'));
+  expect(props.onApply).toHaveBeenCalledWith(expect.objectContaining({ region: REGION_OPTIONS[18].value }));
+});
+
+it('renders only real card metadata and preserves the separate favorite and API route', async () => {
+  const item = { ...recipe('photo', 'Long recipe title'), imageUrl: 'https://example.com/recipe.jpg', cookTimeMinutes: 20 };
+  listRecipes.mockResolvedValueOnce(page([item]));
+  const { view, navigation } = renderSearch();
+  await view.findByText(item.title);
+  expect(view.UNSAFE_getByType('RecipeImage').props.source).toBe(item.imageUrl);
+  expect(view.getByText(/30 min/)).toBeOnTheScreen();
+  expect(view.UNSAFE_getByType('FavoriteHeart').props.recipe).toBe(item);
+  fireEvent.press(view.getByLabelText(`Open ${item.title}`));
+  expect(navigation.navigate).toHaveBeenCalledWith('RecipeDetail', {
+    recipeSource: 'api', recipeId: item.id, initialRecipe: item,
+  });
 });
 
 it('prevents blank-query Relevance without substituting a different server sort', async () => {
@@ -609,6 +665,58 @@ it('replaces an old query with a Dashboard preset and keeps the preset result au
   expect(view.queryByText('Stale Query')).toBeNull();
 });
 
+it.each(['breakfast', 'lunch', 'dinner', 'snack'])(
+  'loads the canonical %s category on first mount without an unfiltered request', async (category) => {
+    listRecipes.mockResolvedValueOnce(page([]));
+    const { navigation } = renderSearch({ initialCategory: category });
+    await waitFor(() => expect(listRecipes).toHaveBeenCalledTimes(1));
+    expect(listRecipes).toHaveBeenCalledWith({ category, sort: 'titleAsc', page: 1, limit: 20 });
+    expect(navigation.setParams).toHaveBeenCalledWith({ initialCategory: undefined });
+  }
+);
+
+it('repeats an already-mounted category, clears stale results and rejects an older page', async () => {
+  const old = deferred();
+  const fresh = deferred();
+  listRecipes.mockResolvedValueOnce(page([recipe('original', 'Original')], 1, 2))
+    .mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
+  const navigation = { navigate: jest.fn(), goBack: jest.fn(), setParams: jest.fn() };
+  const view = render(<DiscoverScreen navigation={navigation} route={{ params: { initialCategory: 'breakfast' } }} />);
+  await view.findByText('Original');
+  view.rerender(<DiscoverScreen navigation={navigation} route={{ params: {} }} />);
+  act(() => view.UNSAFE_getByType('FlatList').props.onEndReached());
+  await waitFor(() => expect(listRecipes).toHaveBeenCalledWith({
+    category: 'breakfast', sort: 'titleAsc', page: 2, limit: 20,
+  }));
+  view.rerender(<DiscoverScreen navigation={navigation} route={{ params: { initialCategory: 'breakfast' } }} />);
+  await waitFor(() => expect(listRecipes).toHaveBeenCalledTimes(3));
+  expect(listRecipes).toHaveBeenLastCalledWith({ category: 'breakfast', sort: 'titleAsc', page: 1, limit: 20 });
+  expect(view.queryByText('Original')).toBeNull();
+  await settle(old, 'resolve', page([recipe('stale', 'Stale')], 2, 2));
+  expect(view.queryByText('Stale')).toBeNull();
+  await settle(fresh, 'resolve', page([recipe('current', 'Current')]));
+  expect(view.getByText('Current')).toBeOnTheScreen();
+});
+
+it('combines category with dietary tags and clears only category for Browse See all', async () => {
+  listRecipes.mockResolvedValue(page([]));
+  const navigation = { navigate: jest.fn(), goBack: jest.fn(), setParams: jest.fn() };
+  const view = render(<DiscoverScreen navigation={navigation} route={{ params: { initialCategory: 'lunch' } }} />);
+  await waitFor(() => expect(listRecipes).toHaveBeenCalledTimes(1));
+  view.rerender(<DiscoverScreen navigation={navigation} route={{ params: {} }} />);
+  fireEvent.press(view.getByLabelText('Filters, 1 active'));
+  fireEvent.press(view.getByLabelText('Dietary: Vegetarian'));
+  fireEvent.press(view.getByLabelText('Apply recipe filters'));
+  await waitFor(() => expect(listRecipes).toHaveBeenLastCalledWith({
+    category: 'lunch', dietaryTags: 'vegetarian', sort: 'titleAsc', page: 1, limit: 20,
+  }));
+  view.rerender(<DiscoverScreen navigation={navigation} route={{ params: { initialCategory: '' } }} />);
+  await waitFor(() => expect(listRecipes).toHaveBeenLastCalledWith({
+    dietaryTags: 'vegetarian', sort: 'titleAsc', page: 1, limit: 20,
+  }));
+  expect(navigation.setParams).toHaveBeenLastCalledWith({ initialCategory: undefined });
+});
+
 it('keeps a preset replacement loading when the superseded query fails and finalizes', async () => {
   const old = deferred();
   const preset = deferred();
@@ -792,6 +900,7 @@ it('composes the complete Search request from query, narrowing draft, Ingredient
   fireEvent.changeText(view.getByLabelText('Search recipes'), ' adobo ');
   await advance();
   fireEvent.press(view.getByLabelText('Filters, none active'));
+  fireEvent.press(view.getByLabelText('Region: Any'));
   fireEvent.press(view.getByLabelText(`Region: ${REGION_OPTIONS[1].label}`));
   fireEvent.press(view.getByLabelText(`Category: ${CATEGORY_OPTIONS[1].label}`));
   fireEvent.press(view.getByLabelText('Difficulty: Hard'));

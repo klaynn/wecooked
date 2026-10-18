@@ -37,6 +37,14 @@ function region(start, end) {
 }
 
 describe('Shopping List authoritative bindings', () => {
+  it('uses the pinned grocery labels while retaining SHOP5 actions and canonical grouping', () => {
+    expect(code).toMatch(/accessibilityRole="header">Grocery List<\/Text>/);
+    expect(code).toMatch(/>Clear all<\/Text>/);
+    expect(code).toMatch(/groupShoppingListItems\(items\)/);
+    expect(code).toMatch(/<IngredientPickerModal/);
+    expect(code).toMatch(/addCustomItem/);
+    expect(code).toMatch(/clearChecked/);
+  });
   it('uses the real context and wires every supported screen mutation', () => {
     expect(raw).toMatch(/useShoppingList.*ShoppingListContext/);
     const bindings = region('    items,', '} = useShoppingList();');
@@ -225,7 +233,10 @@ describe('Shopping List identity, states, and navigation', () => {
     expect(code).toMatch(/navigation\.goBack\(\)/);
     expect(code).not.toMatch(/navigation\.(navigate|reset|replace)\(/);
     expect(nav).toMatch(/<Stack\.Screen name="List" component=\{ShoppingListScreen\} \/>/);
-    expect(recipe).toMatch(/await addRecipe\(recipe\.id\)/);
+    expect(recipe).toMatch(/const selection = \{ servings, expectedRecipeUpdatedAt: recipe\.updatedAt \}/);
+    expect(recipe).toMatch(/if \(spiceLevels\.length > 0\) selection\.spiceLevel = spiceLevel/);
+    expect(recipe).toMatch(/await addRecipe\(recipe\.id, selection\)/);
+    expect(serviceCode).toMatch(/selection === undefined \? api\.post\(path\) : api\.post\(path, selection\)/);
   });
 });
 
@@ -317,6 +328,9 @@ describe('SHOP4 strict authority, concurrency, and gesture boundaries', () => {
     expect(swipeCode).toMatch(/onStartShouldSetPanResponder: \(\) => false/);
     expect(swipeCode).toMatch(/accessibilityLabel=\{`Delete \$\{itemName\}`\}/);
     expect(swipeCode).toMatch(/onPress=\{activateDelete\}/);
+    expect(swipeCode).toMatch(/const DELETE_WIDTH = 76/);
+    expect(swipeCode).toMatch(/<Ionicons name="trash-outline" size=\{18\}/);
+    expect(swipeCode).toMatch(/backgroundColor: colors\.error/);
     expect(code).toMatch(/accessibilityRole=\{editing \? 'button' : 'checkbox'\}/);
     expect(code).toMatch(/`Remove \$\{primary\}`/);
   });

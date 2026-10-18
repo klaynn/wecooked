@@ -14,7 +14,8 @@ describe('production-reachable deferred features remain honest', () => {
     expect(assistant).toMatch(/styles\.prompts/);
     expect(assistant).toMatch(/styles\.composer/);
     expect(assistant).toMatch(/placeholder="Ask anything\.\.\."/);
-    expect(assistant).toMatch(/sendAssistantMessage/);
+    expect(assistant).toMatch(/useAssistantHistory/);
+    expect(read('screens/assistantHistoryState.js')).toMatch(/history\.sendMessage|sendHistoryMessage|from '\.\.\/api\/assistantHistoryService'/);
     expect(service).toMatch(/api\.post\('\/assistant\/chat'/);
     expect(`${assistant}\n${service}`).not.toMatch(
       /data\/mockData|AsyncStorage|loadJSON|saveJSON|setTimeout|\bfetch\s*\(|EXPO_PUBLIC_OPENAI_/
@@ -92,5 +93,8 @@ describe('production-reachable deferred features remain honest', () => {
     const help = read('screens/HelpCenterScreen.js');
     expect(help).not.toMatch(/data\/mockData|Chef AI|subscription|support@wecooked\.app/);
     expect(help).toMatch(/Support unavailable/);
+    expect(help).toMatch(/Need a substitute\? Find swaps below Nutrition/);
+    expect(help).toMatch(/search the catalog and select an ingredient/);
+    expect(help).not.toMatch(/Substitutes beside an ingredient/);
   });
 });

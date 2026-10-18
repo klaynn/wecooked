@@ -18,6 +18,7 @@ import MealPlanScreen from '../screens/MealPlanScreen';
 import IngredientStudioScreen from '../screens/IngredientStudioScreen';
 import SwapDetailScreen from '../screens/SwapDetailScreen';
 import RecipeDetailScreen from '../screens/RecipeDetailScreen';
+import RecipeIngredientsScreen from '../screens/RecipeIngredientsScreen';
 import RecipeReviewsScreen from '../screens/RecipeReviewsScreen';
 import CookingHistoryScreen from '../screens/CookingHistoryScreen';
 import CookModeScreen from '../screens/CookModeScreen';
@@ -139,6 +140,7 @@ export default function RootNavigator() {
               options={{ animation: 'slide_from_bottom' }}
             />
             <Stack.Screen name="RecipeDetail" component={RecipeDetailScreen} />
+            <Stack.Screen name="RecipeIngredients" component={RecipeIngredientsScreen} />
             <Stack.Screen name="RecipeReviews" component={RecipeReviewsScreen} />
             <Stack.Screen name="CookingHistory" component={CookingHistoryScreen} />
             <Stack.Screen
@@ -162,8 +164,8 @@ export default function RootNavigator() {
             <Stack.Screen name="Notifications" component={NotificationsScreen} />
             <Stack.Screen name="HelpCenter" component={HelpCenterScreen} />
             <Stack.Screen name="About" component={AboutScreen} />
-            <Stack.Screen name="Terms" component={TermsScreen} />
-            <Stack.Screen name="Privacy" component={PrivacyScreen} />
+            <Stack.Screen name="Terms" component={TermsScreen} navigationKey="terms-authed" />
+            <Stack.Screen name="Privacy" component={PrivacyScreen} navigationKey="privacy-authed" />
             <Stack.Screen name="Licenses" component={LicensesScreen} />
             {/*
               Deep-link-only routes, reachable while authenticated too (an
@@ -206,6 +208,10 @@ export default function RootNavigator() {
             <Stack.Screen name="Landing" component={LandingScreen} />
             <Stack.Screen name="Login" component={LoginScreen} />
             <Stack.Screen name="Register" component={RegisterScreen} />
+            {/* Keep Register mounted while either legal document is pushed.
+                Distinct keys discard the legal route when auth state changes. */}
+            <Stack.Screen name="Terms" component={TermsScreen} navigationKey="terms-guest" />
+            <Stack.Screen name="Privacy" component={PrivacyScreen} navigationKey="privacy-guest" />
             {/* See the authenticated stack's own comment above. */}
             <Stack.Screen
               name="ResetPassword"

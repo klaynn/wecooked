@@ -21,6 +21,14 @@ jest.mock('react-native', () => {
 });
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+jest.mock('react-native-svg', () => ({
+  __esModule: true,
+  default: 'Svg',
+  Defs: 'Defs',
+  LinearGradient: 'SvgLinearGradient',
+  Rect: 'Rect',
+  Stop: 'Stop',
+}));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0 }),
 }));
@@ -66,6 +74,8 @@ jest.mock('../src/api/recipeErrors', () => ({
 }));
 jest.mock('../src/api/recipeOptions', () => ({
   difficultyLabel: (value) => value || '',
+  RECIPE_CATEGORIES: ['breakfast', 'lunch', 'dinner', 'snack'],
+  categoryLabel: (value) => value[0].toUpperCase() + value.slice(1),
 }));
 jest.mock('../src/hooks/useRecipeScreenRefresh', () => jest.fn());
 
@@ -93,6 +103,43 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+it('offers four canonical category cards and a category-only Browse reset', async () => {
+  const view = render(<DashboardScreen navigation={mockNativeNavigation} />);
+  await view.findByText('No recipes yet.');
+  for (const category of ['Breakfast', 'Lunch', 'Dinner', 'Snack']) {
+    fireEvent.press(view.getByLabelText(`Browse ${category} recipes`));
+    expect(mockNativeNavigation.navigate).toHaveBeenLastCalledWith('Discover', {
+      initialCategory: category.toLowerCase(),
+    });
+  }
+  fireEvent.press(view.getByLabelText('See all recipe categories'));
+  expect(mockNativeNavigation.navigate).toHaveBeenLastCalledWith('Discover', { initialCategory: '' });
+});
+
+it('keeps category navigation available after the latest recipes request fails', async () => {
+  listRecipes.mockImplementation((query) =>
+    query.sort === 'newest' ? Promise.reject(new Error('Latest request failed')) : Promise.resolve(emptyRecipePage)
+  );
+
+  const view = render(<DashboardScreen navigation={mockNativeNavigation} />);
+  await view.findByText('Recipe request failed.');
+  expect(listRecipes).toHaveBeenCalledWith({ sort: 'newest', limit: 8 });
+
+  for (const [label, category] of [
+    ['Breakfast', 'breakfast'],
+    ['Lunch', 'lunch'],
+    ['Dinner', 'dinner'],
+    ['Snack', 'snack'],
+  ]) {
+    expect(view.getByText(label)).toBeOnTheScreen();
+    fireEvent.press(view.getByLabelText(`Browse ${label} recipes`));
+    expect(mockNativeNavigation.navigate).toHaveBeenLastCalledWith('Discover', {
+      initialCategory: category,
+    });
+  }
+  expect(mockNativeNavigation.navigate).toHaveBeenCalledTimes(4);
+});
+
 const queryShoppingBadge = (view) =>
   view.queryByTestId('shopping-count-badge', { includeHiddenElements: true });
 
@@ -110,6 +157,34 @@ it('keeps Shopping opt-in and preserves default and Saved TopBar controls', () =
   view.rerender(<TopBar mode="brand" onShoppingPress={jest.fn()} shoppingCount={null} />);
   expect(view.getByLabelText('Shopping list')).toBeOnTheScreen();
   expect(queryShoppingBadge(view)).toBeNull();
+});
+
+it('opts only Home into the left, divider-free brand header', () => {
+  const view = render(<DashboardScreen navigation={mockNativeNavigation} />);
+  const header = view.UNSAFE_getByType(TopBar);
+  expect(header.props.variant).toBe('home');
+  expect(header.props.transparent).toBe(true);
+  expect(header.props.onSavedPress).toEqual(expect.any(Function));
+  view.unmount();
+});
+
+it('gives only Discover a header role while preserving default titles and back actions', () => {
+  const discoverBack = jest.fn();
+  const view = render(<TopBar mode="back" title="Search" variant="discover" onBack={discoverBack} />);
+  expect(view.getByText('Search').props.accessibilityRole).toBe('header');
+  fireEvent.press(view.getByLabelText('Back'));
+  expect(discoverBack).toHaveBeenCalledTimes(1);
+
+  view.rerender(<TopBar mode="title" title="Community" />);
+  expect(view.getByText('Community').props.accessibilityRole).toBeUndefined();
+
+  const settingsBack = jest.fn();
+  view.rerender(<TopBar mode="back" title="" onBack={settingsBack} />);
+  const emptyTitle = view.UNSAFE_getAllByType('Text').find((node) => node.props.numberOfLines === 1);
+  expect(emptyTitle.props.children).toBe('');
+  expect(emptyTitle.props.accessibilityRole).toBeUndefined();
+  fireEvent.press(view.getByLabelText('Back'));
+  expect(settingsBack).toHaveBeenCalledTimes(1);
 });
 
 it.each([
