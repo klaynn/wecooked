@@ -149,12 +149,12 @@ describe('no fake or dead identity providers', () => {
 
 describe('the real auth wiring is still in place', () => {
   it('Login signs in through useAuth().signIn and lets RootNavigator react', () => {
-    expect(raw.Login).toMatch(/const \{ signIn \} = useAuth\(\)/);
+    expect(raw.Login).toMatch(/const \{ signIn, authNotice, consumeAuthNotice \} = useAuth\(\)/);
     expect(raw.Login).toMatch(/await signIn\(\{ email: trimmedEmail, password \}\)/);
   });
 
   it('Register registers through useAuth().signUp with only name/email/password', () => {
-    expect(raw.Register).toMatch(/const \{ signUp \} = useAuth\(\)/);
+    expect(raw.Register).toMatch(/const \{ signUp, authNotice, consumeAuthNotice \} = useAuth\(\)/);
     expect(raw.Register).toMatch(/await signUp\(submission\.payload\)/);
     expect(raw.Register).toMatch(/\{ name: trimmedName, email: trimmedEmail, password \}/);
   });

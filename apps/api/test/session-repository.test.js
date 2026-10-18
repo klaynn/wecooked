@@ -29,7 +29,7 @@ test('createSession stamps securityIssuedAt with Mongo server time in its atomic
   });
 
   assert.ok(captured.filter._id);
-  assert.deepEqual(captured.update.$currentDate, { securityIssuedAt: true });
+  assert.deepEqual(captured.update.$currentDate, { securityIssuedAt: true, primaryAuthenticatedAt: true });
   assert.equal('securityIssuedAt' in captured.update.$setOnInsert, false);
   assert.equal('createdAt' in captured.update.$setOnInsert, false);
   assert.equal(captured.update.$setOnInsert.securityGeneration, 6);
@@ -37,8 +37,29 @@ test('createSession stamps securityIssuedAt with Mongo server time in its atomic
     upsert: true,
     returnDocument: 'after',
     setDefaultsOnInsert: true,
+    overwriteImmutable: true,
   });
   assert.equal(result.securityIssuedAt, mongoServerTime);
+});
+
+test('real Mongoose preserves DB full-primary timestamp on new session and never refreshes it on rotation', async () => {
+  const original = Session.findOneAndUpdate;
+  const queries = [];
+  Session.findOneAndUpdate = function (...args) {
+    const query = original.apply(this, args); queries.push(query); return Promise.resolve(null);
+  };
+  try {
+    await sessionRepository.createSession({ userId: '507f1f77bcf86cd799439011', refreshTokenHash: 'synthetic-digest',
+      expiresAt: new Date('2026-11-08T01:00:00.000Z'), securityGeneration: 0 });
+    await sessionRepository.rotateByHash({ currentHash: 'synthetic-old', newHash: 'synthetic-new', now: new Date() });
+    for (const query of queries) query.cast(Session);
+    const created = queries[0]._castUpdate(queries[0].getUpdate());
+    assert.equal(created.$currentDate.primaryAuthenticatedAt, true);
+    assert.equal(created.$currentDate.securityIssuedAt, true);
+    const rotated = queries[1]._castUpdate(queries[1].getUpdate());
+    assert.equal(rotated.$currentDate, undefined);
+    assert.ok(!('primaryAuthenticatedAt' in rotated.$set));
+  } finally { Session.findOneAndUpdate = original; }
 });
 
 // rotateByHash's concurrency-safety comes entirely from MongoDB's per-document

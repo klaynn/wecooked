@@ -36,6 +36,7 @@ let inFlight = null;
 let inFlightMode = null;
 
 async function runAttempt(mode) {
+  const attempt = mode === LOGIN ? authService.beginInteractiveAuthAttempt() : null;
   // 1-2. Fresh challenge of the correct intent. Never reused across attempts,
   // and a login challenge is not usable by the link exchange (or vice versa) —
   // the backend enforces that separation.
@@ -57,6 +58,9 @@ async function runAttempt(mode) {
   // 3-4. Native interactive Google sign-in with the EXACT nonce. Only the
   // idToken comes back.
   const { idToken } = await nativeGoogleSignIn.signIn({ nonce });
+  if (mode === LOGIN && !authService.isInteractiveAuthAttemptCurrent(attempt)) {
+    throw new ApiError('Google sign-in was superseded.', { code: 'GOOGLE_CANCELLED' });
+  }
 
   // 5. Backend exchange — EXACTLY { idToken, challengeId }, nothing else.
   //    login flows through the existing establishSession() path; link never
@@ -64,7 +68,7 @@ async function runAttempt(mode) {
   const user =
     mode === LINK
       ? await authService.linkGoogleAccount({ idToken, challengeId })
-      : await authService.googleLogin({ idToken, challengeId });
+      : await authService.googleLogin({ idToken, challengeId }, attempt);
 
   // 6. Authoritative WeCooked user.
   return user;

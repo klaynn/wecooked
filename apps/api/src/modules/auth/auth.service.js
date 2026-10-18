@@ -167,7 +167,7 @@ async function revokeProvisionalSession(sessionId) {
   }
 }
 
-async function login({ email, password }) {
+async function login({ email, password }, clientContext) {
   const user = await userService.verifyCredentials(email, password);
   if (!user) {
     throw invalidCredentialsError();
@@ -179,6 +179,9 @@ async function login({ email, password }) {
       code: 'AUTH_ACCOUNT_SUSPENDED',
     });
   }
+
+  const mfaChallenge = await primaryMfaGate(user, { method: 'password', passwordHash: user.passwordHash }, clientContext);
+  if (mfaChallenge) return mfaChallenge;
 
   // The bcrypt comparison above used a snapshot of passwordHash. First claim
   // the exact observed account state (including generation); a deactivated
@@ -333,8 +336,10 @@ async function verifyAndConsumeGoogleCredential({ idToken, challengeId, intent, 
   return identity;
 }
 
-async function issueSocialLogin(user, identity) {
+async function issueSocialLogin(user, identity, clientContext) {
   enforceSocialLoginPolicy(user);
+  const mfaChallenge = await primaryMfaGate(user, { method: 'google', subject: identity.subject }, clientContext);
+  if (mfaChallenge) return mfaChallenge;
   let currentUser;
   const observedGeneration = userService.effectiveSessionGeneration(user);
   try {
@@ -400,15 +405,15 @@ async function issueSocialLogin(user, identity) {
  * AUTH_ACCOUNT_LINK_REQUIRED so the owner must authenticate and link
  * explicitly through googleLink.
  */
-async function googleLogin({ idToken, challengeId }) {
+async function googleLogin({ idToken, challengeId }, clientContext) {
   const identity = await verifyAndConsumeGoogleCredential({
     idToken,
     challengeId,
     intent: CHALLENGE_INTENT.LOGIN,
   });
-  let user = await userService.getUserByAuthIdentity(identity.provider, identity.subject);
+  let user = await userService.getUserByAuthIdentity(identity.provider, identity.subject, { includeMfa: true });
   if (user) {
-    return issueSocialLogin(user, identity);
+    return issueSocialLogin(user, identity, clientContext);
   }
 
   if (identity.emailVerified !== true || !identity.email) {
@@ -437,10 +442,11 @@ async function googleLogin({ idToken, challengeId }) {
 
     const identityWinner = await userService.getUserByAuthIdentity(
       identity.provider,
-      identity.subject
+      identity.subject,
+      { includeMfa: true }
     );
     if (identityWinner) {
-      return issueSocialLogin(identityWinner, identity);
+      return issueSocialLogin(identityWinner, identity, clientContext);
     }
     if (await userService.getUserByEmail(identity.email)) {
       throw accountLinkRequiredError();
@@ -448,7 +454,7 @@ async function googleLogin({ idToken, challengeId }) {
     throw error;
   }
 
-  return issueSocialLogin(user, identity);
+  return issueSocialLogin(user, identity, clientContext);
 }
 
 /**
@@ -826,3 +832,489 @@ module.exports = {
 // by app code — every real call site above builds the URL via
 // passwordResetUrl/emailVerificationUrl, reading the base from loadEnv().
 module.exports.buildAuthLinkUrl = buildAuthLinkUrl;
+
+/**
+ * Isolated SEC2 management coordinator. Not mounted by the router yet. Runtime
+ * composition must supply an approved key resolver; there is no plaintext/env
+ * fallback. Existing login behavior is untouched until the enforcement slice.
+ */
+function createMfaManagementService(dependencies = {}) {
+  const mongoose = require('mongoose');
+  const { randomBytes, randomUUID, createHmac, timingSafeEqual } = require('node:crypto');
+  const totp = require('./totp');
+  const encryption = require('./mfa-encryption');
+  const recovery = require('./recovery-code');
+  const users = dependencies.users ?? require('../users/user.repository');
+  const sessions = dependencies.sessions ?? require('../sessions/session.repository');
+  const challenges = dependencies.challenges ?? require('./mfa-challenge.repository');
+  const events = dependencies.events ?? require('./mfa-security-event.repository');
+  const limits = dependencies.limits ?? require('./mfa-rate-limit.repository');
+  const keys = dependencies.keys;
+  const clock = dependencies.clock ?? (() => new Date());
+  const startSession = dependencies.startSession ?? (() => mongoose.startSession());
+  const enrollmentEnabled = dependencies.enrollmentEnabled ?? (() => loadEnv().mfa.enrollmentEnabled);
+  const idPattern = /^[a-f0-9]{24}$/;
+  const keyPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+  const fail = (code, statusCode = 409) => new AppError('MFA operation could not be completed.', { code, statusCode });
+  const changed = () => fail('MFA_STATE_CHANGED');
+  const unavailable = () => fail('MFA_SECURITY_STORE_UNAVAILABLE', 503);
+
+  function trustedNow() {
+    const now = clock();
+    if (!(now instanceof Date) || !Number.isSafeInteger(+now) || +now < 0) throw unavailable();
+    return now;
+  }
+  function request(context, preauth = false) {
+    if (!context || typeof context.ip !== 'string' || context.ip.length > 64 ||
+        (preauth ? !['mobile', 'admin'].includes(context.clientFamily) :
+          ![context.userId, context.sessionId].every((id) => typeof id === 'string' && idPattern.test(id)))) throw fail('MFA_INVALID_REQUEST', 400);
+    return { context: { ...context }, id: randomUUID(), at: trustedNow(), eventIds: new Map(), pending: null, codes: null };
+  }
+  async function transaction(req, work, { requireKeys = true } = {}) {
+    let session;
+    let committed = false;
+    try {
+      if (requireKeys && !keys) throw unavailable();
+      session = await startSession();
+      const outcome = await session.withTransaction(() => work(session), {
+        readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary',
+      });
+      committed = true;
+      // Rejected-proof counters/events commit before returning a denial.
+      if (!outcome || outcome.error) throw outcome?.error ?? unavailable();
+      return outcome.value;
+    } catch (error) {
+      if (error?.hasErrorLabel?.('UnknownTransactionCommitResult')) throw fail('MFA_COMMIT_UNKNOWN', 503);
+      const marker = committed ? null : req.failureEvent ?? (error?.code === 'MFA_STATE_CHANGED' ? 'state_changed'
+        : error?.code === 'MFA_RATE_LIMITED' ? 'rate_limited' : req.failureDefault);
+      if (marker && req.binding) {
+        // The failed business transaction must already be known aborted. Use
+        // a separate event-only transaction; never replay proof or mutation.
+        if (session?.inTransaction() === true) throw unavailable();
+        let auditSession;
+        try {
+          auditSession = await startSession();
+          await auditSession.withTransaction(() => event(req, req.binding, auditSession, marker,
+            marker === 'key_decryption_failed' ? 'unavailable' : 'denied'), {
+            readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary',
+          });
+        } catch (_) { throw unavailable(); }
+        finally { if (auditSession) { try { await auditSession.endSession(); } catch (_) { /* no logging */ } } }
+      }
+      if (error instanceof AppError) throw error;
+      if (error?.code === 'MFA_RATE_LIMITED') {
+        const limited = fail('MFA_RATE_LIMITED', 429); limited.retryAfterSeconds = 900; throw limited;
+      }
+      throw unavailable();
+    } finally {
+      if (session) { try { await session.endSession(); } catch (_) { /* no secret/error logging */ } }
+    }
+  }
+  function accountBinding(user, allowDeactivated = false) {
+    const generation = user?.sessionGeneration ?? 0;
+    const mfa = user?.mfa;
+    const version = mfa?.factorVersion ?? 0;
+    if (!user || user.status !== 'active' || (!allowDeactivated && user.deactivatedAt != null) ||
+        (user.deactivatedAt != null && (!(user.deactivatedAt instanceof Date) || !Number.isFinite(+user.deactivatedAt))) ||
+        !['user', 'moderator', 'admin'].includes(user.role) || !Number.isSafeInteger(generation) || generation < 0 ||
+        !Number.isSafeInteger(version) || version < 0 || mfa && (mfa.factorVersion === undefined ||
+          mfa.state !== undefined && mfa.state !== 'enabled' ||
+          mfa.state === undefined && (mfa.totp !== undefined || mfa.recoveryCodes !== undefined))) throw changed();
+    return { userId: String(user._id), expectedGeneration: generation, factorVersion: version,
+      enabled: mfa?.state === 'enabled', role: user.role, deactivatedAt: user.deactivatedAt ?? null };
+  }
+  async function management(req, session, recent) {
+    const user = await users.findMfaStateById(req.context.userId, { session });
+    const binding = accountBinding(user);
+    if (binding.userId !== req.context.userId) throw changed();
+    req.binding = binding;
+    const active = await sessions.fenceMfaManagementSession({ sessionId: req.context.sessionId,
+      userId: binding.userId, securityGeneration: binding.expectedGeneration, requireRecent: recent }, { session });
+    if (!active) throw fail(recent ? 'MFA_RECENT_AUTH_REQUIRED' : 'MFA_STATE_CHANGED', recent ? 403 : 409);
+    return { user, binding };
+  }
+  async function budget(req, session, kind, { account = true, ip = true } = {}) {
+    const key = await keys.getCurrentRateKey();
+    const nowMs = +trustedNow();
+    for (const [scope, subject] of [...(account ? [[`${kind}-account`, req.context.userId]] : []),
+      ...(ip ? [[`${kind}-ip`, req.context.ip]] : [])]) {
+      await limits.reserveLimit({ scope, subject, nowMs, ...key }, { session });
+    }
+  }
+  async function event(req, binding, session, eventType, outcome) {
+    if (!req.eventIds.has(eventType)) req.eventIds.set(eventType, new mongoose.Types.ObjectId());
+    await events.appendEvent({ _id: req.eventIds.get(eventType), userId: binding.userId, eventType,
+      createdAt: req.at, outcome, factorVersion: binding.factorVersion, requestId: req.id }, { session });
+  }
+  function assertKey(key) {
+    if (!Buffer.isBuffer(key) || key.length !== 32) throw unavailable();
+    return key;
+  }
+  function encryptedEnvelope(source) {
+    if (!source) throw unavailable();
+    return { formatVersion: source.formatVersion, keyId: source.keyId, nonce: source.nonce,
+      ciphertext: source.ciphertext, authTag: source.authTag };
+  }
+  async function verifyCurrent(user, binding, proof) {
+    if (!proof || !['totp', 'recovery'].includes(proof.type) || typeof proof.code !== 'string') return null;
+    if (proof.type === 'totp') {
+      const encrypted = user.mfa?.totp;
+      const key = assertKey(await keys.getEncryptionKey(encrypted?.keyId));
+      const secret = encryption.decryptSecret({ encrypted: encryptedEnvelope(encrypted), key, userId: binding.userId,
+        factorVersion: binding.factorVersion, purpose: 'totp-active' });
+      try {
+        const step = totp.verifyCode({ secret, code: proof.code, nowMs: +trustedNow(), lastAcceptedStep: encrypted.lastAcceptedTotpStep });
+        return step === null ? null : { type: 'totp', step };
+      } finally { secret.fill(0); }
+    }
+    if (!Array.isArray(user.mfa?.recoveryCodes)) throw unavailable();
+    let match = null;
+    for (const record of user.mfa.recoveryCodes) {
+      const pepper = assertKey(await keys.getRecoveryKey(record.keyVersion));
+      if (recovery.verifyCode({ code: proof.code, record, pepper, userId: binding.userId, factorVersion: binding.factorVersion })) {
+        if (match) throw unavailable(); // corrupted duplicate verifiers fail closed
+        match = { type: 'recovery', record };
+      }
+    }
+    return match;
+  }
+  async function consumeCurrent(req, session, user, binding, proof, failureType) {
+    let verified;
+    try { verified = await verifyCurrent(user, binding, proof); }
+    catch (_) { req.failureEvent = 'key_decryption_failed'; throw unavailable(); }
+    if (!verified) {
+      await event(req, binding, session, failureType, 'failure');
+      return { error: fail('MFA_FACTOR_PROOF_REQUIRED', 403) };
+    }
+    if (!await users.consumeMfaProof(binding, verified, { session })) throw changed();
+    if (verified.type === 'recovery') await event(req, binding, session, 'recovery_consumed', 'success');
+    return null;
+  }
+  async function tokenDigest(raw, purpose, userId) {
+    if (typeof raw !== 'string' || raw.length > 194) return null;
+    const parts = raw.split('~');
+    if (parts.length !== 2 || !keyPattern.test(parts[0]) || !/^[a-f0-9]{64}$/.test(parts[1])) return null;
+    // Local, non-secret retained-version metadata bounds attacker-controlled
+    // identifiers before any provider lookup. Unknown versions are invalid
+    // tokens, so their already-reserved IP attempts still commit. An outage
+    // for an allowed retained key remains an operational failure.
+    if (typeof keys.isTokenKeyRetained !== 'function') throw unavailable();
+    const retained = keys.isTokenKeyRetained(parts[0]);
+    if (typeof retained !== 'boolean') throw unavailable();
+    if (!retained) return null;
+    const key = assertKey(await keys.getTokenKey(parts[0]));
+    return createHmac('sha256', key).update(JSON.stringify(['wecooked-mfa-pending-v1', purpose, userId, raw])).digest('hex');
+  }
+  async function newPending(req, binding, purpose) {
+    if (!req.pending) {
+      const seed = totp.generateSecret();
+      try {
+        const encryptionKey = await keys.getCurrentEncryptionKey();
+        const tokenKey = await keys.getCurrentTokenKey();
+        if (!keyPattern.test(tokenKey.keyId) || !keyPattern.test(encryptionKey.keyId)) throw unavailable();
+        assertKey(tokenKey.key); assertKey(encryptionKey.key);
+        const raw = `${tokenKey.keyId}~${randomBytes(32).toString('hex')}`;
+        const tokenDigest = createHmac('sha256', tokenKey.key).update(JSON.stringify([
+          'wecooked-mfa-pending-v1', purpose, binding.userId, raw,
+        ])).digest('hex');
+        const createdAt = trustedNow();
+        req.pending = { raw, secret: totp.encodeSecret(seed), data: {
+          ...encryption.encryptSecret({ secret: seed, keyId: encryptionKey.keyId, key: encryptionKey.key,
+            userId: binding.userId, factorVersion: binding.factorVersion + 1, purpose }),
+          purpose, tokenDigest, createdAt, expiresAt: new Date(+createdAt + 300000), attempts: 0,
+          expectedGeneration: binding.expectedGeneration, expectedFactorVersion: binding.factorVersion,
+        } };
+      } finally { seed.fill(0); }
+    }
+    if (req.pending.data.expectedGeneration !== binding.expectedGeneration ||
+        req.pending.data.expectedFactorVersion !== binding.factorVersion) throw changed();
+    return req.pending;
+  }
+  async function newCodes(req, binding, version) {
+    if (!req.codes) {
+      const key = await keys.getCurrentRecoveryKey();
+      req.codes = { ...recovery.generateCodes({ pepper: assertKey(key.key), keyVersion: key.keyVersion,
+        userId: binding.userId, factorVersion: version, now: req.at }), version };
+    }
+    if (req.codes.version !== version) throw changed();
+    return req.codes;
+  }
+  async function begin(context, replacement, currentFactor) {
+    const req = request(context);
+    req.failureDefault = replacement ? 'replacement_failed' : 'enrollment_failed';
+    try {
+      if (enrollmentEnabled() !== true) throw changed();
+      return await transaction(req, async (session) => {
+        const { user, binding } = await management(req, session, true);
+        if (binding.enabled !== replacement) throw fail(replacement ? 'MFA_NOT_ENABLED' : 'MFA_ALREADY_ENABLED');
+        await budget(req, session, replacement ? 'verification' : 'challenge');
+        if (user.mfa?.pending && +user.mfa.pending.expiresAt > +trustedNow()) throw changed();
+        if (replacement) {
+          const denial = await consumeCurrent(req, session, user, binding, currentFactor, 'replacement_failed');
+          if (denial) return denial;
+        }
+        const purpose = replacement ? 'totp-replace' : 'totp-enroll';
+        const pending = await newPending(req, binding, purpose);
+        if (!await users.stageMfaPending(binding, pending.data, { session })) throw changed();
+        await event(req, binding, session, replacement ? 'replacement_started' : 'enrollment_started', 'success');
+        const label = encodeURIComponent(`WeCooked:${binding.userId}`);
+        return { value: { [replacement ? 'replacementId' : 'enrollmentId']: pending.raw,
+          expiresAt: pending.data.expiresAt.toISOString(), totp: { secret: pending.secret,
+            provisioningUri: `otpauth://totp/${label}?secret=${pending.secret}&issuer=WeCooked&algorithm=SHA1&digits=6&period=30` } } };
+      });
+    } finally { req.pending = null; req.codes = null; }
+  }
+  async function confirm(context, rawToken, code, replacement) {
+    const req = request(context);
+    req.failureDefault = replacement ? 'replacement_failed' : 'enrollment_failed';
+    try {
+      return await transaction(req, async (session) => {
+        const { user, binding } = await management(req, session, false);
+        await budget(req, session, 'verification');
+        const purpose = replacement ? 'totp-replace' : 'totp-enroll';
+        const pending = user.mfa?.pending;
+        const digest = await tokenDigest(rawToken, purpose, binding.userId);
+        if (binding.enabled !== replacement || !pending || pending.purpose !== purpose || !digest ||
+            pending.expectedGeneration !== binding.expectedGeneration || pending.expectedFactorVersion !== binding.factorVersion ||
+            pending.attempts >= 5 || typeof pending.tokenDigest !== 'string' || !/^[a-f0-9]{64}$/.test(pending.tokenDigest) ||
+            !timingSafeEqual(Buffer.from(digest, 'hex'), Buffer.from(pending.tokenDigest, 'hex'))) {
+          await event(req, binding, session, req.failureDefault, 'denied');
+          return { error: fail('MFA_TOKEN_CONSUMED') };
+        }
+        if (+pending.expiresAt <= +trustedNow()) {
+          await event(req, binding, session, req.failureDefault, 'denied');
+          return { error: fail('MFA_CHALLENGE_EXPIRED', 410) };
+        }
+        let secret;
+        try {
+          secret = encryption.decryptSecret({ encrypted: encryptedEnvelope(pending), key: assertKey(await keys.getEncryptionKey(pending.keyId)),
+            userId: binding.userId, factorVersion: binding.factorVersion + 1, purpose });
+        } catch (_) { req.failureEvent = 'key_decryption_failed'; throw unavailable(); }
+        let step, active;
+        try {
+          step = totp.verifyCode({ secret, code, nowMs: +trustedNow(), lastAcceptedStep: pending.lastAcceptedTotpStep ?? -1 });
+          if (step !== null) {
+            const key = await keys.getCurrentEncryptionKey();
+            active = { ...encryption.encryptSecret({ secret, keyId: key.keyId, key: assertKey(key.key),
+              userId: binding.userId, factorVersion: binding.factorVersion + 1, purpose: 'totp-active' }), lastAcceptedTotpStep: step };
+          }
+        } finally { secret.fill(0); }
+        if (step === null) {
+          if (!await users.recordInvalidMfaPendingProof(binding, digest, purpose, { session })) throw changed();
+          await event(req, binding, session, replacement ? 'replacement_failed' : 'enrollment_failed', 'failure');
+          return { error: fail('MFA_INVALID_PROOF', 401) };
+        }
+        const generated = await newCodes(req, binding, binding.factorVersion + 1);
+        if (!await users.activateMfaPending(binding, { tokenDigest: digest, purpose, totp: active, recoveryCodes: generated.records }, { session })) throw changed();
+        await challenges.invalidatePendingForUser(binding.userId, { session });
+        await event(req, { ...binding, factorVersion: binding.factorVersion + 1 }, session,
+          replacement ? 'replacement_confirmed' : 'enrollment_confirmed', 'success');
+        return { value: { enabled: true, factorVersion: binding.factorVersion + 1, sessionInvalidated: true,
+          recoveryCodes: generated.codes, recoveryCodesDisplayRequired: true } };
+      });
+    } finally { req.codes = null; req.pending = null; }
+  }
+  async function mutate(context, currentFactor, regenerate) {
+    const req = request(context);
+    req.failureDefault = 'state_changed';
+    try {
+      return await transaction(req, async (session) => {
+        const { user, binding } = await management(req, session, true);
+        if (!binding.enabled) throw fail('MFA_NOT_ENABLED');
+        await budget(req, session, 'verification');
+        const denial = await consumeCurrent(req, session, user, binding, currentFactor, 'state_changed');
+        if (denial) return denial;
+        const generated = regenerate ? await newCodes(req, binding, binding.factorVersion) : null;
+        const updated = regenerate ? await users.replaceMfaRecoveryCodes(binding, generated.records, { session })
+          : await users.disableMfaFactor(binding, { session });
+        if (!updated) throw changed();
+        await challenges.invalidatePendingForUser(binding.userId, { session });
+        await event(req, binding, session, regenerate ? 'recovery_regenerated' : 'factor_disabled', 'success');
+        return { value: regenerate ? { sessionInvalidated: true, recoveryCodes: generated.codes, recoveryCodesDisplayRequired: true }
+          : { enabled: false, sessionInvalidated: true } };
+      });
+    } finally { req.codes = null; }
+  }
+  function challengeBinding(challenge) {
+    return { challengeDigest: challenge._id, userId: String(challenge.userId), factorVersion: challenge.factorVersion,
+      expectedGeneration: challenge.expectedGeneration, primaryAuthMethod: challenge.primaryAuthMethod,
+      roleSnapshot: challenge.roleSnapshot, statusSnapshot: challenge.statusSnapshot,
+      deactivatedAtSnapshot: challenge.deactivatedAtSnapshot ?? null, clientFamily: challenge.clientFamily };
+  }
+  function sameDate(left, right) { return left == null && right == null || left instanceof Date && right instanceof Date && +left === +right; }
+
+  async function issueLoginChallenge(primary, context) {
+    const req = request(context, true);
+    req.failureDefault = 'login_failed';
+    let allocated;
+    try {
+      return await transaction(req, async (session) => {
+        const user = await users.findMfaPrimaryIfCurrent(primary, { session });
+        if (!user) throw fail('AUTH_INVALID', 401);
+        const binding = accountBinding(user, true);
+        if (!binding.enabled) return { value: null }; // legacy caller retains its existing post-session fences
+        req.context.userId = binding.userId; req.binding = binding;
+        if (!keys) throw unavailable();
+        await budget(req, session, 'challenge');
+        if (!allocated) {
+          const tokenKey = await keys.getCurrentTokenKey();
+          if (!keyPattern.test(tokenKey.keyId)) throw unavailable();
+          const raw = `${tokenKey.keyId}~${randomBytes(32).toString('hex')}`;
+          const digest = createHmac('sha256', assertKey(tokenKey.key)).update(JSON.stringify([
+            'wecooked-mfa-pending-v1', 'login', '', raw,
+          ])).digest('hex');
+          allocated = { raw, digest, createdAt: trustedNow(), expectedGeneration: binding.expectedGeneration,
+            factorVersion: binding.factorVersion, role: binding.role, deactivatedAt: binding.deactivatedAt };
+        }
+        if (allocated.expectedGeneration !== binding.expectedGeneration || allocated.factorVersion !== binding.factorVersion ||
+            allocated.role !== binding.role || !sameDate(allocated.deactivatedAt, binding.deactivatedAt)) throw changed();
+        if (+allocated.createdAt + 300000 <= +trustedNow()) throw changed();
+        const expiresAt = new Date(+allocated.createdAt + 300000);
+        const data = { _id: allocated.digest, userId: binding.userId, purpose: 'login',
+          factorVersion: binding.factorVersion, expectedGeneration: binding.expectedGeneration,
+          primaryAuthMethod: primary.method, roleSnapshot: binding.role, statusSnapshot: 'active',
+          deactivatedAtSnapshot: binding.deactivatedAt, clientFamily: context.clientFamily,
+          createdAt: allocated.createdAt, expiresAt, attempts: 0, state: 'pending' };
+        await challenges.createChallenge(data, { session });
+        if (!await challenges.findPending(challengeBinding(data), { session })) throw changed();
+        await event(req, binding, session, 'login_challenge_issued', 'success');
+        return { value: { mfaRequired: true, challengeId: allocated.raw, expiresAt: expiresAt.toISOString() } };
+      }, { requireKeys: false });
+    } finally { allocated = null; }
+  }
+
+  async function verifyLoginChallenge(context, rawToken, factor) {
+    const req = request(context, true);
+    req.failureDefault = 'login_failed';
+    let material;
+    const sessionId = String(new mongoose.Types.ObjectId());
+    try {
+      const confirmed = await transaction(req, async (session) => {
+        // Rate-limit unknown tokens by trusted IP before discovering an owner.
+        await budget(req, session, 'verification', { account: false });
+        const digest = await tokenDigest(rawToken, 'login', '');
+        const challenge = digest ? await challenges.findByDigest(digest, { session }) : null;
+        if (!challenge) return { error: fail('MFA_CHALLENGE_INVALID', 401) };
+        const expected = challengeBinding(challenge);
+        req.context.userId = expected.userId;
+        req.binding = { userId: expected.userId, factorVersion: expected.factorVersion };
+        await budget(req, session, 'verification', { ip: false });
+        if (challenge.state !== 'pending' || challenge.attempts >= 5 || expected.clientFamily !== context.clientFamily) {
+          await event(req, req.binding, session, 'login_failed', 'denied');
+          return { error: fail('MFA_CHALLENGE_INVALID', 401) };
+        }
+        if (!(challenge.expiresAt instanceof Date) || +challenge.expiresAt <= +trustedNow()) {
+          await event(req, req.binding, session, 'challenge_expired', 'denied');
+          return { error: fail('MFA_CHALLENGE_EXPIRED', 410) };
+        }
+        const user = await users.findMfaStateById(expected.userId, { session });
+        const binding = accountBinding(user, true);
+        if (!binding.enabled || binding.userId !== expected.userId || binding.factorVersion !== expected.factorVersion ||
+            binding.expectedGeneration !== expected.expectedGeneration || binding.role !== expected.roleSnapshot ||
+            !sameDate(binding.deactivatedAt, expected.deactivatedAtSnapshot)) throw changed();
+        req.binding = binding;
+        let verified;
+        try { verified = await verifyCurrent(user, binding, factor); }
+        catch (_) { req.failureEvent = 'key_decryption_failed'; throw unavailable(); }
+        if (!verified) {
+          if (!await challenges.recordInvalidProof(expected, { session })) throw changed();
+          await event(req, binding, session, 'login_failed', 'failure');
+          return { error: fail('MFA_INVALID_PROOF', 401) };
+        }
+        let currentUser = await users.consumeMfaProof(binding, verified, { session });
+        if (!currentUser) throw changed();
+        if (!await challenges.consumeChallenge(expected, { session })) throw changed();
+        if (verified.type === 'recovery') await event(req, binding, session, 'recovery_consumed', 'success');
+        if (binding.deactivatedAt !== null) {
+          currentUser = await users.reactivateMfaLogin(binding, { session });
+          if (!currentUser) throw changed();
+          await challenges.invalidatePendingForUser(binding.userId, { session });
+          await event(req, binding, session, 'account_reactivated', 'success');
+        }
+        const generation = userService.effectiveSessionGeneration(currentUser);
+        if (generation !== binding.expectedGeneration + Number(binding.deactivatedAt !== null)) throw changed();
+        // Random refresh material is first prepared AFTER valid proof. Cache
+        // only in this request to preserve it across driver callback retries.
+        if (!material) {
+          const { generateRefreshToken, hashRefreshToken } = require('../../shared/security/refresh-token');
+          const days = dependencies.refreshTokenTtlDays ? dependencies.refreshTokenTtlDays() : loadEnv().refreshTokenTtlDays;
+          if (!Number.isInteger(days) || days < 1 || days > 365) throw unavailable();
+          const raw = generateRefreshToken();
+          material = { raw, hash: hashRefreshToken(raw), expiresAt: new Date(+trustedNow() + days * 86400000), generation };
+        }
+        if (material.generation !== generation) throw changed();
+        const created = await sessions.insertMfaSession({ _id: sessionId, userId: binding.userId, mfaChallengeId: digest,
+          securityGeneration: generation, refreshTokenHash: material.hash, expiresAt: material.expiresAt }, { session });
+        // Null stamping means the staged insert must abort too; never release
+        // material or turn this into retrieval/upsert after a lost response.
+        if (!created || !(created.primaryAuthenticatedAt instanceof Date)) throw changed();
+        await event(req, binding, session, 'login_succeeded', 'success');
+        return { value: { user: currentUser, session: created } };
+      });
+      const signer = dependencies.signAccessToken ?? signAccessToken;
+      const accessToken = await signer({ userId: confirmed.user._id, role: confirmed.user.role, sessionId });
+      const { toPublicUser } = require('../users/user.serializer');
+      return { user: toPublicUser(confirmed.user), accessToken, refreshToken: material.raw,
+        mfaAuthenticated: true, primaryAuthenticatedAt: confirmed.session.primaryAuthenticatedAt.toISOString() };
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw unavailable();
+    } finally { material = null; }
+  }
+  return {
+    issueLoginChallenge,
+    verifyLoginChallenge,
+    startEnrollment: (context) => begin(context, false),
+    startReplacement: (context, currentFactor) => begin(context, true, currentFactor),
+    confirmEnrollment: (context, token, code) => confirm(context, token, code, false),
+    confirmReplacement: (context, token, code) => confirm(context, token, code, true),
+    disableFactor: (context, currentFactor) => mutate(context, currentFactor, false),
+    regenerateRecoveryCodes: (context, currentFactor) => mutate(context, currentFactor, true),
+  };
+}
+
+module.exports.createMfaManagementService = createMfaManagementService;
+
+let mfaKeyResolver;
+function configureMfaKeyResolver(resolver) {
+  // Startup-only dependency wiring. No HTTP path accepts a resolver or keys.
+  const methods = ['isTokenKeyRetained', 'getTokenKey', 'getCurrentTokenKey', 'getEncryptionKey',
+    'getCurrentEncryptionKey', 'getRecoveryKey', 'getCurrentRecoveryKey', 'getCurrentRateKey'];
+  if (mfaKeyResolver || !resolver || methods.some((method) => typeof resolver[method] !== 'function')) {
+    throw new TypeError('MFA requires one complete runtime key resolver.');
+  }
+  mfaKeyResolver = resolver;
+}
+function mfaRuntimeService() {
+  if (!mfaKeyResolver) throw new AppError('MFA operation could not be completed.', {
+    code: 'MFA_SECURITY_STORE_UNAVAILABLE', statusCode: 503,
+  });
+  return createMfaManagementService({ keys: mfaKeyResolver });
+}
+async function primaryMfaGate(user, primary, context) {
+  const mfa = user.mfa;
+  if (mfa === undefined) return null;
+  if (!mfa || !Number.isSafeInteger(mfa.factorVersion) || mfa.factorVersion < 0 ||
+      (mfa.state !== undefined && mfa.state !== 'enabled') ||
+      (mfa.state === undefined && (mfa.totp !== undefined || mfa.recoveryCodes !== undefined))) {
+    throw new AppError('MFA operation could not be completed.', { code: 'MFA_STATE_CHANGED', statusCode: 409 });
+  }
+  if (mfa.state !== 'enabled') return null;
+  const result = await module.exports.issueMfaLoginChallenge({ userId: String(user._id), email: user.email,
+    role: user.role, expectedGeneration: userService.effectiveSessionGeneration(user),
+    deactivatedAt: user.deactivatedAt ?? null, ...primary }, context);
+  // An enrolled primary snapshot must never fall through into legacy login,
+  // even if factor state changed during the verified primary snapshot fence.
+  if (!result?.mfaRequired) throw new AppError('MFA operation could not be completed.', { code: 'MFA_STATE_CHANGED', statusCode: 409 });
+  return result;
+}
+module.exports.configureMfaKeyResolver = configureMfaKeyResolver;
+module.exports.issueMfaLoginChallenge = (primary, context) => mfaRuntimeService().issueLoginChallenge(primary, context);
+module.exports.verifyMfaLoginChallenge = (context, challengeId, factor) =>
+  mfaRuntimeService().verifyLoginChallenge(context, challengeId, factor);
+module.exports.startMfaEnrollment = (context) => mfaRuntimeService().startEnrollment(context);
+module.exports.startMfaReplacement = (context, factor) => mfaRuntimeService().startReplacement(context, factor);
+module.exports.confirmMfaEnrollment = (context, token, code) => mfaRuntimeService().confirmEnrollment(context, token, code);
+module.exports.confirmMfaReplacement = (context, token, code) => mfaRuntimeService().confirmReplacement(context, token, code);
+module.exports.disableMfaFactor = (context, factor) => mfaRuntimeService().disableFactor(context, factor);
+module.exports.regenerateMfaRecoveryCodes = (context, factor) => mfaRuntimeService().regenerateRecoveryCodes(context, factor);

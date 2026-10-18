@@ -26,7 +26,7 @@ async function start() {
   // missing or has drifted. This check never creates or repairs THAT index —
   // the auth-identity migration is its only creator. It says nothing about the
   // other schema-declared indexes Mongoose still manages on its own.
-  await verifyRequiredIndexes();
+  await verifyRequiredIndexes({ mfaRolloutEnabled: env.mfa.rolloutEnabled });
 
   const app = createApp();
   const server = app.listen(env.port, () => {

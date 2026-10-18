@@ -14,8 +14,8 @@
 //   - offers the one real session-wide action that exists
 //     (AuthContext.signOutEverywhere(), i.e. POST /auth/logout-all) since no
 //     per-device session list endpoint exists;
-//   - shows 2FA as a disabled, non-interactive Switch with an honest
-//     "coming soon" label — never a working toggle with nothing behind it.
+//   - offers real authenticator-app enrollment (MOBILE-SEC2 contract 4.3) —
+//     never a toggle with nothing behind it.
 // Account deletion and biometric lock are absent from the teammate screen
 // itself, so nothing is ported or fabricated for either. The mobile
 // workspace has no RN renderer (see jest.config.js), so these invariants are
@@ -111,7 +111,7 @@ describe('Linked Accounts reflects real server state, never a fake linked/unlink
 
   it('links via the real AuthContext.linkGoogle(), never a local-only toggle', () => {
     expect(raw).toMatch(/import \{ useAuth \} from '\.\.\/context\/AuthContext'/);
-    expect(code).toMatch(/const \{ user, signOut, signOutEverywhere, linkGoogle, refreshUser, deactivate \} = useAuth\(\)/);
+    expect(code).toMatch(/const \{ user, signOut, signOutEverywhere, linkGoogle, refreshUser, deactivate, confirmMfaEnrollment \} = useAuth\(\)/);
     expect(code).toMatch(/await linkGoogle\(\)/);
   });
 
@@ -138,15 +138,23 @@ describe('Sessions offers only the real, already-wired sign-out-everywhere actio
   });
 });
 
-describe('Two-factor authentication is honestly unavailable, never a working fake toggle', () => {
-  it('renders the Switch disabled and always false — no state, no persistence', () => {
-    expect(code).toMatch(/<Switch\s+value=\{false\}\s+disabled/);
-    expect(code).not.toMatch(/const \[twoFactor, setTwoFactor\]/);
+describe('Two-factor authentication is a real enrollment flow, never a fake toggle', () => {
+  it('has no Switch and no locally persisted two-factor flag', () => {
+    expect(code).not.toMatch(/<Switch/);
     expect(code).not.toMatch(/setTwoFactor/);
+    expect(code).not.toMatch(/AsyncStorage|SecureStore/);
   });
 
-  it('labels 2FA as not yet available, not as a working control', () => {
-    expect(code).toMatch(/Coming soon — not yet available for WeCooked accounts\./);
+  it('starts and confirms enrollment through the real endpoints and warns that codes appear once', () => {
+    expect(code).toMatch(/authService[.]startMfaEnrollment[(][)]/);
+    expect(code).toMatch(/confirmMfaEnrollment[(][{] enrollmentId/);
+    expect(code).toMatch(/appear only once/);
+    expect(code).not.toMatch(/Coming soon/);
+  });
+
+  it('never logs, copies or shares the setup key', () => {
+    expect(code).not.toMatch(/console[.]/);
+    expect(code).not.toMatch(/Clipboard|Share[.]/);
   });
 });
 

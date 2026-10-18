@@ -24,7 +24,7 @@ import { ApiError } from '../api/client';
 import Input, { PasswordRequirements } from '../components/Input';
 import Button from '../components/Button';
 import useGoogleSignIn from '../hooks/useGoogleSignIn';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, AUTH_NOTICES } from '../context/AuthContext';
 import {
   getAuthErrorMessage,
   getAuthFieldErrors,
@@ -129,7 +129,14 @@ export default function RegisterScreen({ navigation }) {
   // no separate Google signup path. The backend decides whether a given Google
   // identity is a new account or an existing one.
   const google = useGoogleSignIn();
-  const { signUp } = useAuth();
+  const { signUp, authNotice, consumeAuthNotice } = useAuth();
+
+  // One-shot notice left by a terminal MFA outcome. Only the focused guest screen consumes it, once.
+  useEffect(() => {
+    if (!authNotice || navigation?.isFocused?.() === false) return;
+    const kind = consumeAuthNotice();
+    if (kind && AUTH_NOTICES[kind]) setError(AUTH_NOTICES[kind]);
+  }, [authNotice, consumeAuthNotice, navigation]);
 
   const submitting = activeAction === 'register';
   const googleSubmitting = activeAction === 'google' || google.loading;

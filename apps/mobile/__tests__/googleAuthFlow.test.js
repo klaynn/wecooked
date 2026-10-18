@@ -44,6 +44,8 @@ beforeEach(() => {
   authService = require('../src/api/authService');
   nativeGoogleSignIn = require('../src/native/googleSignIn');
   flow = require('../src/auth/googleAuthFlow');
+  authService.beginInteractiveAuthAttempt.mockReturnValue(7);
+  authService.isInteractiveAuthAttemptCurrent.mockReturnValue(true);
 });
 
 function happyPath({ nonce = VALID_NONCE, challengeId = 'chal_1', user = { id: 'u1', name: 'Ada' } } = {}) {
@@ -79,7 +81,7 @@ describe('googleAuthFlow.signInWithGoogle — happy path', () => {
     expect(authService.googleLogin).toHaveBeenCalledWith({
       idToken: 'google.id.token',
       challengeId: 'chal_xyz',
-    });
+    }, 7);
     const body = authService.googleLogin.mock.calls[0][0];
     expect(Object.keys(body).sort()).toEqual(['challengeId', 'idToken']);
     for (const forbidden of [
@@ -159,7 +161,7 @@ describe('googleAuthFlow.signInWithGoogle — fresh challenge per attempt', () =
 
     expect(authService.getSocialChallenge).toHaveBeenCalledTimes(2);
     expect(nativeGoogleSignIn.signIn).toHaveBeenNthCalledWith(2, { nonce: OTHER_NONCE });
-    expect(authService.googleLogin).toHaveBeenCalledWith({ idToken: 'tok2', challengeId: 'c2' });
+    expect(authService.googleLogin).toHaveBeenCalledWith({ idToken: 'tok2', challengeId: 'c2' }, 7);
   });
 
   it('fetches a NEW challenge on the attempt after a provider failure', async () => {

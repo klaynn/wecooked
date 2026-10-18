@@ -35,6 +35,12 @@ const sessionSchema = new mongoose.Schema(
     securityIssuedAt: {
       type: Date,
     },
+    // Migration-owned unique sparse index: absent for legacy/non-MFA sessions.
+    // Declaring that index on the schema would permit automatic provisioning.
+    mfaChallengeId: { type: String, validate: (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value),
+      immutable: true, select: false },
+    // Written only at full primary+required-factor login, never refresh rotation.
+    primaryAuthenticatedAt: { type: Date, immutable: true },
     lastUsedAt: {
       type: Date,
       default: null,

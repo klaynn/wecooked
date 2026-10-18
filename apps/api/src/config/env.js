@@ -148,6 +148,10 @@ const envSchema = z
     AUDIT_HMAC_CURRENT_KEY_ID: auditKeyIdSchema,
     AUDIT_CURSOR_HMAC_KEY: auditSecretSchema,
     AUDIT_SOURCE_HASH_KEY: auditSecretSchema,
+    // Index rollout and new-factor entry only. Neither flag may bypass an
+    // already-enrolled account's required proof in the lifecycle service.
+    MFA_ROLLOUT_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+    MFA_ENROLLMENT_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
   })
   .superRefine((value, ctx) => {
     if (value.AUDIT_HMAC_KEYS && !Object.hasOwn(value.AUDIT_HMAC_KEYS, value.AUDIT_HMAC_CURRENT_KEY_ID)) {
@@ -160,6 +164,9 @@ const envSchema = z
       || value.AUDIT_CURSOR_HMAC_KEY === value.JWT_ACCESS_SECRET
       || value.AUDIT_SOURCE_HASH_KEY === value.JWT_ACCESS_SECRET)) {
       ctx.addIssue({ code: 'custom', path: ['AUDIT_CURSOR_HMAC_KEY'], message: 'audit keys must be distinct' });
+    }
+    if (value.MFA_ENROLLMENT_ENABLED && !value.MFA_ROLLOUT_ENABLED) {
+      ctx.addIssue({ code: 'custom', path: ['MFA_ENROLLMENT_ENABLED'], message: 'MFA enrollment requires the index rollout gate' });
     }
     if (value.NODE_ENV === 'production' && !hasExplicitMongoDatabase(value.MONGODB_URI)) {
       ctx.addIssue({
@@ -278,6 +285,7 @@ function parseEnv(source) {
       cursorKey: parsed.AUDIT_CURSOR_HMAC_KEY,
       sourceHashKey: parsed.AUDIT_SOURCE_HASH_KEY,
     },
+    mfa: { rolloutEnabled: parsed.MFA_ROLLOUT_ENABLED, enrollmentEnabled: parsed.MFA_ENROLLMENT_ENABLED },
   };
 }
 

@@ -26,6 +26,11 @@ const {
   emailChangeCancelSchema,
   emailChangeVerifySchema,
   deactivateSchema,
+  mfaChallengeVerifySchema,
+  mfaEnrollmentStartSchema,
+  mfaCurrentFactorSchema,
+  mfaEnrollmentConfirmSchema,
+  mfaReplacementConfirmSchema,
 } = require('./auth.validation');
 
 const router = Router();
@@ -57,6 +62,15 @@ router.post(
   authController.register
 );
 router.post('/login', authRateLimiter, validate(loginSchema), noStore, authController.login);
+// Distributed account/IP budgets and the one-use challenge attempt counter
+// execute in the coordinator transaction. Never replace them with local memory.
+router.post('/mfa/challenges/verify', noStore, validate(mfaChallengeVerifySchema), authController.verifyMfaChallenge);
+router.post('/mfa/enrollment', noStore, authenticate, validate(mfaEnrollmentStartSchema), authController.startMfaEnrollment);
+router.post('/mfa/enrollment/confirm', noStore, authenticate, validate(mfaEnrollmentConfirmSchema), authController.confirmMfaEnrollment);
+router.post('/mfa/replacement', noStore, authenticate, validate(mfaCurrentFactorSchema), authController.startMfaReplacement);
+router.post('/mfa/replacement/confirm', noStore, authenticate, validate(mfaReplacementConfirmSchema), authController.confirmMfaReplacement);
+router.delete('/mfa/factor', noStore, authenticate, validate(mfaCurrentFactorSchema), authController.disableMfaFactor);
+router.post('/mfa/recovery-codes/regenerate', noStore, authenticate, validate(mfaCurrentFactorSchema), authController.regenerateMfaRecoveryCodes);
 router.post(
   '/social/challenge',
   socialChallengeRateLimiter,

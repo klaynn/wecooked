@@ -7,6 +7,7 @@ import { navigationRef } from './navigationRef';
 
 import LandingScreen from '../screens/LandingScreen';
 import LoginScreen from '../screens/LoginScreen';
+import { MfaScreenLayout } from '../screens/MfaChallengeScreen';
 import RegisterScreen from '../screens/RegisterScreen';
 import MainTabs from './MainTabs';
 import DiscoverScreen from '../screens/DiscoverScreen';
@@ -92,6 +93,7 @@ export default function RootNavigator() {
       */}
       <Stack.Navigator
         screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
+        screenLayout={MfaScreenLayout}
       >
         {isLoggedIn ? (
           // --- authenticated stack ---

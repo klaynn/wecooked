@@ -5,6 +5,24 @@ import { runBeforePushLogout } from '../notifications/nativePushLifecycle';
 
 const AuthContext = createContext(null);
 
+// One-shot, non-sensitive notices shown on the guest screen a terminal MFA outcome returns to. They never
+// say whether the account exists/has MFA, never carry challenge ids or server messages, and where the
+// outcome is unknown they say so instead of claiming success or failure.
+export const AUTH_NOTICES = {
+  expired: 'Your sign-in timed out. Please sign in again.',
+  restart: 'That sign-in could not be completed. Please sign in again.',
+  uncertain: "We couldn't confirm your sign-in. Check your connection, then sign in again.",
+  enrollment_uncertain: "We couldn't confirm whether two-factor was set up. Sign in again; if you're asked for a code, use your authenticator app.",
+  enrollment_codes_unavailable: 'Two-factor sign-in may now be on, but your recovery codes could not be shown. Sign in with your authenticator app.',
+};
+
+function noticeForMfaFailure(error) {
+  if (error?.code === 'AUTH_OPERATION_SUPERSEDED') return null;
+  if (error?.code === 'MFA_CHALLENGE_EXPIRED') return 'expired';
+  if (error?.isNetworkError || error?.status >= 500) return 'uncertain';
+  return 'restart';
+}
+
 export function reconcileUser(prev, nextUser) {
   return prev && nextUser && prev.id === nextUser.id ? nextUser : prev;
 }
@@ -12,6 +30,17 @@ export function reconcileUser(prev, nextUser) {
 export function AuthProvider({ children }) {
   const [status, setStatus] = useState('restoring');
   const [user, setUser] = useState(null);
+  const [mfaChallenge, setMfaChallenge] = useState(null);
+  const authAttemptRef = useRef(0);
+  const [authNotice, setAuthNotice] = useState(null);
+  const authNoticeRef = useRef(null);
+  const [recoveryCodes, setRecoveryCodes] = useState(null); // Volatile: one-time codes, never persisted.
+  const postNotice = useCallback((kind) => { authNoticeRef.current = kind; setAuthNotice(kind); }, []);
+  const consumeAuthNotice = useCallback(() => {
+    const kind = authNoticeRef.current;
+    authNoticeRef.current = null; setAuthNotice(null);
+    return kind;
+  }, []);
   const [sessionIdentity, setSessionIdentity] = useState({
     ownerId: null,
     generation: 0,
@@ -38,6 +67,9 @@ export function AuthProvider({ children }) {
   ), [ownsAuthState]);
 
   const installAuthState = useCallback((nextUser, nextStatus) => {
+    if (nextStatus !== 'mfa_required') setMfaChallenge(null);
+    if (nextStatus === 'authenticated') postNotice(null);
+    if (nextStatus !== 'unauthenticated') setRecoveryCodes(null); // one-time codes never outlive the logged-out state
     const nextIdentity = {
       ownerId: nextUser?.id || null,
       generation: authStateRef.current.generation + 1,
@@ -47,7 +79,7 @@ export function AuthProvider({ children }) {
     setSessionIdentity(nextIdentity);
     setUser(nextUser);
     setStatus(nextStatus);
-  }, []);
+  }, [postNotice]);
 
   const cleanPushForSession = useCallback(async (session, options = {}) => {
     if (!ownsSession(session)) return false;
@@ -66,43 +98,121 @@ export function AuthProvider({ children }) {
     mountedRef.current = true;
     authService.setOnSessionExpired(() => {
       if (!mountedRef.current) return;
+      authAttemptRef.current += 1;
       void runBeforePushLogout({ localOnly: true }).catch(() => {});
       installAuthState(null, 'unauthenticated');
     });
 
     (async () => {
+      const attempt = authAttemptRef.current;
       try {
         const restored = await authService.restoreSession();
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || attempt !== authAttemptRef.current) return;
         installAuthState(restored || null, restored ? 'authenticated' : 'unauthenticated');
       } catch {
-        if (mountedRef.current) installAuthState(null, 'unauthenticated');
+        if (mountedRef.current && attempt === authAttemptRef.current) installAuthState(null, 'unauthenticated');
       }
     })();
 
     return () => {
       mountedRef.current = false;
+      authAttemptRef.current += 1;
+      void authService.cancelMfaChallenge().catch(() => {});
       authService.setOnSessionExpired(null);
     };
   }, [installAuthState]);
 
-  const signIn = useCallback(async ({ email, password }) => {
-    const nextUser = await authService.login({ email, password });
-    if (mountedRef.current) installAuthState(nextUser, 'authenticated');
-    return nextUser;
+  const acceptLogin = useCallback((result, attempt) => {
+    if (!mountedRef.current || attempt !== authAttemptRef.current) return;
+    if (result?.mfaRequired === true) {
+      setMfaChallenge({ expiresAt: result.expiresAt, exhausted: false });
+      installAuthState(null, 'mfa_required');
+    } else installAuthState(result, 'authenticated');
   }, [installAuthState]);
+
+  const signIn = useCallback(async ({ email, password }) => {
+    const attempt = ++authAttemptRef.current;
+    postNotice(null);
+    const nextUser = await authService.login({ email, password });
+    acceptLogin(nextUser, attempt);
+    return nextUser;
+  }, [acceptLogin, postNotice]);
 
   const signInWithGoogle = useCallback(async () => {
+    const attempt = ++authAttemptRef.current;
+    postNotice(null);
     const nextUser = await googleAuthFlow.signInWithGoogle();
-    if (mountedRef.current) installAuthState(nextUser, 'authenticated');
+    acceptLogin(nextUser, attempt);
     return nextUser;
-  }, [installAuthState]);
+  }, [acceptLogin, postNotice]);
+
+  // `reason: 'expired'` marks a deadline-driven cancel (timer/foreground); a user-initiated cancel
+  // posts no notice because the user just chose to leave.
+  const cancelMfa = useCallback(async (reason) => {
+    const attempt = ++authAttemptRef.current;
+    try { await authService.cancelMfaChallenge(); }
+    finally {
+      if (mountedRef.current && attempt === authAttemptRef.current) {
+        if (reason === 'expired') postNotice('expired');
+        installAuthState(null, 'unauthenticated');
+      }
+    }
+  }, [installAuthState, postNotice]);
+
+  const completeMfa = useCallback(async (proof) => {
+    const attempt = authAttemptRef.current;
+    try {
+      const nextUser = await authService.verifyMfaChallenge(proof);
+      acceptLogin(nextUser, attempt);
+      return nextUser;
+    } catch (error) {
+      if (mountedRef.current && attempt === authAttemptRef.current) {
+        const stillPending = authService.getPendingMfaChallenge();
+        if (stillPending) {
+          // Mirrors client-side attempt state (kept beside the pending challenge) so a remounted screen agrees.
+          setMfaChallenge({ expiresAt: stillPending.expiresAt, exhausted: stillPending.exhausted });
+        } else {
+          // Terminal: the challenge is gone and this screen is about to unmount, so leave a one-shot notice.
+          const kind = noticeForMfaFailure(error);
+          if (kind) postNotice(kind);
+          installAuthState(null, 'unauthenticated');
+        }
+      }
+      throw error;
+    }
+  }, [acceptLogin, installAuthState, postNotice]);
+
+  // Enrollment confirmation (contract 4.3): authService clears local credentials before anything is shown;
+  // the one-time codes then live only in this state until acknowledged or dismissed.
+  const confirmMfaEnrollment = useCallback(async (args) => {
+    const revision = authService.getLocalSessionRevision();
+    try {
+      const codes = await authService.confirmMfaEnrollment(args);
+      authAttemptRef.current += 1;
+      void runBeforePushLogout({ localOnly: true }).catch(() => {});
+      void googleAuthFlow.clearNativeState();
+      if (mountedRef.current) { installAuthState(null, 'unauthenticated'); setRecoveryCodes(codes); }
+    } catch (error) {
+      if (mountedRef.current && authService.getLocalSessionRevision() !== revision) {
+        authAttemptRef.current += 1;
+        postNotice(error?.code === 'MFA_RESPONSE_INVALID' ? 'enrollment_codes_unavailable' : 'enrollment_uncertain');
+        void runBeforePushLogout({ localOnly: true }).catch(() => {});
+        installAuthState(null, 'unauthenticated');
+      }
+      throw error;
+    }
+  }, [installAuthState, postNotice]);
+
+  // Acknowledge and dismiss both discard the codes for good; the next screen is plain Login.
+  const dismissRecoveryCodes = useCallback(() => { setRecoveryCodes(null); }, []);
 
   const signUp = useCallback(async ({ name, email, password }) => {
+    const attempt = ++authAttemptRef.current;
+    postNotice(null);
     const nextUser = await authService.register({ name, email, password });
-    if (mountedRef.current) installAuthState(nextUser, 'authenticated');
+    acceptLogin(nextUser, attempt);
     return nextUser;
-  }, [installAuthState]);
+  }, [acceptLogin, postNotice]);
 
   const signOut = useCallback(async () => {
     const session = captureSession();
@@ -175,6 +285,14 @@ export function AuthProvider({ children }) {
   }, [syncUser]);
 
   const value = {
+    mfaChallenge,
+    completeMfa,
+    cancelMfa,
+    authNotice,
+    consumeAuthNotice,
+    recoveryCodes,
+    confirmMfaEnrollment,
+    dismissRecoveryCodes,
     status,
     sessionIdentity,
     user,

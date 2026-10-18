@@ -25,6 +25,22 @@ import { Buffer } from 'buffer';
 let onSessionExpired = null;
 let localSessionRevision = 0;
 let tokenMutationTail = Promise.resolve();
+let interactiveAttempt = 0;
+let pendingMfa = null; // Volatile only: never navigation params, storage or logs.
+let mfaVerification = null;
+const MFA_CHALLENGE_LIFETIME_MS = 5 * 60 * 1000; // Frozen contract: challenge lifetime is 5 minutes.
+const MFA_MAX_PROOF_ATTEMPTS = 5; // Frozen contract: at most 5 attempts. UX mirror only; the server is authoritative.
+
+export function beginInteractiveAuthAttempt() {
+  pendingMfa = null;
+  mfaVerification = null;
+  return ++interactiveAttempt;
+}
+export function isInteractiveAuthAttemptCurrent(attempt) { return attempt === interactiveAttempt; }
+
+function supersededAuth() {
+  return new ApiError('Authentication attempt changed.', { code: 'AUTH_OPERATION_SUPERSEDED', status: 409 });
+}
 
 function runTokenMutation(mutation) {
   const result = tokenMutationTail.then(mutation, mutation);
@@ -36,19 +52,19 @@ export function setOnSessionExpired(fn) {
   onSessionExpired = typeof fn === 'function' ? fn : null;
 }
 
-async function applyTokens(tokens) {
+async function applyTokens(tokens, attempt) {
   return runTokenMutation(async () => {
+    if (attempt !== undefined && attempt !== interactiveAttempt) throw supersededAuth();
     tokenStore.setAccessToken(tokens?.accessToken || null);
     const persisted = await tokenStore.setRefreshToken(tokens?.refreshToken || null);
     localSessionRevision += 1;
+    if (attempt !== undefined && attempt !== interactiveAttempt) {
+      await tokenStore.clearSession();
+      localSessionRevision += 1;
+      throw supersededAuth();
+    }
     return persisted;
   });
-}
-
-// Ends the session and notifies the React layer exactly once.
-async function endSession() {
-  await clearLocalSession();
-  if (onSessionExpired) onSessionExpired();
 }
 
 // --- single-flight rotating refresh ---------------------------------------
@@ -64,6 +80,7 @@ let refreshInFlight = null;
 
 async function performRefresh() {
   if (!refreshInFlight) {
+    const refreshAttempt = interactiveAttempt;
     // `refreshInFlight` stays set for the WHOLE operation — network call *and*
     // the token-store writes that follow — and is cleared once, in `finally`.
     // Nothing else may rotate `current` while this runs.
@@ -90,9 +107,16 @@ async function performRefresh() {
           // may have replaced/cleared it while this request was in flight, and
           // that newer state must win (a stale failure must never sign out a
           // session that has since been re-established).
-          if ((await tokenStore.getRefreshToken()) === current) {
-            await endSession();
-          }
+          await runTokenMutation(async () => {
+            const stored = await tokenStore.getRefreshToken();
+            if (refreshAttempt !== interactiveAttempt || stored !== current) return;
+            await tokenStore.clearSession();
+            localSessionRevision += 1;
+            if (refreshAttempt === interactiveAttempt) {
+              invalidateMfaChallenge();
+              if (onSessionExpired) onSessionExpired();
+            }
+          });
           return false;
         }
 
@@ -103,17 +127,26 @@ async function performRefresh() {
           return false;
         }
 
-        tokenStore.setAccessToken(data?.accessToken || null);
-        const persisted = await tokenStore.setRefreshToken(data?.refreshToken || null);
-        if (!persisted) {
+        return await runTokenMutation(async () => {
+          const stored = await tokenStore.getRefreshToken();
+          if (refreshAttempt !== interactiveAttempt || stored !== current) return false;
+          tokenStore.setAccessToken(data?.accessToken || null);
+          const persisted = await tokenStore.setRefreshToken(data?.refreshToken || null);
+          if (!persisted) {
           // The rotated refresh token could not be stored and `current` is now
           // dead on the backend, so the session can't be continued or restored
           // safely. End it cleanly now rather than fail unpredictably on the
           // next refresh / app restart. (No insecure fallback store.)
-          await endSession();
-          return false;
-        }
-        return true;
+            await tokenStore.clearSession();
+            localSessionRevision += 1;
+            if (refreshAttempt === interactiveAttempt) {
+              invalidateMfaChallenge();
+              if (onSessionExpired) onSessionExpired();
+            }
+            return false;
+          }
+          return refreshAttempt === interactiveAttempt;
+        });
       } finally {
         refreshInFlight = null;
       }
@@ -151,15 +184,21 @@ export const SESSION_PERSIST_FAILED = 'SESSION_PERSIST_FAILED';
  * wipe all local auth state, and throw. (Web persistence never fails — it is
  * memory-only by design — so this path is native-only in practice.)
  */
-async function establishSession(data) {
-  const persisted = await applyTokens(data);
+async function establishSession(data, attempt) {
+  if (!data || typeof data.accessToken !== 'string' || !data.accessToken ||
+      typeof data.refreshToken !== 'string' || !data.refreshToken || !data.user?.id) {
+    throw new ApiError('Authentication response is invalid.', { code: 'AUTH_RESPONSE_INVALID' });
+  }
+  const persisted = await applyTokens(data, attempt);
+  if (attempt !== undefined && attempt !== interactiveAttempt) throw supersededAuth();
+  const installedRevision = localSessionRevision;
   if (!persisted) {
-    try {
+    try { if (attempt === undefined || attempt === interactiveAttempt) {
       await api.post('/auth/logout');
-    } catch {
+    } } catch {
       // best effort — the session is being torn down locally regardless
     }
-    await clearLocalSession();
+    await clearLocalSession(installedRevision, attempt);
     throw new ApiError('Refresh token could not be persisted to secure storage.', {
       code: SESSION_PERSIST_FAILED,
     });
@@ -167,26 +206,105 @@ async function establishSession(data) {
   // /users/me is authoritative for identity/session state; fall back to the
   // auth-response user only if that follow-up read is briefly unavailable.
   try {
-    return await fetchCurrentUser();
+    const currentUser = await fetchCurrentUser();
+    if (attempt !== undefined && attempt !== interactiveAttempt) throw supersededAuth();
+    if (installedRevision !== localSessionRevision) throw supersededAuth();
+    return currentUser;
   } catch (err) {
     // The auth response remains server-authoritative enough for a temporary
     // transport/5xx outage. A definitive client/auth rejection is different:
     // the shared client may already have cleared the rejected session, so
     // returning data.user would create an authenticated UI with no live tokens.
     if (err instanceof ApiError && (err.isNetworkError || err.status >= 500)) {
+      if (attempt !== undefined && attempt !== interactiveAttempt || installedRevision !== localSessionRevision) throw supersededAuth();
       return data.user;
     }
-    await clearLocalSession();
+    await clearLocalSession(installedRevision, attempt);
     throw err;
   }
 }
 
+async function acceptPrimaryResponse(data, attempt) {
+  if (attempt !== interactiveAttempt) throw supersededAuth();
+  if (data?.mfaRequired === true) {
+    // expiresAt is only checked for shape: comparing the server's absolute time with the device clock
+    // would lock out phones whose clock is skewed. The server owns real expiry (MFA_CHALLENGE_EXPIRED);
+    // the local countdown is a UX aid, the contract's fixed 5-minute lifetime measured from receipt.
+    const serverExpiry = typeof data.expiresAt === 'string' ? Date.parse(data.expiresAt) : NaN;
+    if (typeof data.challengeId !== 'string' || !data.challengeId || data.challengeId.length > 194 ||
+        !Number.isFinite(serverExpiry) ||
+        data.accessToken !== undefined || data.refreshToken !== undefined || data.user !== undefined) {
+      throw new ApiError('Authentication challenge is invalid.', { code: 'MFA_CHALLENGE_INVALID' });
+    }
+    const localExpiresAt = new Date(Date.now() + MFA_CHALLENGE_LIFETIME_MS).toISOString();
+    await runTokenMutation(async () => {
+      if (attempt !== interactiveAttempt) throw supersededAuth();
+      await tokenStore.clearSession();
+      localSessionRevision += 1;
+      if (attempt !== interactiveAttempt) throw supersededAuth();
+      pendingMfa = { challengeId: data.challengeId, expiresAt: localExpiresAt, attempt, revision: localSessionRevision, invalidProofs: 0 };
+    });
+    return { mfaRequired: true, expiresAt: localExpiresAt }; // Opaque token stays out of React/navigation state.
+  }
+  pendingMfa = null;
+  return establishSession(data, attempt);
+}
+
+function invalidateMfaChallenge() {
+  interactiveAttempt += 1;
+  pendingMfa = null;
+  mfaVerification = null;
+}
+
+export function cancelMfaChallenge() {
+  const clearingVerification = pendingMfa && mfaVerification;
+  const revision = localSessionRevision;
+  invalidateMfaChallenge();
+  return clearingVerification ? clearLocalSession(revision, interactiveAttempt) : Promise.resolve();
+}
+
+export function getPendingMfaChallenge() {
+  // `exhausted` is derived from the pending object, so it is cleared atomically with the challenge.
+  return pendingMfa ? { mfaRequired: true, expiresAt: pendingMfa.expiresAt,
+    exhausted: pendingMfa.invalidProofs >= MFA_MAX_PROOF_ATTEMPTS } : null;
+}
+
+export async function verifyMfaChallenge({ factor, code }) {
+  const pending = pendingMfa;
+  if (!pending || Date.parse(pending.expiresAt) <= Date.now()) {
+    await cancelMfaChallenge();
+    throw new ApiError('Restart sign-in.', { code: 'MFA_CHALLENGE_EXPIRED', status: 410 });
+  }
+  // The server exhausts a challenge on its fifth invalid proof, so no further request can succeed.
+  if (pending.invalidProofs >= MFA_MAX_PROOF_ATTEMPTS) throw new ApiError('Challenge attempts are exhausted.', { code: 'MFA_ATTEMPTS_EXHAUSTED' });
+  if (mfaVerification) throw new ApiError('Verification is already running.', { code: 'MFA_IN_PROGRESS', status: 409 });
+  const operation = {};
+  mfaVerification = operation;
+  try {
+    const data = await api.post('/auth/mfa/challenges/verify', { auth: false,
+      body: { challengeId: pending.challengeId, factor, code } });
+    if (pendingMfa !== pending || pending.attempt !== interactiveAttempt || pending.revision !== localSessionRevision) throw supersededAuth();
+    if (data?.mfaRequired === true || data?.mfaAuthenticated !== true) throw new ApiError('Authentication response is invalid.', { code: 'AUTH_RESPONSE_INVALID' });
+    const user = await establishSession(data, pending.attempt);
+    if (pendingMfa !== pending || pending.attempt !== interactiveAttempt) throw supersededAuth();
+    pendingMfa = null;
+    return user;
+  } catch (error) {
+    if (pendingMfa === pending && error?.code === 'MFA_INVALID_PROOF') pending.invalidProofs += 1;
+    if (pendingMfa === pending && (error?.isNetworkError || error?.status >= 500 ||
+        ['MFA_CHALLENGE_INVALID', 'MFA_CHALLENGE_EXPIRED', 'MFA_STATE_CHANGED', 'AUTH_RESPONSE_INVALID',
+      'MFA_FACTOR_REQUIRED', 'MFA_RECOVERY_REQUIRED', 'MFA_INVALID_REQUEST', 'ACCOUNT_NOT_AUTHORIZED'].includes(error?.code))) await cancelMfaChallenge();
+    throw error;
+  } finally { if (mfaVerification === operation) mfaVerification = null; }
+}
+
 export async function login({ email, password }) {
+  const attempt = beginInteractiveAuthAttempt();
   const data = await api.post('/auth/login', {
     auth: false,
     body: { email, password },
   });
-  return establishSession(data);
+  return acceptPrimaryResponse(data, attempt);
 }
 
 // --- password reset request ------------------------------------------
@@ -245,11 +363,13 @@ export function getLocalSessionId() {
   } catch { return null; }
 }
 
-export function clearLocalSession(expectedRevision) {
+export function clearLocalSession(expectedRevision, expectedAttempt) {
   return runTokenMutation(async () => {
     if (expectedRevision !== undefined && expectedRevision !== localSessionRevision) {
       return false;
     }
+    if (expectedAttempt !== undefined && expectedAttempt !== interactiveAttempt) return false;
+    invalidateMfaChallenge();
     await tokenStore.clearSession();
     localSessionRevision += 1;
     return true;
@@ -317,13 +437,15 @@ export function getSocialChallenge() {
   });
 }
 
-export async function googleLogin({ idToken, challengeId }) {
+export async function googleLogin({ idToken, challengeId }, owningAttempt) {
+  const attempt = owningAttempt ?? beginInteractiveAuthAttempt();
+  if (attempt !== interactiveAttempt) throw supersededAuth();
   const data = await api.post('/auth/social/google', {
     auth: false,
     body: { idToken, challengeId },
   });
   // Reuse the exact same session-establishment path as password login/register.
-  return establishSession(data);
+  return acceptPrimaryResponse(data, attempt);
 }
 
 // --- Google account linking (B4.3A) ----------------------------------
@@ -362,13 +484,52 @@ export async function linkGoogleAccount({ idToken, challengeId }) {
 }
 
 export async function register({ name, email, password }) {
+  const attempt = beginInteractiveAuthAttempt();
   // The backend issues a full session on registration (access + refresh token
   // in the response), so a successful register is also a sign-in.
   const data = await api.post('/auth/register', {
     auth: false,
     body: { name, email, password },
   });
-  return establishSession(data);
+  return acceptPrimaryResponse(data, attempt);
+}
+
+// --- MFA enrollment (Security screen; contract 4.3) ----------------------
+// The seed and the one-time recovery codes only ever pass through return values: never stored, logged,
+// put in navigation params or copied. Callers keep them in component/context memory and drop them.
+
+export async function startMfaEnrollment() {
+  const data = await api.post('/auth/mfa/enrollment', { body: {} });
+  if (typeof data?.enrollmentId !== 'string' || !data.enrollmentId ||
+      typeof data.totp?.secret !== 'string' || !data.totp.secret) {
+    throw new ApiError('Enrollment response is invalid.', { code: 'MFA_RESPONSE_INVALID' });
+  }
+  return { enrollmentId: data.enrollmentId, expiresAt: data.expiresAt, setupKey: data.totp.secret };
+}
+
+// Outcomes where the server may or may not have committed: the session is ended locally and a fresh
+// login decides which factor state is real (contract: MFA_COMMIT_UNKNOWN -> fresh login, no replay).
+const ENROLLMENT_UNCERTAIN_CODES = ['MFA_COMMIT_UNKNOWN', 'MFA_STATE_CHANGED'];
+
+export async function confirmMfaEnrollment({ enrollmentId, code }) {
+  let data;
+  try {
+    data = await api.post('/auth/mfa/enrollment/confirm', { body: { enrollmentId, code } });
+  } catch (error) {
+    if (error?.isNetworkError || error?.status >= 500 || ENROLLMENT_UNCERTAIN_CODES.includes(error?.code)) {
+      await clearLocalSession();
+    }
+    throw error;
+  }
+  // The factor is active and this session is invalid on the server from the commit onward; mobile must
+  // drop local credentials before any code is displayed, whether or not the body is usable.
+  await clearLocalSession();
+  const codes = data?.recoveryCodes;
+  if (data?.enabled !== true || data.sessionInvalidated !== true || data.recoveryCodesDisplayRequired !== true ||
+      !Array.isArray(codes) || codes.length !== 10 || !codes.every((value) => typeof value === 'string' && value)) {
+    throw new ApiError('Enrollment response is invalid.', { code: 'MFA_RESPONSE_INVALID' });
+  }
+  return codes.slice();
 }
 
 // --- authenticated password change (Security screen) -------------------
@@ -422,21 +583,24 @@ export async function logoutAll() {
  * network failure it is left in place so a later attempt can succeed.
  */
 export async function restoreSession() {
+  const attempt = interactiveAttempt;
   const refreshToken = await tokenStore.getRefreshToken();
   if (!refreshToken) return null;
 
   const refreshed = await performRefresh();
-  if (!refreshed) return null;
+  if (!refreshed || attempt !== interactiveAttempt) return null;
+  const revision = localSessionRevision;
 
   try {
-    return await fetchCurrentUser();
+    const restored = await fetchCurrentUser();
+    return attempt === interactiveAttempt && revision === localSessionRevision ? restored : null;
   } catch (err) {
     if (err instanceof ApiError && err.isNetworkError) {
       // Refresh succeeded and rotated; we just can't confirm identity right
       // now. Stay signed-out for this launch without discarding the token.
       return null;
     }
-    await clearLocalSession();
+    await clearLocalSession(revision, attempt);
     return null;
   }
 }

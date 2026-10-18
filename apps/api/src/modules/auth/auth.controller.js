@@ -6,6 +6,34 @@ const { asyncHandler } = require('../../shared/http/async-handler');
 
 const { CHALLENGE_INTENT } = socialAuthChallengeService;
 
+function mfaClientContext(req) {
+  const family = req.get('X-WeCooked-Client') ?? 'mobile';
+  // This header binds the protocol family only; it grants no role/capability.
+  // Neither value bypasses factor proof or authorizes an Admin session.
+  if (!['mobile', 'admin'].includes(family)) {
+    const { AppError } = require('../../shared/errors/app-error');
+    throw new AppError('MFA request is invalid.', { code: 'MFA_INVALID_REQUEST', statusCode: 400 });
+  }
+  return { ip: req.ip, clientFamily: family };
+}
+
+function sendLoginResult(res, result) {
+  if (result.mfaRequired === true) {
+    return sendSuccess(res, { mfaRequired: true, challengeId: result.challengeId, expiresAt: result.expiresAt }, 202);
+  }
+  return sendSuccess(res, { user: result.user?._id ? toPublicUser(result.user) : result.user,
+    accessToken: result.accessToken, refreshToken: result.refreshToken,
+    ...(result.mfaAuthenticated === true ? { mfaAuthenticated: true, primaryAuthenticatedAt: result.primaryAuthenticatedAt } : {}) });
+}
+
+async function withMfaRetryHeader(res, operation) {
+  try { return await operation(); }
+  catch (error) {
+    if (error?.code === 'MFA_RATE_LIMITED') res.set('Retry-After', '900');
+    throw error;
+  }
+}
+
 const register = asyncHandler(async (req, res) => {
   const { name, email, password } = req.body;
   const { user, accessToken, refreshToken } = await authService.register({ name, email, password });
@@ -14,8 +42,8 @@ const register = asyncHandler(async (req, res) => {
 
 const login = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
-  const { user, accessToken, refreshToken } = await authService.login({ email, password });
-  sendSuccess(res, { user: toPublicUser(user), accessToken, refreshToken });
+  const result = await withMfaRetryHeader(res, () => authService.login({ email, password }, mfaClientContext(req)));
+  sendLoginResult(res, result);
 });
 
 // Login-intent challenge: usable by Google login / first-time Google account
@@ -42,8 +70,14 @@ const socialLinkChallenge = asyncHandler(async (req, res) => {
 });
 
 const googleLogin = asyncHandler(async (req, res) => {
-  const { user, accessToken, refreshToken } = await authService.googleLogin(req.body);
-  sendSuccess(res, { user: toPublicUser(user), accessToken, refreshToken });
+  const result = await withMfaRetryHeader(res, () => authService.googleLogin(req.body, mfaClientContext(req)));
+  sendLoginResult(res, result);
+});
+
+const verifyMfaChallenge = asyncHandler(async (req, res) => {
+  const result = await withMfaRetryHeader(res, () => authService.verifyMfaLoginChallenge(mfaClientContext(req), req.body.challengeId,
+    { type: req.body.factor, code: req.body.code }));
+  sendLoginResult(res, result);
 });
 
 const googleLink = asyncHandler(async (req, res) => {
@@ -129,7 +163,52 @@ const deactivate = asyncHandler(async (req, res) => {
   sendSuccess(res, await authService.deactivate(req.auth.userId));
 });
 
+function mfaManagementContext(req) {
+  // Principal and Session are always supplied by authenticate, never body data.
+  return { userId: req.auth.userId, sessionId: req.auth.sessionId, ip: req.ip };
+}
+function provisioning(result, idField) {
+  return { [idField]: result[idField], expiresAt: result.expiresAt,
+    totp: { secret: result.totp.secret, provisioningUri: result.totp.provisioningUri } };
+}
+function recoveryResponse(result, confirmation = false) {
+  return { ...(confirmation ? { enabled: result.enabled, factorVersion: result.factorVersion } : {}),
+    sessionInvalidated: result.sessionInvalidated, recoveryCodes: result.recoveryCodes,
+    recoveryCodesDisplayRequired: result.recoveryCodesDisplayRequired };
+}
+const startMfaEnrollment = asyncHandler(async (req, res) => {
+  const result = await withMfaRetryHeader(res, () => authService.startMfaEnrollment(mfaManagementContext(req)));
+  sendSuccess(res, provisioning(result, 'enrollmentId'));
+});
+const startMfaReplacement = asyncHandler(async (req, res) => {
+  const result = await withMfaRetryHeader(res, () => authService.startMfaReplacement(mfaManagementContext(req), req.body.currentFactor));
+  sendSuccess(res, provisioning(result, 'replacementId'));
+});
+const confirmMfaEnrollment = asyncHandler(async (req, res) => {
+  const result = await withMfaRetryHeader(res, () => authService.confirmMfaEnrollment(mfaManagementContext(req), req.body.enrollmentId, req.body.code));
+  sendSuccess(res, recoveryResponse(result, true));
+});
+const confirmMfaReplacement = asyncHandler(async (req, res) => {
+  const result = await withMfaRetryHeader(res, () => authService.confirmMfaReplacement(mfaManagementContext(req), req.body.replacementId, req.body.newCode));
+  sendSuccess(res, recoveryResponse(result, true));
+});
+const disableMfaFactor = asyncHandler(async (req, res) => {
+  const result = await withMfaRetryHeader(res, () => authService.disableMfaFactor(mfaManagementContext(req), req.body.currentFactor));
+  sendSuccess(res, { enabled: result.enabled, sessionInvalidated: result.sessionInvalidated });
+});
+const regenerateMfaRecoveryCodes = asyncHandler(async (req, res) => {
+  const result = await withMfaRetryHeader(res, () => authService.regenerateMfaRecoveryCodes(mfaManagementContext(req), req.body.currentFactor));
+  sendSuccess(res, recoveryResponse(result));
+});
+
 module.exports = {
+  startMfaEnrollment,
+  startMfaReplacement,
+  confirmMfaEnrollment,
+  confirmMfaReplacement,
+  disableMfaFactor,
+  regenerateMfaRecoveryCodes,
+  verifyMfaChallenge,
   register,
   login,
   socialChallenge,

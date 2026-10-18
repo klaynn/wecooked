@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Switch, Pressable, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, Alert, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { typography, spacing, radius } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
@@ -20,7 +20,7 @@ import {
 export default function SecurityScreen({ navigation }) {
   const { colors, isDark } = useTheme();
   const styles = makeStyles(colors, isDark);
-  const { user, signOut, signOutEverywhere, linkGoogle, refreshUser, deactivate } = useAuth();
+  const { user, signOut, signOutEverywhere, linkGoogle, refreshUser, deactivate, confirmMfaEnrollment } = useAuth();
 
   const mountedRef = useRef(true);
   useEffect(() => () => {
@@ -196,6 +196,63 @@ export default function SecurityScreen({ navigation }) {
   const [linking, setLinking] = useState(false);
   const linkingRef = useRef(false);
   const [linkError, setLinkError] = useState(null);
+
+  // Two-factor enrollment (contract 4.3). The seed and code live only in this component's memory.
+  const [mfaStep, setMfaStep] = useState('idle'); // idle | starting | confirm | confirming
+  const [mfaEnrollment, setMfaEnrollment] = useState(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaError, setMfaError] = useState(null);
+  const mfaBusyRef = useRef(false);
+
+  const mfaSetupMessage = (err, fallback) => {
+    if (err?.code === 'MFA_RECENT_AUTH_REQUIRED') return 'For your security, sign out and sign in again, then set up two-factor within five minutes.';
+    if (err?.code === 'MFA_ALREADY_ENABLED') return 'Two-factor sign-in is already on for this account.';
+    if (err?.code === 'MFA_INVALID_PROOF' || err?.code === 'VALIDATION_ERROR' || err?.status === 400) return "That code wasn't accepted. Check your authenticator app and try again.";
+    if (err?.code === 'MFA_RATE_LIMITED' || err?.status === 429) return 'Too many attempts. Please wait before trying again.';
+    if (err?.isNetworkError) return 'Check your connection and try again.';
+    return fallback;
+  };
+
+  const startMfaSetup = async () => {
+    if (mfaBusyRef.current) return;
+    mfaBusyRef.current = true;
+    setMfaError(null);
+    setMfaStep('starting');
+    try {
+      const enrollment = await authService.startMfaEnrollment();
+      if (!mountedRef.current) return;
+      setMfaEnrollment(enrollment);
+      setMfaStep('confirm');
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setMfaError(mfaSetupMessage(err, "Two-factor setup isn't available right now."));
+      setMfaStep('idle');
+    } finally { mfaBusyRef.current = false; }
+  };
+
+  const cancelMfaSetup = () => {
+    if (mfaBusyRef.current) return;
+    setMfaEnrollment(null); setMfaCode(''); setMfaError(null); setMfaStep('idle');
+  };
+
+  const confirmMfaSetup = async () => {
+    if (mfaBusyRef.current || !mfaEnrollment) return;
+    const code = mfaCode.trim();
+    if (!/^[0-9]{6}$/.test(code)) { setMfaError('Enter the 6-digit code from your authenticator app.'); return; }
+    mfaBusyRef.current = true;
+    setMfaError(null);
+    setMfaCode('');
+    setMfaStep('confirming');
+    try {
+      await confirmMfaEnrollment({ enrollmentId: mfaEnrollment.enrollmentId, code });
+      // Success replaces this screen with the one-time recovery-code screen; nothing more to do here.
+    } catch (err) {
+      if (!mountedRef.current) return;
+      if (err?.code === 'MFA_CHALLENGE_EXPIRED' || err?.code === 'MFA_TOKEN_CONSUMED') {
+        setMfaEnrollment(null); setMfaStep('idle'); setMfaError('This setup expired. Start again.');
+      } else { setMfaError(mfaSetupMessage(err, 'Setup could not be completed. Try again.')); setMfaStep('confirm'); }
+    } finally { mfaBusyRef.current = false; }
+  };
 
   const handleLinkGoogle = async () => {
     if (linkingRef.current) return;
@@ -393,17 +450,39 @@ export default function SecurityScreen({ navigation }) {
 
         <Text style={[styles.groupTitle, { marginTop: spacing.xl }]}>TWO-FACTOR AUTHENTICATION</Text>
         <View style={styles.card}>
-          <View style={styles.row}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.rowLabel}>Enable 2FA</Text>
-              <Text style={styles.rowSub}>Coming soon — not yet available for WeCooked accounts.</Text>
-            </View>
-            <Switch
-              value={false}
-              disabled
-              trackColor={{ false: colors.hairline, true: colors.sageDeep }}
-              thumbColor={colors.onAccent}
-            />
+          <View style={{ padding: spacing.lg, gap: spacing.md }}>
+            <Text style={styles.rowLabel}>Authenticator app</Text>
+            {mfaStep === 'idle' || mfaStep === 'starting' ? (
+              <>
+                <Text style={styles.rowSub}>
+                  Adds a code from an authenticator app to every sign-in. When you finish, you will be shown
+                  10 one-time recovery codes. They appear only once, and you will be signed out of every device.
+                </Text>
+                <Button title="Set up two-factor" onPress={startMfaSetup} loading={mfaStep === 'starting'} disabled={mfaStep === 'starting'} />
+              </>
+            ) : (
+              <>
+                <Text style={styles.rowSub}>
+                  Add this key to your authenticator app, then enter the 6-digit code it shows. After you confirm,
+                  your 10 recovery codes appear once and cannot be shown again.
+                </Text>
+                <Text selectable={false} accessibilityLabel={`Setup key: ${mfaEnrollment?.setupKey}`} style={styles.rowLabel}>{mfaEnrollment?.setupKey}</Text>
+                <Input
+                  label="Authenticator code"
+                  value={mfaCode}
+                  onChangeText={setMfaCode}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  autoComplete="off"
+                  autoCorrect={false}
+                  importantForAutofill="no"
+                  editable={mfaStep !== 'confirming'}
+                />
+                <Button title="Confirm and turn on" onPress={confirmMfaSetup} loading={mfaStep === 'confirming'} disabled={mfaStep === 'confirming'} />
+                <Button title="Cancel setup" variant="outline" onPress={cancelMfaSetup} disabled={mfaStep === 'confirming'} />
+              </>
+            )}
+            {mfaError ? <Text accessibilityRole="alert" style={styles.fieldError}>{mfaError}</Text> : null}
           </View>
         </View>
 

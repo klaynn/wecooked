@@ -6,6 +6,64 @@ const ROLES = Object.freeze(['user', 'moderator', 'admin']);
 const STATUSES = ['active', 'suspended'];
 const COOKING_LEVELS = ['beginner', 'intermediate', 'advanced'];
 
+// Optional account-level state, never a separate TTL document. Encryption and
+// recovery fields are internal; normal queries and JSON serialization omit them.
+const versionedKeyId = { type: String, required: true, match: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/ };
+function encodedBytes(bytes) {
+  return { type: String, required: true, validate: { validator(value) {
+    if (typeof value !== 'string') return false;
+    const decoded = Buffer.from(value, 'base64');
+    return decoded.length === bytes && decoded.toString('base64') === value;
+  }, message: 'Invalid encrypted MFA field.' } };
+}
+const encryptedFactorFields = {
+  formatVersion: { type: Number, required: true, enum: [1] },
+  keyId: versionedKeyId, ciphertext: encodedBytes(20), nonce: encodedBytes(12), authTag: encodedBytes(16),
+};
+const acceptedStep = { type: Number, min: 0, validate: Number.isSafeInteger };
+const activeFactorSchema = new mongoose.Schema({ ...encryptedFactorFields,
+  lastAcceptedTotpStep: { ...acceptedStep, required: true } }, { _id: false, strict: 'throw' });
+const recoveryVerifierSchema = new mongoose.Schema({
+  verifier: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
+  salt: { type: String, required: true, match: /^[a-f0-9]{32}$/ },
+  algorithmVersion: { type: String, required: true, enum: ['hmac-sha256-v1'] },
+  keyVersion: versionedKeyId, createdAt: { type: Date, required: true },
+}, { _id: false, strict: 'throw' });
+const pendingFactorSchema = new mongoose.Schema({ ...encryptedFactorFields,
+  purpose: { type: String, required: true, enum: ['totp-enroll', 'totp-replace'] },
+  tokenDigest: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
+  createdAt: { type: Date, required: true },
+  expiresAt: { type: Date, required: true, validate: { validator(value) {
+    return this.createdAt instanceof Date && value.getTime() - this.createdAt.getTime() === 300000;
+  }, message: 'Pending MFA lifetime must be five minutes.' } },
+  attempts: { type: Number, required: true, min: 0, max: 5, validate: Number.isSafeInteger },
+  expectedGeneration: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
+  expectedFactorVersion: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
+  lastAcceptedTotpStep: { ...acceptedStep, default: null, validate: (value) => value === null || Number.isSafeInteger(value) },
+}, { _id: false, strict: 'throw' });
+const mfaSchema = new mongoose.Schema({
+  factorVersion: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
+  state: { type: String, enum: ['enabled'] },
+  totp: { type: activeFactorSchema, default: undefined },
+  recoveryCodes: { type: [recoveryVerifierSchema], default: undefined,
+    validate: (records) => records === undefined || records.length <= 10 &&
+      new Set(records.map((record) => record.verifier)).size === records.length },
+  pending: { type: pendingFactorSchema, default: undefined },
+}, { _id: false, strict: 'throw' });
+mfaSchema.pre('validate', function () {
+  if (this.state === 'enabled') {
+    if (this.factorVersion < 1 || !this.totp || !Array.isArray(this.recoveryCodes)) {
+      this.invalidate('state', 'Enabled MFA requires an active versioned factor and recovery verifier array.');
+    }
+  } else if (this.totp || this.recoveryCodes !== undefined) {
+    this.invalidate('state', 'Inactive MFA must not retain active factor material.');
+  }
+  if (this.pending && (this.pending.expectedFactorVersion !== this.factorVersion ||
+      (this.pending.purpose === 'totp-replace') !== (this.state === 'enabled'))) {
+    this.invalidate('pending', 'Pending MFA purpose and version must match the current factor.');
+  }
+});
+
 const avatarSchema = new mongoose.Schema(
   {
     url: {
@@ -193,6 +251,7 @@ const userSchema = new mongoose.Schema(
         message: 'Session generation must be an integer.',
       },
     },
+    mfa: { type: mfaSchema, default: undefined, select: false },
   },
   { timestamps: true }
 );
@@ -200,6 +259,8 @@ const userSchema = new mongoose.Schema(
 userSchema.index({ passwordResetTokenHash: 1 }, { unique: true, sparse: true });
 userSchema.index({ emailVerificationTokenHash: 1 }, { unique: true, sparse: true });
 userSchema.index({ pendingEmailChangeTokenHash: 1 }, { unique: true, sparse: true });
+
+userSchema.set('toJSON', { transform(_document, result) { delete result.mfa; return result; } });
 
 const User = mongoose.model('User', userSchema);
 

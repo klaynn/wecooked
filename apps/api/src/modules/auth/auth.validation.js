@@ -143,7 +143,29 @@ const googleSocialSchema = z.object({
     .strict(),
 });
 
+const mfaChallengeVerifySchema = z.object({ body: z.object({
+  challengeId: z.string().min(1).max(194),
+  factor: z.enum(['totp', 'recovery']),
+  // Bounded malformed proofs reach the service and consume distributed/token
+  // attempts; unsupported fields and unbounded payloads are rejected first.
+  code: z.string().max(64),
+}).strict() });
+const mfaEnrollmentStartSchema = z.object({ body: z.object({}).strict() });
+const currentFactorSchema = z.object({ type: z.enum(['totp', 'recovery']), code: z.string().max(64) }).strict();
+const mfaCurrentFactorSchema = z.object({ body: z.object({ currentFactor: currentFactorSchema }).strict() });
+const mfaEnrollmentConfirmSchema = z.object({ body: z.object({
+  enrollmentId: z.string().min(1).max(194), code: z.string().max(64),
+}).strict() });
+const mfaReplacementConfirmSchema = z.object({ body: z.object({
+  replacementId: z.string().min(1).max(194), newCode: z.string().max(64),
+}).strict() });
+
 module.exports = {
+  mfaChallengeVerifySchema,
+  mfaEnrollmentStartSchema,
+  mfaCurrentFactorSchema,
+  mfaEnrollmentConfirmSchema,
+  mfaReplacementConfirmSchema,
   registerSchema,
   loginSchema,
   refreshSchema,

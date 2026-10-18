@@ -17,7 +17,7 @@ import { BowlMark, GoogleGlyph } from '../theme/brandKit';
 import Input from '../components/Input';
 import Button from '../components/Button';
 import useGoogleSignIn from '../hooks/useGoogleSignIn';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, AUTH_NOTICES } from '../context/AuthContext';
 import * as authService from '../api/authService';
 import {
   getAuthErrorMessage,
@@ -45,7 +45,14 @@ export default function LoginScreen({ navigation }) {
   const inFlightRef = useRef(false);
 
   const google = useGoogleSignIn();
-  const { signIn } = useAuth();
+  const { signIn, authNotice, consumeAuthNotice } = useAuth();
+
+  // One-shot notice left by a terminal MFA outcome. Only the focused guest screen consumes it, once.
+  useEffect(() => {
+    if (!authNotice || navigation?.isFocused?.() === false) return;
+    const kind = consumeAuthNotice();
+    if (kind && AUTH_NOTICES[kind]) setNotice(AUTH_NOTICES[kind]);
+  }, [authNotice, consumeAuthNotice, navigation]);
 
   const submitting = activeAction === 'login';
   const resetting = activeAction === 'reset';

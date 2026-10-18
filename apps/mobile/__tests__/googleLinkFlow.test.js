@@ -45,6 +45,8 @@ beforeEach(() => {
   authService = require('../src/api/authService');
   nativeGoogleSignIn = require('../src/native/googleSignIn');
   flow = require('../src/auth/googleAuthFlow');
+  authService.beginInteractiveAuthAttempt.mockReturnValue(7);
+  authService.isInteractiveAuthAttemptCurrent.mockReturnValue(true);
 });
 
 function linkHappyPath({ nonce = VALID_NONCE, challengeId = 'link_chal_1' } = {}) {

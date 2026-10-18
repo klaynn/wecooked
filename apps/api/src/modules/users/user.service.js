@@ -270,8 +270,9 @@ async function getPublicUsersByIds(ids) {
   }));
 }
 
-function getUserByAuthIdentity(provider, subject) {
-  return userRepository.findByAuthIdentity(provider, subject);
+function getUserByAuthIdentity(provider, subject, options) {
+  return options === undefined ? userRepository.findByAuthIdentity(provider, subject)
+    : userRepository.findByAuthIdentity(provider, subject, options);
 }
 
 function getUserByEmail(email) {

@@ -6,6 +6,22 @@ const NotificationDelivery = require('../modules/notifications/notification-deli
 const AssistantConversation = require('../modules/assistant/assistant-conversation.model');
 const AssistantMessage = require('../modules/assistant/assistant-message.model');
 const AssistantRequest = require('../modules/assistant/assistant-request.model');
+const Session = require('../modules/sessions/session.model');
+const MfaChallenge = require('../modules/auth/mfa-challenge.model');
+const MfaRateLimitBucket = require('../modules/auth/mfa-rate-limit.model');
+const MfaSecurityEvent = require('../modules/auth/mfa-security-event.model');
+
+const MFA_REQUIRED_INDEXES = Object.freeze({
+  challenge: Object.freeze([Object.freeze({ name: 'mfa_challenge_expiry_ttl', key: Object.freeze([Object.freeze(['expiresAt', 1])]),
+    unique: false, sparse: false, partialFilterExpression: null, expireAfterSeconds: 0 })]),
+  rateLimit: Object.freeze([Object.freeze({ name: 'mfa_rate_limit_expiry_ttl', key: Object.freeze([Object.freeze(['expiresAt', 1])]),
+    unique: false, sparse: false, partialFilterExpression: null, expireAfterSeconds: 0 })]),
+  event: Object.freeze([Object.freeze({ name: 'mfa_security_event_user_time',
+    key: Object.freeze([Object.freeze(['userId', 1]), Object.freeze(['createdAt', -1]), Object.freeze(['_id', -1])]),
+    unique: false, sparse: false, partialFilterExpression: null, expireAfterSeconds: null })]),
+  session: Object.freeze([Object.freeze({ name: 'uniq_mfa_session_challenge', key: Object.freeze([Object.freeze(['mfaChallengeId', 1])]),
+    unique: true, sparse: true, partialFilterExpression: null, expireAfterSeconds: null })]),
+});
 
 // AI2's frozen ownership, pagination and fixed-retention indexes. Keep these
 // independent of schema declarations so startup detects schema/database drift.
@@ -240,6 +256,11 @@ function describeKey(key) {
 }
 
 function indexVerificationError(collectionName, name, reason) {
+  if ([MfaChallenge, MfaRateLimitBucket, MfaSecurityEvent, Session]
+    .some((model) => model.collection.collectionName === collectionName)) {
+    return new Error(`Required SEC2 index "${name}" on collection "${collectionName}" ${reason}. ` +
+      'Provision only through separately approved MFA database operations. This verifier never creates, repairs, or drops indexes.');
+  }
   if ([AssistantConversation, AssistantMessage, AssistantRequest]
     .some((model) => model.collection.collectionName === collectionName)) {
     return new Error(
@@ -349,8 +370,8 @@ function assertIndex(collectionName, required, existing) {
     );
   }
 
-  if (actual.sparse === true) {
-    throw indexVerificationError(collectionName, required.name, 'must not be sparse');
+  if ((actual.sparse === true) !== (required.sparse === true)) {
+    throw indexVerificationError(collectionName, required.name, required.sparse === true ? 'must be sparse' : 'must not be sparse');
   }
 
   // listIndexes reports effective collation, including inherited locale
@@ -398,6 +419,9 @@ async function verifyCollectionIndexes(collection, requiredIndexes) {
 }
 
 async function verifyRequiredIndexes(options = {}) {
+  if (options.mfaRolloutEnabled !== undefined && typeof options.mfaRolloutEnabled !== 'boolean') {
+    throw new TypeError('SEC2 rollout gate must be an explicit boolean');
+  }
   const collection = options.collection ?? User.collection;
   const logger = options.logger ?? console;
   // Existing unit callers inject only the User collection. Preserve that
@@ -452,9 +476,20 @@ async function verifyRequiredIndexes(options = {}) {
     if (assistantCollection) verified += await verifyCollectionIndexes(assistantCollection, indexes);
   }
 
+  // This gate adds index requirements only; it must never control factor
+  // enforcement. Existing 21 requirements run regardless of SEC2 rollout.
+  if (options.mfaRolloutEnabled === true) {
+    for (const [mfaCollection, indexes] of [
+      [options.mfaChallengeCollection ?? MfaChallenge.collection, MFA_REQUIRED_INDEXES.challenge],
+      [options.mfaRateLimitCollection ?? MfaRateLimitBucket.collection, MFA_REQUIRED_INDEXES.rateLimit],
+      [options.mfaSecurityEventCollection ?? MfaSecurityEvent.collection, MFA_REQUIRED_INDEXES.event],
+      [options.mfaSessionCollection ?? Session.collection, MFA_REQUIRED_INDEXES.session],
+    ]) verified += await verifyCollectionIndexes(mfaCollection, indexes);
+  }
+
   logger.log(
     moderatorApplicationCollection || notificationCollection || pushInstallationCollection || notificationDeliveryCollection
-      || assistantCollections.some(([assistantCollection]) => assistantCollection)
+      || assistantCollections.some(([assistantCollection]) => assistantCollection) || options.mfaRolloutEnabled === true
       ? `[database] verified ${verified} required index(es) across security-critical collections`
       : `[database] verified ${verified} required index(es) on "${collection.collectionName}"`
   );
@@ -471,6 +506,7 @@ module.exports = {
   ASSISTANT_CONVERSATION_REQUIRED_INDEXES,
   ASSISTANT_MESSAGE_REQUIRED_INDEXES,
   ASSISTANT_REQUEST_REQUIRED_INDEXES,
+  MFA_REQUIRED_INDEXES,
   verifyCollectionIndexes,
   verifyRequiredIndexes,
 };

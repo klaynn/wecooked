@@ -269,7 +269,7 @@ test('replacePasswordById atomically sets the hash and invalidates reset credent
   assert.deepEqual(captured.update, {
     $set: { passwordHash: 'new-password-hash' },
     $inc: { sessionGeneration: 1 },
-    $unset: { passwordResetTokenHash: 1, passwordResetExpiresAt: 1 },
+    $unset: { passwordResetTokenHash: 1, passwordResetExpiresAt: 1, 'mfa.pending': 1 },
   });
   assert.deepEqual(captured.options, {
     returnDocument: 'after',
@@ -326,7 +326,7 @@ test('resetPasswordByTokenHash atomically matches, replaces password, and consum
   assert.deepEqual(captured.update, {
     $set: { passwordHash: 'new-password-hash' },
     $inc: { sessionGeneration: 1 },
-    $unset: { passwordResetTokenHash: 1, passwordResetExpiresAt: 1 },
+    $unset: { passwordResetTokenHash: 1, passwordResetExpiresAt: 1, 'mfa.pending': 1 },
   });
   assert.deepEqual(captured.options, {
     returnDocument: 'after',
