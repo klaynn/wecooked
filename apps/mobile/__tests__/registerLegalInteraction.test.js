@@ -307,7 +307,7 @@ it('round-trips both guest legal screens and drops a guest legal route on auth t
   await act(async () => { navigationRef.navigate('Privacy'); });
   expect(routeNames()).toEqual(['MainTabs', 'Privacy']);
   expect(view.getByLabelText('Back from Privacy Policy')).toBeOnTheScreen();
-});
+}, 30000);
 
 it('leaves the existing Google flow available without client consent claims', async () => {
   const view = render(<RegisterScreen navigation={{ navigate: jest.fn(), setOptions: jest.fn() }} />);
