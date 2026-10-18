@@ -12,7 +12,12 @@ The 2026-10-18 handoff records S3 as BLOCKED for two reasons: (1) the identical-
   - One lost reply: the driver retries the commit, the mutation and the signed audit row each exist exactly once, the business callback ran once.
   - Six consecutive lost replies: same result (seven commit attempts, one callback call, one mutation, one audit row).
 - NOT demonstrated: a loss that outlasts the driver's 120 s `withTransaction` retry limit (the `AUDIT_TXN_INDETERMINATE` branch is exercised only by wrapper injection), failover, and majority-commit timeout.
-- The S3 worktree on disk (`wecooked-staff-audit1-s3-parallel`) contains five route-level physical tests; the "15 physical tests" and the publication-receipt assertions named in the handoff were not found in the repository or evidence folder, so the receipt-comparison correction could not be written against real code. Porting the S3 diff onto current `main` also conflicts in 17 hunks across the recipe module (`recipe.service.js`, `recipe.repository.js`, `recipe.controller.js`, `recipe-service.test.js`), because those files changed after the S3 base (`4e283bc`).
+- **Correction (2026-10-19, later): the S3 suite and receipt logic were located.** They live in the dirty `wecooked-v1` tree, not in the `wecooked-staff-audit1-s3-parallel` worktree (which holds an earlier 5-test version) and not in any Git commit:
+  - `apps/api/test/staff-audit1-s3-routes-mongo.test.js` in `wecooked-v1` (SHA-256 `e37fe65a654f2dc56b40564def43f35cb5924f66c253659180863759345aa4d1`, identical to the 2026-10-18 closeout record) contains the 15 physical tests. Its receipt assertion is already in place: the identical-publication retry asserts `retry.body.data.spiceDraft.publication` deep-equals the persisted receipt, plus actor id, timestamp, inputVersion, reviewDigest, recipeVersion and recipeUpdatedAt.
+  - Receipt logic is part of the **spice-draft publication feature** (`recipe-spice-draft.service.js`, `recipe-spice-draft.model.js`, `recipe-spice-automation.service.js`), which is untracked/modified only in `wecooked-v1` and is **not on `main`**.
+  - Closeout record (kept outside the repo): `%TEMP%wecooked-staff-audit1-s3-qa-20261018s3-closeout-evidence.txt` and `s3-physical-result.txt`.
+  - Re-executed 2026-10-19 on a fresh loopback replica set (MongoDB 8.0.34, `enableTestCommands=1`): `node --test --test-isolation=none test/staff-audit1-s3-routes-mongo.test.js` from `wecooked-v1/apps/api` → **15 pass, 0 fail, 0 skipped**. (Without `enableTestCommands` the four failpoint tests skip, which is not a pass.)
+  - Consequence: item (1) of the handoff blockers (receipt comparison) is already implemented and passing; only item (2) (true post-commit lost acknowledgement) and the owner's acceptance-policy decision remain. Integrating S3 into `main` additionally requires the spice-draft feature to be separately contracted, reviewed and integrated, or S3 to be re-scoped to exclude it. Porting the 5-test S3 worktree diff onto current `main` conflicts in 17 recipe-module hunks.
 
 ## Proposed wording (insert as section 22)
 
@@ -30,4 +35,4 @@ The 2026-10-18 handoff records S3 as BLOCKED for two reasons: (1) the identical-
 ## Decisions required from the owner
 
 1. Approve, amend or reject the wording above.
-2. Identify where the 15-test S3 physical suite and publication-receipt code live (or confirm they should be rebuilt against current `main`), and which S3 owner continues the work, since the recipe-module port must be redone semantically against the post-`4e283bc` recipe code.
+2. Decide how S3 reaches `main`: (a) contract, review and integrate the spice-draft publication feature first, then S3 on top; or (b) re-scope S3 to the catalog producers (ingredients, substitutions, recipe create/update/publish/archive) without spice-draft publication. Either way the recipe-module port must be redone semantically against the post-`4e283bc` recipe code.
