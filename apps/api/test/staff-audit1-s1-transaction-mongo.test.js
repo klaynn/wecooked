@@ -2,6 +2,12 @@
 
 process.env.NODE_ENV = 'test';
 process.env.JWT_ACCESS_SECRET = 'staff-audit1-s1-mongo-test-secret-at-least-32-chars';
+if (process.env.STAFF_AUDIT1_S1_MONGO_QA !== '1') {
+  require('node:test')('S1 isolated replica-set transaction proof', {
+    skip: 'Explicit STAFF_AUDIT1_S1_MONGO_QA=1 and the loopback replica-set URI are required',
+  }, () => {});
+  return;
+}
 const { isolatedTarget, DATABASE } = require('./helpers/staff-audit1-s1-mongo-target');
 process.env.MONGODB_URI = isolatedTarget();
 
