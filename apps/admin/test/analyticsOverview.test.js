@@ -269,7 +269,7 @@ test('marks the current partial day on both daily charts and exposes an accessib
   assert.equal((html.match(/data-reference-x="2026-10-12"/g) || []).length, 2);
   for (const title of ['Retained accounts registered per Manila calendar day',
     'Retained posts created per Manila calendar day', 'Current retained accounts by role']) {
-    assert.match(html, new RegExp('<ul class="wc-chart-legend" aria-label="' + title + ' legend">'));
+    assert.match(html, new RegExp('<ul class="wc-chart-legend" role="list" aria-label="' + title + ' legend">'));
   }
   assert.match(html, /Dashed line: 2026-10-12 is today in Manila and is still partial/);
   assert.match(html, /Retained accounts registered: 1 in the last 30 days/);
