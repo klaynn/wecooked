@@ -28,6 +28,12 @@ async function start() {
   // other schema-declared indexes Mongoose still manages on its own.
   await verifyRequiredIndexes({ mfaRolloutEnabled: env.mfa.rolloutEnabled });
 
+  // Fail closed: new enrollment needs the key custody adapter. Without it an
+  // enrolled account could never complete login, so refuse to serve instead.
+  if (env.mfa.enrollmentEnabled && !require('./modules/auth/auth.service').hasMfaKeyResolver()) {
+    throw new Error('MFA enrollment is enabled but no MFA key resolver is configured.');
+  }
+
   const app = createApp();
   const server = app.listen(env.port, () => {
     console.log(`[server] listening on port ${env.port} (${env.nodeEnv})`);

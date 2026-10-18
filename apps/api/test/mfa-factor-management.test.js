@@ -212,3 +212,9 @@ test('real Mongoose constructs and casts all new conditional queries without DB 
     } finally { Model.findOneAndUpdate = original; Model.create = create; }
   }
 });
+
+test('no MFA key resolver is configured by default, so server startup can refuse enrollment without custody', () => {
+  const authService = require('../src/modules/auth/auth.service');
+  assert.equal(typeof authService.hasMfaKeyResolver, 'function');
+  assert.equal(authService.hasMfaKeyResolver(), false);
+});

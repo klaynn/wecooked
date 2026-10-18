@@ -1309,6 +1309,7 @@ async function primaryMfaGate(user, primary, context) {
   return result;
 }
 module.exports.configureMfaKeyResolver = configureMfaKeyResolver;
+module.exports.hasMfaKeyResolver = () => Boolean(mfaKeyResolver);
 module.exports.issueMfaLoginChallenge = (primary, context) => mfaRuntimeService().issueLoginChallenge(primary, context);
 module.exports.verifyMfaLoginChallenge = (context, challengeId, factor) =>
   mfaRuntimeService().verifyLoginChallenge(context, challengeId, factor);
