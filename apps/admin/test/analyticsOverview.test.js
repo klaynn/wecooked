@@ -34,6 +34,7 @@ const rechartsMock = {
         'data-series-kind': 'pie', 'data-points': JSON.stringify(data),
         'data-series-key': dataKey, 'data-name-key': nameKey,
       });
+      export const ReferenceLine = ({ x }) => React.createElement('span', { 'data-reference-x': x });
       export const CartesianGrid = () => null;
       export const Cell = () => null;
       export const Tooltip = () => null;
@@ -262,6 +263,18 @@ test('renders unchanged KPIs and all four truthful chart/table mappings', async 
   assert.doesNotMatch(html, /Active users|DAU|MAU|forecast|prediction/i);
 });
 
+test('marks the current partial day on both daily charts and exposes an accessible legend', async () => {
+  const state = await loadAnalyticsOverview(async () => data());
+  const html = markup(state);
+  assert.equal((html.match(/data-reference-x="2026-10-12"/g) || []).length, 2);
+  for (const title of ['Retained accounts registered per Manila calendar day',
+    'Retained posts created per Manila calendar day', 'Current retained accounts by role']) {
+    assert.match(html, new RegExp('<ul class="wc-chart-legend" aria-label="' + title + ' legend">'));
+  }
+  assert.match(html, /Dashed line: 2026-10-12 is today in Manila and is still partial/);
+  assert.match(html, /Retained accounts registered: 1 in the last 30 days/);
+  assert.match(html, /<li><span class="wc-chart-swatch"[^>]*aria-hidden="true"><\/span>Moderator: 1<\/li>/);
+});
 test('zero is displayed only after a successful response', async () => {
   const empty = data();
   empty.accounts = {

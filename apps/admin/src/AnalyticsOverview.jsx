@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart,
-  ResponsiveContainer, Tooltip, XAxis, YAxis,
+  ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { getAnalyticsOverview } from './analyticsApi.js';
 
@@ -127,13 +127,25 @@ function displayInstant(instant) {
   }).format(new Date(instant));
 }
 
-function DailyPanel({ title, dataKey, total, buckets, days, kind, color }) {
+function DailyPanel({ title, dataKey, total, buckets, days, kind, color, seriesLabel }) {
   const hasValues = buckets.some((bucket) => bucket[dataKey] > 0);
+  // The final bucket is the current Manila day, which is still in progress.
+  const partialDate = buckets[buckets.length - 1].localDate;
+  const partialMarker = (
+    <ReferenceLine x={partialDate} stroke="var(--text-muted)" strokeDasharray="4 3"
+      label={{ value: 'Today (partial)', position: 'insideTopLeft', fontSize: 11 }} />
+  );
   return (
     <section className="wc-dashboard-chart-panel" aria-label={title}>
       <h4>{title}</h4>
       <p>Last {days} Manila calendar days: <strong>{total}</strong> retained records.</p>
       {!hasValues && <p role="status">No retained records were created in this window.</p>}
+      <ul className="wc-chart-legend" aria-label={title + ' legend'}>
+        <li><span className="wc-chart-swatch" style={{ background: color }} aria-hidden="true" />
+          {seriesLabel}: {total} in the last {days} days</li>
+        <li><span className="wc-chart-partial-swatch" aria-hidden="true" />
+          Dashed line: {partialDate} is today in Manila and is still partial</li>
+      </ul>
       <div className="wc-dashboard-chart-visual" aria-hidden="true">
         <ResponsiveContainer width="100%" height={220}>
           {kind === 'line' ? (
@@ -145,6 +157,7 @@ function DailyPanel({ title, dataKey, total, buckets, days, kind, color }) {
                 formatter={(value) => [value, 'Retained accounts registered']} />
               <Line type="linear" dataKey={dataKey} stroke={color} strokeWidth={2}
                 dot={days <= 30} activeDot={{ r: 5 }} isAnimationActive={false} />
+              {partialMarker}
             </LineChart>
           ) : (
             <BarChart data={buckets} margin={{ top: 12, right: 12, bottom: 8, left: 0 }}>
@@ -154,6 +167,7 @@ function DailyPanel({ title, dataKey, total, buckets, days, kind, color }) {
               <Tooltip labelFormatter={(value) => 'Manila ' + value}
                 formatter={(value) => [value, 'Retained posts created']} />
               <Bar dataKey={dataKey} fill={color} isAnimationActive={false} />
+              {partialMarker}
             </BarChart>
           )}
         </ResponsiveContainer>
@@ -178,6 +192,14 @@ function DistributionPanel({ title, rows, kind, empty }) {
   return (
     <section className="wc-dashboard-chart-panel" aria-label={title}>
       <h4>{title}</h4>
+      {!empty && kind === 'pie' && (
+        <ul className="wc-chart-legend" aria-label={title + ' legend'}>
+          {rows.map((row, index) => (
+            <li key={row.name}><span className="wc-chart-swatch" style={{ background: ROLE_COLORS[index] }}
+              aria-hidden="true" />{row.name}: {row.value}</li>
+          ))}
+        </ul>
+      )}
       {empty ? <p role="status">No retained accounts to show.</p> : (
         <div className="wc-dashboard-chart-visual" aria-hidden="true">
           <ResponsiveContainer width="100%" height={220}>
@@ -281,10 +303,10 @@ export default function AnalyticsOverview({ state }) {
       <div className="wc-dashboard-chart-grid">
         <DailyPanel title="Retained accounts registered per Manila calendar day" dataKey="accountsRegistered"
           total={selectedPeriod.accountsRegistered} buckets={buckets} days={selectedDays}
-          kind="line" color="var(--viz-registration)" />
+          kind="line" color="var(--viz-registration)" seriesLabel="Retained accounts registered" />
         <DailyPanel title="Retained posts created per Manila calendar day" dataKey="postsCreated"
           total={selectedPeriod.postsCreated} buckets={buckets} days={selectedDays}
-          kind="bar" color="var(--viz-posts)" />
+          kind="bar" color="var(--viz-posts)" seriesLabel="Retained posts created" />
       </div>
       <div className="wc-dashboard-chart-grid">
         <DistributionPanel title="Current retained accounts by role" rows={roles} kind="pie"

@@ -602,3 +602,8 @@
     display: none;
   }
 }
+
+.wc-admin .wc-chart-legend { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--text-primary); }
+.wc-admin .wc-chart-legend li { display: flex; align-items: center; gap: 6px; }
+.wc-admin .wc-chart-swatch { width: 12px; height: 12px; border-radius: 2px; flex: none; }
+.wc-admin .wc-chart-partial-swatch { width: 16px; height: 0; border-top: 2px dashed var(--text-muted); flex: none; }
