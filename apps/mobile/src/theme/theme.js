@@ -47,6 +47,7 @@ const sageStone = {
   warning: '#A9781C',
   warningBg: '#F3E7CC',
   error: '#B15A3E',
+  errorText: '#9A4A31',   // AA (4.5:1) small-text variant of error
   errorBg: '#F4E1DA',
   info: '#5B7C9E',
   infoBg: '#E7EDF2',
@@ -92,6 +93,7 @@ const sageStoneNight = {
   warning: '#D9A64B',
   warningBg: 'rgba(217,166,75,0.16)',
   error: '#C97558',
+  errorText: '#E39A80',   // AA (4.5:1) small-text variant of error
   errorBg: '#34221C',
   info: '#7CA3C0',
   infoBg: '#1C2530',

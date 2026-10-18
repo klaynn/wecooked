@@ -341,3 +341,25 @@ describe('SHOP4 strict authority, concurrency, and gesture boundaries', () => {
     expect(bounded).not.toMatch(/AsyncStorage|customItem|provenance|rowType|discriminator|freeText/);
   });
 });
+
+describe('shopping list error text meets WCAG AA', () => {
+  const { lightColors, darkColors } = require('../src/theme/theme');
+  const luminance = (hex) => {
+    const [r, g, b] = hex.slice(1).match(/../g).map((v) => parseInt(v, 16) / 255)
+      .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a, b) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
+
+  it('renders small error text with the AA error-text token', () => {
+    for (const name of ['clear', 'inlineBannerText', 'customError']) {
+      expect(raw).toMatch(new RegExp(`${name}: \{[^}]*color: colors\.errorText`));
+    }
+  });
+  it('keeps errorText at 4.5:1 on paper and the error banner in both palettes', () => {
+    for (const palette of [lightColors, darkColors]) {
+      expect(ratio(palette.errorText, palette.paper)).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(palette.errorText, palette.errorBg)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
