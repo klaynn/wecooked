@@ -4,6 +4,7 @@ const communityLikeRepository = require('./community-like.repository');
 const communityCommentRepository = require('./community-comment.repository');
 const communityFollowRepository = require('./community-follow.repository');
 const communityBookmarkRepository = require('./community-bookmark.repository');
+const communityFeedSnapshotRepository = require('./community-feed-snapshot.repository');
 const User = require('../users/user.model');
 const notificationRepository = require('../notifications/notification.repository');
 const deliveryRepository = require('../notifications/notification-delivery.repository');
@@ -15,6 +16,8 @@ const auditService = require('../audit/audit.service');
 const { AppError } = require('../../shared/errors/app-error');
 
 const DUPLICATE_KEY_ERROR_CODE = 11000;
+const RANKED_FEED_SNAPSHOT_TTL_MS = 15 * 60 * 1000;
+const RANKED_FEED_MAX_POSTS = 500;
 
 function postNotFoundError() {
   return new AppError('Community post not found.', {
@@ -52,7 +55,7 @@ function canonicalId(value) {
   return new mongoose.Types.ObjectId(value).toString();
 }
 
-async function resolvePage(posts, viewerId) {
+async function resolvePage(posts, viewerId, { activeAuthorsOnly = false } = {}) {
   const authorIds = [...new Set(posts.map((post) => String(post.authorId)))];
   const recipeIds = [
     ...new Set(posts.filter((post) => post.recipeId).map((post) => String(post.recipeId))),
@@ -60,7 +63,9 @@ async function resolvePage(posts, viewerId) {
 
   const postIds = posts.map((post) => post._id);
   const [authors, recipes, likeMetadata, commentCounts, followedAuthorIds, bookmarkedPostIds] = await Promise.all([
-    userService.getPublicUsersByIds(authorIds),
+    activeAuthorsOnly
+      ? userService.getActivePublicUsersByIds(authorIds)
+      : userService.getPublicUsersByIds(authorIds),
     Promise.all(
       recipeIds.map(async (recipeId) => ({
         recipeId,
@@ -114,6 +119,93 @@ async function resolvePage(posts, viewerId) {
       bookmarkedByCurrentUser: bookmarkedPostIdSet.has(String(post._id)),
     };
   });
+}
+
+function compareRankedCandidates(left, right) {
+  return right.score - left.score
+    || right.createdAt.getTime() - left.createdAt.getTime()
+    || String(right._id).localeCompare(String(left._id));
+}
+
+function encodeRankedCursor(snapshotId, offset) {
+  return Buffer.from(JSON.stringify({ snapshotId: String(snapshotId), offset })).toString('base64url');
+}
+
+function decodeRankedCursor(cursor) {
+  try {
+    const value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    if (!value || Object.keys(value).sort().join('|') !== 'offset|snapshotId'
+      || !mongoose.isValidObjectId(value.snapshotId)
+      || !Number.isInteger(value.offset) || value.offset < 0 || value.offset > RANKED_FEED_MAX_POSTS) {
+      throw new Error('invalid');
+    }
+    return value;
+  } catch {
+    throw new AppError('Community feed cursor is invalid. Refresh the feed.', {
+      statusCode: 400, code: 'COMMUNITY_FEED_CURSOR_INVALID',
+    });
+  }
+}
+
+function expiredRankedSnapshotError() {
+  return new AppError('This Community feed has expired. Refresh to continue.', {
+    statusCode: 410, code: 'COMMUNITY_FEED_SNAPSHOT_EXPIRED',
+  });
+}
+
+async function listRankedPosts({ viewerId, feedType, limit, cursor }) {
+  const viewer = canonicalId(viewerId);
+  let snapshot;
+  let offset = 0;
+
+  if (cursor) {
+    const decoded = decodeRankedCursor(cursor);
+    offset = decoded.offset;
+    snapshot = await communityFeedSnapshotRepository.findByIdForViewer(
+      decoded.snapshotId, viewer, feedType
+    );
+    if (!snapshot || snapshot.expiresAt.getTime() <= Date.now()) throw expiredRankedSnapshotError();
+  } else {
+    const snapshotAt = new Date();
+    const since = new Date(snapshotAt.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const [candidates, followedIds] = await Promise.all([
+      communityRepository.findRankedCandidates({ since, until: snapshotAt }),
+      feedType === 'for-you'
+        ? communityFollowRepository.findFollowedUserIds(viewer)
+        : Promise.resolve([]),
+    ]);
+    candidates.sort(compareRankedCandidates);
+    if (feedType === 'for-you' && followedIds.length > 0) {
+      const followed = new Set(followedIds.map(String));
+      candidates.sort((left, right) => Number(followed.has(String(right.authorId)))
+        - Number(followed.has(String(left.authorId))) || compareRankedCandidates(left, right));
+    }
+    await communityFeedSnapshotRepository.deleteForViewerFeed(viewer, feedType);
+    snapshot = await communityFeedSnapshotRepository.create({
+      viewerId: viewer,
+      feedType,
+      postIds: candidates.slice(0, RANKED_FEED_MAX_POSTS).map((post) => post._id),
+      expiresAt: new Date(snapshotAt.getTime() + RANKED_FEED_SNAPSHOT_TTL_MS),
+    });
+  }
+
+  const ids = snapshot.postIds.slice(offset, offset + limit);
+  const postsFound = await communityRepository.findByIds(ids);
+  const postsById = new Map(postsFound.map((post) => [String(post._id), post]));
+  const orderedPosts = ids.map((id) => postsById.get(String(id))).filter(Boolean);
+  const resolved = await resolvePage(orderedPosts, viewer, { activeAuthorsOnly: true });
+  const items = resolved.filter((item) => item.author !== null);
+  const nextOffset = offset + ids.length;
+  const nextCursor = nextOffset < snapshot.postIds.length
+    ? encodeRankedCursor(snapshot._id, nextOffset)
+    : null;
+  const total = snapshot.postIds.length;
+  const page = Math.floor(offset / limit) + 1;
+  return {
+    items,
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    nextCursor,
+  };
 }
 
 async function listPosts({ viewerId, page, limit }) {
@@ -444,6 +536,7 @@ module.exports = {
   listPosts,
   listFollowingPosts,
   listSavedPosts,
+  listRankedPosts,
   followUser,
   unfollowUser,
   createPost,

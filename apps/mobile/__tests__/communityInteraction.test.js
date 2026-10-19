@@ -60,8 +60,10 @@ jest.mock('../src/api/communityService', () => ({
   deleteCommunityPost: jest.fn(),
   listCommunityComments: jest.fn(),
   listFollowingCommunityPosts: jest.fn(),
+  listForYouCommunityPosts: jest.fn(),
   listSavedCommunityPosts: jest.fn(),
   listCommunityPosts: jest.fn(),
+  listTrendingCommunityPosts: jest.fn(),
   setCommunityAuthorFollowed: jest.fn(),
   setCommunityPostBookmarked: jest.fn(),
   setCommunityPostLiked: jest.fn(),
@@ -137,6 +139,8 @@ beforeEach(() => {
   listRecipes.mockResolvedValue({ recipes: [], pagination: { page: 1, totalPages: 1 } });
   communityService.listCommunityPosts.mockResolvedValue(feed());
   communityService.listFollowingCommunityPosts.mockResolvedValue(feed([], 1, 0));
+  communityService.listTrendingCommunityPosts.mockResolvedValue({ ...feed([], 1, 0), nextCursor: null });
+  communityService.listForYouCommunityPosts.mockResolvedValue({ ...feed([], 1, 0), nextCursor: null });
   communityService.listSavedCommunityPosts.mockResolvedValue(feed([], 1, 0));
   communityService.createCommunityPost.mockResolvedValue(post('created'));
   communityService.deleteCommunityPost.mockResolvedValue(true);
@@ -1125,15 +1129,70 @@ it('installs no bookmark failure continuation after unmount', async () => {
   }
 });
 
-it('shows only supported API feed tabs and never offers a local Trending rank', async () => {
-  communityService.listCommunityPosts.mockResolvedValue(feed([], 1, 1));
+it('loads Trending and For You through opaque server cursors and preserves returned order', async () => {
+  communityService.listTrendingCommunityPosts
+    .mockResolvedValueOnce({
+      ...feed([post('trending-1')], 1, 2),
+      nextCursor: 'opaque-next-page',
+    })
+    .mockResolvedValueOnce({
+      ...feed([post('trending-2')], 2, 2),
+      nextCursor: null,
+    });
+  communityService.listForYouCommunityPosts.mockResolvedValue({
+    ...feed([post('for-you-1')], 1, 1),
+    nextCursor: null,
+  });
   const view = render(<CommunityScreen />);
   await waitFor(() => expect(view.getByLabelText('All Community posts')).toBeOnTheScreen());
   expect(view.getByLabelText('Following Community posts')).toBeOnTheScreen();
+  expect(view.getByLabelText('Trending Community posts')).toBeOnTheScreen();
+  expect(view.getByLabelText('For You Community posts')).toBeOnTheScreen();
   expect(view.getByLabelText('Saved Community posts')).toBeOnTheScreen();
-  expect(view.queryByText('Trending')).toBeNull();
-  expect(view.queryByText('For You')).toBeNull();
+
+  fireEvent.press(view.getByLabelText('Trending Community posts'));
+  await waitFor(() => expect(view.getByText('Post trending-1')).toBeOnTheScreen());
+  expect(communityService.listTrendingCommunityPosts).toHaveBeenNthCalledWith(1, { page: 1, limit: 20 });
+  fireEvent.press(view.getByText('Load more posts'));
+  await waitFor(() => expect(view.getByText('Post trending-2')).toBeOnTheScreen());
+  expect(communityService.listTrendingCommunityPosts).toHaveBeenNthCalledWith(2, {
+    cursor: 'opaque-next-page', limit: 20,
+  });
+
+  fireEvent.press(view.getByLabelText('For You Community posts'));
+  await waitFor(() => expect(view.getByText('Post for-you-1')).toBeOnTheScreen());
+  expect(communityService.listForYouCommunityPosts).toHaveBeenCalledWith({ page: 1, limit: 20 });
   expect(communityService.listCommunityPosts).toHaveBeenCalledWith({ page: 1, limit: 20 });
+});
+
+it('starts a fresh ranked snapshot after an expired continuation token', async () => {
+  const expired = Object.assign(new Error('Feed snapshot expired.'), {
+    code: 'COMMUNITY_FEED_SNAPSHOT_EXPIRED',
+  });
+  communityService.listTrendingCommunityPosts
+    .mockResolvedValueOnce({
+      ...feed([post('ranked-old-page')], 1, 2),
+      nextCursor: 'expired-token',
+    })
+    .mockRejectedValueOnce(expired)
+    .mockResolvedValueOnce({
+      ...feed([post('ranked-fresh-page')], 1, 2),
+      nextCursor: 'fresh-token',
+    });
+  const view = render(<CommunityScreen />);
+
+  fireEvent.press(await view.findByLabelText('Trending Community posts'));
+  await waitFor(() => expect(view.getByText('Post ranked-old-page')).toBeOnTheScreen());
+  fireEvent.press(view.getByText('Load more posts'));
+
+  await waitFor(() => {
+    expect(communityService.listTrendingCommunityPosts).toHaveBeenCalledTimes(3);
+    expect(view.getByText('Post ranked-fresh-page')).toBeOnTheScreen();
+  });
+  expect(communityService.listTrendingCommunityPosts).toHaveBeenNthCalledWith(2, {
+    cursor: 'expired-token', limit: 20,
+  });
+  expect(communityService.listTrendingCommunityPosts).toHaveBeenNthCalledWith(3, { page: 1, limit: 20 });
 });
 
 it('does not let an old-account same-author follow continuation update or clear the new token', async () => {

@@ -16,6 +16,11 @@ const listCommunityPostsSchema = z.object({
   query: z.object({ page: pageSchema, limit: limitSchema }).strict(),
 });
 
+const rankedCursorSchema = z.string().min(1).max(256).optional();
+const listCommunityRankedPostsSchema = z.object({
+  query: z.object({ limit: limitSchema, cursor: rankedCursorSchema }).strict(),
+});
+
 const communityFollowSchema = z.object({
   params: z.object({ userId: objectIdSchema }).strict(),
   body: z.object({}).strict().default({}),
@@ -58,6 +63,7 @@ const communityCommentParamsSchema = z.object({
 
 module.exports = {
   listCommunityPostsSchema,
+  listCommunityRankedPostsSchema,
   communityFollowSchema,
   createCommunityPostSchema,
   communityPostParamsSchema,

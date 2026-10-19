@@ -302,6 +302,16 @@ async function getPublicUsersByIds(ids) {
   }));
 }
 
+async function getActivePublicUsersByIds(ids) {
+  if (!Array.isArray(ids) || ids.length === 0) return [];
+  const users = await userRepository.findActivePublicByIds([...new Set(ids.map(String))]);
+  return users.map((user) => ({
+    id: String(user._id),
+    name: user.name,
+    avatarUrl: user.avatar?.url ?? null,
+  }));
+}
+
 function getUserByAuthIdentity(provider, subject, options) {
   return options === undefined ? userRepository.findByAuthIdentity(provider, subject)
     : userRepository.findByAuthIdentity(provider, subject, options);
@@ -851,6 +861,7 @@ module.exports = {
   completeSocialLogin,
   getUserById,
   getPublicUsersByIds,
+  getActivePublicUsersByIds,
   getUserByAuthIdentity,
   getUserByEmail,
   createSocialUser,

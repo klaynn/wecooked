@@ -42,6 +42,26 @@ const listSavedPosts = asyncHandler(async (req, res) => {
   });
 });
 
+function listRankedPosts(feedType) {
+  return asyncHandler(async (req, res) => {
+    const { limit, cursor } = req.validated.query;
+    const result = await communityService.listRankedPosts({
+      viewerId: req.auth.userId,
+      feedType,
+      limit,
+      cursor,
+    });
+    sendSuccess(res, {
+      posts: result.items.map(toPublicCommunityPost),
+      pagination: result.pagination,
+      nextCursor: result.nextCursor,
+    });
+  });
+}
+
+const listTrendingPosts = listRankedPosts('trending');
+const listForYouPosts = listRankedPosts('for-you');
+
 const followUser = asyncHandler(async (req, res) => {
   sendSuccess(res, await communityService.followUser(req.auth.userId, req.params.userId));
 });
@@ -121,6 +141,8 @@ module.exports = {
   listPosts,
   listFollowingPosts,
   listSavedPosts,
+  listTrendingPosts,
+  listForYouPosts,
   followUser,
   unfollowUser,
   createPost,

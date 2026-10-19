@@ -244,7 +244,7 @@ test('MFA flags default off, reject truthy strings and require index rollout for
   assert.throws(() => parseEnv({ ...source, MFA_ENROLLMENT_ENABLED: 'true' }), /index rollout gate/);
 });
 
-test('shared startup verifies all21prior plus4MFA indexes with rollout; gate off reads no MFA catalogues', async (t) => {
+test('shared startup verifies all23prior plus4MFA indexes with rollout; gate off reads no MFA catalogues', async (t) => {
   const config = require('../src/config/required-indexes');
   const sets = [
     ['users/user.model', config.REQUIRED_INDEXES],
@@ -255,6 +255,7 @@ test('shared startup verifies all21prior plus4MFA indexes with rollout; gate off
     ['assistant/assistant-conversation.model', config.ASSISTANT_CONVERSATION_REQUIRED_INDEXES],
     ['assistant/assistant-message.model', config.ASSISTANT_MESSAGE_REQUIRED_INDEXES],
     ['assistant/assistant-request.model', config.ASSISTANT_REQUEST_REQUIRED_INDEXES],
+    ['community/community-feed-snapshot.model', config.COMMUNITY_FEED_SNAPSHOT_REQUIRED_INDEXES],
     ['auth/mfa-challenge.model', config.MFA_REQUIRED_INDEXES.challenge],
     ['auth/mfa-rate-limit.model', config.MFA_REQUIRED_INDEXES.rateLimit],
     ['auth/mfa-security-event.model', config.MFA_REQUIRED_INDEXES.event],
@@ -270,11 +271,11 @@ test('shared startup verifies all21prior plus4MFA indexes with rollout; gate off
   }
   const logs = [];
   await config.verifyRequiredIndexes({ mfaRolloutEnabled: true, logger: { log: (line) => logs.push(line) } });
-  assert.equal(reads.length, 12);
-  assert.match(logs[0], /verified 25 required/);
+  assert.equal(reads.length, 13);
+  assert.match(logs[0], /verified 27 required/);
   reads.length = 0;
   await config.verifyRequiredIndexes({ mfaRolloutEnabled: false, logger: { log() {} } });
-  assert.equal(reads.length, 8);
+  assert.equal(reads.length, 9);
   assert.ok(!reads.includes('mfachallenges'));
   await assert.rejects(config.verifyRequiredIndexes({ mfaRolloutEnabled: 'false' }), /explicit boolean/);
 });

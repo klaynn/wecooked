@@ -87,6 +87,11 @@ function findPublicByIds(ids) {
   return User.find({ _id: { $in: ids } }).select('_id name avatar.url');
 }
 
+function findActivePublicByIds(ids) {
+  return User.find({ _id: { $in: ids }, status: 'active', deactivatedAt: null })
+    .select('_id name avatar.url');
+}
+
 function findByEmail(email) {
   return User.findOne({ email });
 }
@@ -641,6 +646,7 @@ module.exports = {
   linkAuthIdentity,
   findById,
   findPublicByIds,
+  findActivePublicByIds,
   findByEmail,
   findByEmailWithPassword,
   findByIdWithPassword,

@@ -4,6 +4,7 @@ const { validate } = require('../../middleware/validate.middleware');
 const { authenticate } = require('../../middleware/authenticate.middleware');
 const {
   listCommunityPostsSchema,
+  listCommunityRankedPostsSchema,
   createCommunityPostSchema,
   communityPostParamsSchema,
   listCommunityCommentsSchema,
@@ -16,6 +17,8 @@ const {
 const router = Router();
 
 router.get('/posts', authenticate, validate(listCommunityPostsSchema), communityController.listPosts);
+router.get('/posts/trending', authenticate, validate(listCommunityRankedPostsSchema), communityController.listTrendingPosts);
+router.get('/posts/for-you', authenticate, validate(listCommunityRankedPostsSchema), communityController.listForYouPosts);
 router.get(
   '/posts/following',
   authenticate,

@@ -22,7 +22,8 @@
     "migrate:shopping-list-versions": "node scripts/migrate-shopping-list-versions.js",
     "migrate:notifications-v2": "node scripts/migrate-notifications-v2.js",
     "migrate:notifications-v3": "node scripts/migrate-notifications-v3.js",
-    "migrate:recipe-ranking-index": "node scripts/migrate-recipe-ranking-index.js"
+    "migrate:recipe-ranking-index": "node scripts/migrate-recipe-ranking-index.js",
+    "provision:dev-comm7-indexes": "node scripts/provision-dev-comm7-indexes.js"
   },
   "dependencies": {
     "@js-temporal/polyfill": "0.5.1",

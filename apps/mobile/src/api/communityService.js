@@ -5,6 +5,7 @@
 import { api } from './client';
 
 const LIST_PARAM_KEYS = ['page', 'limit'];
+const RANKED_PARAM_KEYS = ['limit', 'cursor'];
 const INVALID_COMMENT_RESPONSE = 'Invalid Community comment response.';
 const INVALID_FEED_RESPONSE = 'Invalid Community feed response.';
 const INVALID_FOLLOW_RESPONSE = 'Invalid Community follow response.';
@@ -127,6 +128,32 @@ function listPostsAt(path, params) {
     }
     return data;
   });
+}
+
+function listRankedPostsAt(path, params = {}) {
+  const query = {};
+  for (const key of RANKED_PARAM_KEYS) {
+    const value = params[key];
+    if (value !== undefined && value !== null && value !== '') query[key] = value;
+  }
+  return api.get(path, { query }).then((data) => {
+    if (!hasExactKeys(data, ['posts', 'pagination', 'nextCursor'])
+      || !Array.isArray(data.posts)
+      || !data.posts.every(isPublicPost)
+      || !isFeedPagination(data.pagination, data.posts.length)
+      || !(data.nextCursor === null || isNonEmptyString(data.nextCursor))) {
+      throw new Error(INVALID_FEED_RESPONSE);
+    }
+    return data;
+  });
+}
+
+export function listTrendingCommunityPosts(params = {}) {
+  return listRankedPostsAt('/community/posts/trending', params);
+}
+
+export function listForYouCommunityPosts(params = {}) {
+  return listRankedPostsAt('/community/posts/for-you', params);
 }
 
 export function listCommunityPosts(params = {}) {

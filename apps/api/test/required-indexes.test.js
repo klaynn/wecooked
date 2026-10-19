@@ -77,7 +77,7 @@ for (const [option, moduleName, collectionName, catalogue] of ai2Catalogues) {
   });
 }
 
-test('production startup verifies all 21 indexes, including all three AI2 collections', async (t) => {
+test('production startup verifies all 23 indexes, including COMM7 and all three AI2 collections', async (t) => {
   const config = require('../src/config/required-indexes');
   const modelSets = [
     ['users/user.model', config.REQUIRED_INDEXES],
@@ -88,6 +88,7 @@ test('production startup verifies all 21 indexes, including all three AI2 collec
     ['assistant/assistant-conversation.model', config.ASSISTANT_CONVERSATION_REQUIRED_INDEXES],
     ['assistant/assistant-message.model', config.ASSISTANT_MESSAGE_REQUIRED_INDEXES],
     ['assistant/assistant-request.model', config.ASSISTANT_REQUEST_REQUIRED_INDEXES],
+    ['community/community-feed-snapshot.model', config.COMMUNITY_FEED_SNAPSHOT_REQUIRED_INDEXES],
   ];
   const reads = [];
   for (const [moduleName, specs] of modelSets) {
@@ -105,7 +106,7 @@ test('production startup verifies all 21 indexes, including all three AI2 collec
   const lines = [];
   await verifyRequiredIndexes({ logger: { log: (line) => lines.push(line) } });
   assert.deepEqual(reads, modelSets.map(([moduleName]) => moduleName));
-  assert.deepEqual(lines, ['[database] verified 21 required index(es) across security-critical collections']);
+  assert.deepEqual(lines, ['[database] verified 23 required index(es) across required collections']);
 });
 
 test('all 14 NOTIF3 indexes reject hidden/non-simple drift and accept effective simple collation', async () => {
@@ -458,6 +459,6 @@ test('startup registration verifies both ModeratorApplication indexes read-only'
   assert.equal(MODERATOR_APPLICATION_REQUIRED_INDEXES.length, 2);
   assert.deepEqual(writes, []);
   assert.deepEqual(lines, [
-    '[database] verified 3 required index(es) across security-critical collections',
+    '[database] verified 3 required index(es) across required collections',
   ]);
 });

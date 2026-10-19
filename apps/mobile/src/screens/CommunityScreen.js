@@ -27,7 +27,9 @@ import {
   listCommunityComments,
   listFollowingCommunityPosts,
   listCommunityPosts,
+  listForYouCommunityPosts,
   listSavedCommunityPosts,
+  listTrendingCommunityPosts,
   setCommunityAuthorFollowed,
   setCommunityPostBookmarked,
   setCommunityPostLiked,
@@ -43,9 +45,13 @@ const MAX_COMMENT_LENGTH = 1000;
 const FEED_ALL = 'all';
 const FEED_FOLLOWING = 'following';
 const FEED_SAVED = 'saved';
+const FEED_TRENDING = 'trending';
+const FEED_FOR_YOU = 'for-you';
 const FEED_TABS = [
   { mode: FEED_ALL, label: 'All', icon: 'grid-outline' },
+  { mode: FEED_FOR_YOU, label: 'For You', icon: 'sparkles-outline' },
   { mode: FEED_FOLLOWING, label: 'Following', icon: 'people-outline' },
+  { mode: FEED_TRENDING, label: 'Trending', icon: 'trending-up-outline' },
   { mode: FEED_SAVED, label: 'Saved', icon: 'bookmark-outline' },
 ];
 
@@ -70,10 +76,16 @@ function appendUnique(existing, incoming) {
 }
 
 function readFeed(mode, params) {
+  if (mode === FEED_TRENDING) return listTrendingCommunityPosts(params);
+  if (mode === FEED_FOR_YOU) return listForYouCommunityPosts(params);
   if (mode === FEED_SAVED) return listSavedCommunityPosts(params);
   return mode === FEED_FOLLOWING
     ? listFollowingCommunityPosts(params)
     : listCommunityPosts(params);
+}
+
+function isRankedFeed(mode) {
+  return mode === FEED_TRENDING || mode === FEED_FOR_YOU;
 }
 
 export default function CommunityScreen({ navigation }) {
@@ -89,6 +101,7 @@ export default function CommunityScreen({ navigation }) {
   const [posting, setPosting] = useState(false);
   const [posts, setPosts] = useState([]);
   const [pagination, setPagination] = useState(null);
+  const [nextRankedCursor, setNextRankedCursor] = useState(null);
   const [feedStatus, setFeedStatus] = useState('loading');
   const [feedError, setFeedError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -178,6 +191,7 @@ export default function CommunityScreen({ navigation }) {
     feedGenerationRef.current += 1;
     feedModeRef.current = FEED_ALL;
     setFeedMode(FEED_ALL);
+    setNextRankedCursor(null);
     setCaption('');
     setSelectedRecipe(null);
     setPosting(false);
@@ -189,6 +203,7 @@ export default function CommunityScreen({ navigation }) {
   useEffect(() => {
     setPosts([]);
     setPagination(null);
+    setNextRankedCursor(null);
     setFeedError('');
     setRefreshing(false);
     setLoadingMore(false);
@@ -216,6 +231,7 @@ export default function CommunityScreen({ navigation }) {
           }
           setPosts(result.posts);
           setPagination(result.pagination);
+          setNextRankedCursor(result.nextCursor ?? null);
           setFeedStatus('ready');
           feedOperationRef.current = null;
         } catch (error) {
@@ -289,6 +305,7 @@ export default function CommunityScreen({ navigation }) {
         || feedModeRef.current !== requestMode) return;
       setPosts(result.posts);
       setPagination(result.pagination);
+      setNextRankedCursor(result.nextCursor ?? null);
       setFeedError('');
       setFeedStatus('ready');
     } catch (error) {
@@ -309,7 +326,9 @@ export default function CommunityScreen({ navigation }) {
   };
 
   const loadMorePosts = async () => {
-    if (!ownerId || feedOperationRef.current || feedStatus !== 'ready' || !pagination || pagination.page >= pagination.totalPages) return;
+    if (!ownerId || feedOperationRef.current || feedStatus !== 'ready' || !pagination
+      || pagination.page >= pagination.totalPages
+      || (isRankedFeed(feedMode) && !nextRankedCursor)) return;
     const requestOwner = ownerId;
     const generation = feedGenerationRef.current;
     const screenGeneration = mountedGenerationRef.current;
@@ -319,19 +338,34 @@ export default function CommunityScreen({ navigation }) {
     feedOperationRef.current = operation;
     setLoadingMore(true);
     try {
-      const result = await readFeed(requestMode, { page: pagination.page + 1, limit: PAGE_SIZE });
+      const result = await readFeed(requestMode, isRankedFeed(requestMode)
+        ? { cursor: nextRankedCursor, limit: PAGE_SIZE }
+        : { page: pagination.page + 1, limit: PAGE_SIZE });
       if (operation !== feedOperationRef.current || generation !== feedGenerationRef.current
         || screenGeneration !== mountedGenerationRef.current || ownerRef.current !== requestOwner
         || mutationVersion !== feedMutationVersionRef.current
         || feedModeRef.current !== requestMode) return;
-      setPosts((current) => appendUnique(current, result.posts));
+      setPosts((current) => isRankedFeed(requestMode)
+        ? [...current, ...result.posts]
+        : appendUnique(current, result.posts));
       setPagination(result.pagination);
+      setNextRankedCursor(result.nextCursor ?? null);
     } catch (error) {
       if (operation === feedOperationRef.current && generation === feedGenerationRef.current
         && screenGeneration === mountedGenerationRef.current && ownerRef.current === requestOwner
         && mutationVersion === feedMutationVersionRef.current
         && feedModeRef.current === requestMode) {
-        notify('Couldn’t load more posts', getCommunityErrorMessage(error));
+        if (error?.code === 'COMMUNITY_FEED_SNAPSHOT_EXPIRED') {
+          setPosts([]);
+          setPagination(null);
+          setNextRankedCursor(null);
+          setFeedStatus('loading');
+          setLoadingMore(false);
+          feedOperationRef.current = null;
+          setFeedReloadKey((key) => key + 1);
+        } else {
+          notify('Could not load more posts', getCommunityErrorMessage(error));
+        }
       }
     } finally {
       if (operation === feedOperationRef.current && generation === feedGenerationRef.current
@@ -438,6 +472,7 @@ export default function CommunityScreen({ navigation }) {
     clearCommentPanel();
     setPosts([]);
     setPagination(null);
+    setNextRankedCursor(null);
     setFeedError('');
     setFeedStatus('loading');
     setRefreshing(false);
@@ -730,7 +765,7 @@ export default function CommunityScreen({ navigation }) {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshFeed} accessibilityLabel="Refresh Community" />}
       >
-        <View style={styles.modeRow} accessibilityRole="tablist">
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.modeRow} accessibilityRole="tablist">
           {FEED_TABS.map(({ mode, label, icon }) => (
             <Pressable
               key={mode}
@@ -746,7 +781,7 @@ export default function CommunityScreen({ navigation }) {
               </View>
             </Pressable>
           ))}
-        </View>
+        </ScrollView>
 
         <View style={styles.composeCard}>
           <View style={styles.composeHeader}>

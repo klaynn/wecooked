@@ -330,14 +330,20 @@ describe('Community M10A real integration', () => {
     expect(SCREEN.slice(submitStart, likeStart).match(/setPosts/g)).toHaveLength(1);
     expect(SCREEN.slice(likeStart, deleteStart).match(/setPosts/g).length).toBeGreaterThanOrEqual(1);
     expect(SCREEN.slice(deleteStart, SCREEN.indexOf('const replacePostCommentCount')).match(/setPosts/g)).toHaveLength(1);
-    expect(SCREEN.slice(loadMoreStart, recipeMoreStart).match(/setPosts/g)).toHaveLength(1);
-    expect(SCREEN.slice(loadMoreStart, recipeMoreStart)).toMatch(/Couldn’t load more posts/);
+    expect(SCREEN.slice(loadMoreStart, recipeMoreStart).match(/setPosts/g).length).toBeGreaterThanOrEqual(1);
+    expect(SCREEN.slice(loadMoreStart, recipeMoreStart)).toMatch(/notify\('Could not load more posts'/);
   });
 
-  it('preserves All/Following with pessimistic token-owned guarded follow state', () => {
-    expect(SCREEN).toMatch(/const FEED_TABS = \[\s*\{ mode: FEED_ALL, label: 'All', icon: 'grid-outline' \},\s*\{ mode: FEED_FOLLOWING, label: 'Following', icon: 'people-outline' \},\s*\{ mode: FEED_SAVED, label: 'Saved', icon: 'bookmark-outline' \},\s*\];/);
+  it('preserves all Community modes and adds server-ranked Trending and For You', () => {
+    expect(SCREEN).toMatch(/const FEED_TABS = \[[\s\S]*mode: FEED_ALL, label: 'All'[\s\S]*mode: FEED_FOR_YOU, label: 'For You'[\s\S]*mode: FEED_FOLLOWING, label: 'Following'[\s\S]*mode: FEED_TRENDING, label: 'Trending'[\s\S]*mode: FEED_SAVED, label: 'Saved'[\s\S]*\];/);
     expect(SCREEN).toMatch(/FEED_TABS\.map\(\(\{ mode, label, icon \}\) =>/);
-    expect(SCREEN).not.toMatch(/Trending|For You/);
+    expect(SCREEN).toMatch(/listTrendingCommunityPosts/);
+    expect(SCREEN).toMatch(/listForYouCommunityPosts/);
+    expect(SCREEN).toMatch(/function isRankedFeed\(/);
+    expect(SCREEN).toMatch(/\{ cursor: nextRankedCursor, limit: PAGE_SIZE \}/);
+    expect(SCREEN).toMatch(/isRankedFeed\(requestMode\)\s*\?\s*\[\.\.\.current, \.\.\.result\.posts\]/);
+    expect(SCREEN).toMatch(/COMMUNITY_FEED_SNAPSHOT_EXPIRED/);
+    expect(SCREEN).toMatch(/setFeedReloadKey\(\(key\) => key \+ 1\)/);
     expect(SCREEN).toMatch(/pendingFollowsRef = useRef\(new Map\(\)\)/);
     expect(SCREEN).toMatch(/pendingFollowsRef\.current\.has\(authorId\)/);
     expect(SCREEN).toMatch(/await setCommunityAuthorFollowed/);

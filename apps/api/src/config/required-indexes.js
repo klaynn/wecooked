@@ -10,6 +10,7 @@ const Session = require('../modules/sessions/session.model');
 const MfaChallenge = require('../modules/auth/mfa-challenge.model');
 const MfaRateLimitBucket = require('../modules/auth/mfa-rate-limit.model');
 const MfaSecurityEvent = require('../modules/auth/mfa-security-event.model');
+const CommunityFeedSnapshot = require('../modules/community/community-feed-snapshot.model');
 
 const MFA_REQUIRED_INDEXES = Object.freeze({
   challenge: Object.freeze([Object.freeze({ name: 'mfa_challenge_expiry_ttl', key: Object.freeze([Object.freeze(['expiresAt', 1])]),
@@ -50,9 +51,19 @@ const ASSISTANT_REQUEST_REQUIRED_INDEXES = Object.freeze([
     unique: false, partialFilterExpression: null, expireAfterSeconds: 0 }),
 ]);
 
+const COMMUNITY_FEED_SNAPSHOT_REQUIRED_INDEXES = Object.freeze([
+  Object.freeze({ name: 'expiresAt_1',
+    key: Object.freeze([Object.freeze(['expiresAt', 1])]),
+    unique: false, partialFilterExpression: null, expireAfterSeconds: 0 }),
+  Object.freeze({ name: 'viewerId_1_feedType_1_createdAt_-1__id_-1',
+    key: Object.freeze([Object.freeze(['viewerId', 1]), Object.freeze(['feedType', 1]),
+      Object.freeze(['createdAt', -1]), Object.freeze(['_id', -1])]),
+    unique: false, partialFilterExpression: null, expireAfterSeconds: null }),
+]);
+
 /**
- * Read-only startup verification of the security-relevant database indexes the
- * API refuses to run without.
+ * Read-only startup verification of required database indexes the API refuses
+ * to run without.
  *
  * Scope of the guarantee, stated precisely: THIS MODULE never creates, drops,
  * repairs, or rebuilds required indexes. It only reads the live index
@@ -256,6 +267,11 @@ function describeKey(key) {
 }
 
 function indexVerificationError(collectionName, name, reason) {
+  if (collectionName === CommunityFeedSnapshot.collection.collectionName) {
+    return new Error(`Required COMM7 index "${name}" on collection "${collectionName}" ${reason}. ` +
+      'Provision the frozen Community ranked-feed indexes through a separately approved isolated database operation. ' +
+      'This verifier never creates, repairs, or drops indexes.');
+  }
   if ([MfaChallenge, MfaRateLimitBucket, MfaSecurityEvent, Session]
     .some((model) => model.collection.collectionName === collectionName)) {
     return new Error(`Required SEC2 index "${name}" on collection "${collectionName}" ${reason}. ` +
@@ -449,6 +465,8 @@ async function verifyRequiredIndexes(options = {}) {
       (Object.hasOwn(options, 'collection') ? null : AssistantRequest.collection),
     ASSISTANT_REQUEST_REQUIRED_INDEXES],
   ];
+  const communityFeedSnapshotCollection = options.communityFeedSnapshotCollection
+    ?? (Object.hasOwn(options, 'collection') ? null : CommunityFeedSnapshot.collection);
 
   let verified = await verifyCollectionIndexes(collection, REQUIRED_INDEXES);
   if (moderatorApplicationCollection) {
@@ -475,9 +493,14 @@ async function verifyRequiredIndexes(options = {}) {
   for (const [assistantCollection, indexes] of assistantCollections) {
     if (assistantCollection) verified += await verifyCollectionIndexes(assistantCollection, indexes);
   }
+  if (communityFeedSnapshotCollection) {
+    verified += await verifyCollectionIndexes(
+      communityFeedSnapshotCollection, COMMUNITY_FEED_SNAPSHOT_REQUIRED_INDEXES
+    );
+  }
 
   // This gate adds index requirements only; it must never control factor
-  // enforcement. Existing 21 requirements run regardless of SEC2 rollout.
+  // enforcement. The base requirements run regardless of SEC2 rollout.
   if (options.mfaRolloutEnabled === true) {
     for (const [mfaCollection, indexes] of [
       [options.mfaChallengeCollection ?? MfaChallenge.collection, MFA_REQUIRED_INDEXES.challenge],
@@ -489,8 +512,9 @@ async function verifyRequiredIndexes(options = {}) {
 
   logger.log(
     moderatorApplicationCollection || notificationCollection || pushInstallationCollection || notificationDeliveryCollection
-      || assistantCollections.some(([assistantCollection]) => assistantCollection) || options.mfaRolloutEnabled === true
-      ? `[database] verified ${verified} required index(es) across security-critical collections`
+      || assistantCollections.some(([assistantCollection]) => assistantCollection) || communityFeedSnapshotCollection
+      || options.mfaRolloutEnabled === true
+      ? `[database] verified ${verified} required index(es) across required collections`
       : `[database] verified ${verified} required index(es) on "${collection.collectionName}"`
   );
 }
@@ -506,6 +530,7 @@ module.exports = {
   ASSISTANT_CONVERSATION_REQUIRED_INDEXES,
   ASSISTANT_MESSAGE_REQUIRED_INDEXES,
   ASSISTANT_REQUEST_REQUIRED_INDEXES,
+  COMMUNITY_FEED_SNAPSHOT_REQUIRED_INDEXES,
   MFA_REQUIRED_INDEXES,
   verifyCollectionIndexes,
   verifyRequiredIndexes,
