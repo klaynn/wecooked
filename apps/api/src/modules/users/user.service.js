@@ -103,6 +103,38 @@ async function runPrivilegedAuditTransaction({ actorUserId, actorSessionId, capa
   }
 }
 
+// Adds a signed audit row to a transaction owned by the caller. This helper
+// deliberately does not start, commit, abort, or end the supplied session.
+function buildPrivilegedAuditRow(event, operation = event?.eventType) {
+  try {
+    return auditService.buildV2(event);
+  } catch {
+    auditService.signal('AUDIT_WRITE_FAILED', operation);
+    throw auditUnavailable();
+  }
+}
+
+async function runPrivilegedAuditInSession({ session, actorUserId, actorSessionId, capability,
+  event, row: preparedRow, operation = event?.eventType, mutate }) {
+  if (!session) throw new TypeError('A caller-owned Mongo session is required.');
+  const row = preparedRow || buildPrivilegedAuditRow(event, operation);
+
+  const actor = await userRepository.findPrivilegedActor(
+    actorUserId, actorSessionId, capability, session
+  );
+  const outcome = await mutate(session, actor);
+  if (outcome?.winner) {
+    if (!row) throw new TypeError('Required audit event missing.');
+    try {
+      await auditLogRepository.create(row, session);
+    } catch {
+      auditService.signal('AUDIT_WRITE_FAILED', operation);
+      throw auditUnavailable();
+    }
+  }
+  return outcome;
+}
+
 // Fixed list-sort map. Every entry carries `_id` as a final tiebreaker so
 // pagination is deterministic even when the primary key (createdAt / name) is
 // equal across documents — otherwise a row could repeat on one page and be
@@ -826,6 +858,8 @@ module.exports = {
   listUsers,
   adminUpdateUser,
   runPrivilegedAuditTransaction,
+  buildPrivilegedAuditRow,
+  runPrivilegedAuditInSession,
   updateOwnProfile,
   persistAvatarIfCurrent,
   changePassword,

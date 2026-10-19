@@ -1,8 +1,21 @@
 const substitutionRepository = require('./substitution.repository');
+const mongoose = require('mongoose');
+const userService = require('../users/user.service');
 const ingredientService = require('../ingredients/ingredient.service');
 const { AppError } = require('../../shared/errors/app-error');
 
 const DUPLICATE_KEY_ERROR_CODE = 11000;
+
+function runSubstitutionAuditMutation({ actorId, actorSessionId, eventType, substitutionId, mutate }) {
+  return userService.runPrivilegedAuditTransaction({
+    actorUserId: actorId, actorSessionId, capability: 'catalog.write',
+    operation: 'CATALOG_SUBSTITUTION_WRITE',
+    event: { eventType, actorKind: 'verified_user', actorUserId: actorId,
+      actorRole: 'moderator', actorSessionId, targetType: 'substitution',
+      targetId: substitutionId, outcome: 'success', reasonCode: null, metadata: {} },
+    mutate,
+  });
+}
 
 const SORT_MAP = {
   newest: { createdAt: -1 },
@@ -85,7 +98,7 @@ function isUsableForNonAdmin(substitution) {
   return Boolean(substitution.isActive && source?.isActive && substitute?.isActive);
 }
 
-async function createSubstitution({ sourceIngredientId, substituteIngredientId, ratio, contexts = [], notes }) {
+async function createSubstitution({ sourceIngredientId, substituteIngredientId, ratio, contexts = [], notes }, { actorId, actorSessionId } = {}) {
   if (String(sourceIngredientId) === String(substituteIngredientId)) {
     throw sameIngredientError();
   }
@@ -94,13 +107,20 @@ async function createSubstitution({ sourceIngredientId, substituteIngredientId, 
   await assertActiveIngredient(substituteIngredientId, 'Substitute');
 
   try {
-    return await substitutionRepository.createSubstitution({
+    const substitutionId = new mongoose.Types.ObjectId();
+    const data = {
+      _id: substitutionId,
       sourceIngredientId,
       substituteIngredientId,
       ratio,
       contexts: normalizeContexts(contexts),
       notes,
+    };
+    const outcome = await runSubstitutionAuditMutation({
+      actorId, actorSessionId, eventType: 'catalog.substitution.created', substitutionId,
+      mutate: async (session) => ({ winner: true, substitution: await substitutionRepository.createSubstitution(data, { session }) }),
     });
+    return outcome.substitution;
   } catch (err) {
     if (err && err.code === DUPLICATE_KEY_ERROR_CODE) {
       throw duplicatePairError();
@@ -165,7 +185,7 @@ async function listSubstitutions({
   return { items, total, page, limit };
 }
 
-async function updateSubstitution(id, patch) {
+async function updateSubstitution(id, patch, { actorId, actorSessionId } = {}) {
   const existing = await substitutionRepository.findRawById(id);
   if (!existing) {
     throw notFoundError();
@@ -197,11 +217,18 @@ async function updateSubstitution(id, patch) {
   if (patch.isActive !== undefined) update.$set.isActive = patch.isActive;
 
   try {
-    const updated = await substitutionRepository.updateById(id, update);
-    if (!updated) {
-      throw notFoundError();
-    }
-    return updated;
+    const eventType = reactivating ? 'catalog.substitution.restored'
+      : patch.isActive === false && existing.isActive ? 'catalog.substitution.archived'
+        : 'catalog.substitution.updated';
+    const outcome = await runSubstitutionAuditMutation({
+      actorId, actorSessionId, eventType, substitutionId: existing._id,
+      mutate: async (session) => {
+        const updated = await substitutionRepository.updateById(id, update, { session });
+        if (!updated) throw notFoundError();
+        return { winner: true, substitution: updated };
+      },
+    });
+    return outcome.substitution;
   } catch (err) {
     if (err && err.code === DUPLICATE_KEY_ERROR_CODE) {
       throw duplicatePairError();
@@ -210,8 +237,19 @@ async function updateSubstitution(id, patch) {
   }
 }
 
-async function archiveSubstitution(id) {
-  const archived = await substitutionRepository.archiveById(id);
+async function archiveSubstitution(id, { actorId, actorSessionId } = {}) {
+  const existing = await substitutionRepository.findRawById(id);
+  if (!existing) throw notFoundError();
+  if (!existing.isActive) return substitutionRepository.findByIdWithIngredients(id);
+  const outcome = await runSubstitutionAuditMutation({
+    actorId, actorSessionId, eventType: 'catalog.substitution.archived', substitutionId: existing._id,
+    mutate: async (session) => {
+      const archived = await substitutionRepository.archiveById(id, { session });
+      if (!archived) throw notFoundError();
+      return { winner: true, substitution: archived };
+    },
+  });
+  const archived = outcome.substitution;
   if (!archived) {
     throw notFoundError();
   }

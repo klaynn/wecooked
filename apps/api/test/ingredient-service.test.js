@@ -14,7 +14,12 @@ const recipeRepository = require('../src/modules/recipes/recipe.repository');
 const substitutionRepository = require('../src/modules/substitutions/substitution.repository');
 const recipeImageService = require('../src/modules/uploads/recipe-image.service');
 const ingredientService = require('../src/modules/ingredients/ingredient.service');
+const userService = require('../src/modules/users/user.service');
 const { AppError } = require('../src/shared/errors/app-error');
+
+test.beforeEach((t) => {
+  t.mock.method(userService, 'runPrivilegedAuditTransaction', async ({ mutate }) => mutate({}));
+});
 
 function mockDependencies(t, { recipe = false, substitution = false } = {}) {
   t.mock.method(recipeRepository, 'hasActiveConsumerRecipeUsingIngredient', async () => recipe);
@@ -311,6 +316,7 @@ test('updateIngredient recomputes normalizedName when name changes', async (t) =
 });
 
 test('updateIngredient only sets fields present in the patch', async (t) => {
+  t.mock.method(ingredientRepository, 'findById', async (id) => ({ _id: id, isActive: false }));
   let capturedUpdate;
   t.mock.method(ingredientRepository, 'updateById', async (id, update) => {
     capturedUpdate = update;
@@ -604,14 +610,14 @@ test('updateIngredient applies one complete active-to-inactive PATCH after both 
         isActive: false,
       },
     },
-    options: { runValidators: true },
+    options: { runValidators: true, session: {} },
   });
   assert.equal(ingredient.name, 'Updated Name');
   assert.equal(ingredient.isActive, false);
 });
 
 test('updateIngredient reevaluates dependencies when an inactive observation loses to concurrent reactivation', async (t) => {
-  const observedStates = [false, true];
+  const observedStates = [false, false, true];
   t.mock.method(ingredientRepository, 'findById', async (id) => ({
     _id: id,
     isActive: observedStates.shift(),
@@ -714,7 +720,7 @@ test('updateIngredient returns a controlled conflict after bounded conditional-w
   );
 
   assert.equal(conditionalWrites, 2);
-  assert.equal(reads, 3);
+  assert.equal(reads, 4);
 });
 
 test('resolveIngredients uses only the read-only active catalog projection and performs no mutation', async (t) => {

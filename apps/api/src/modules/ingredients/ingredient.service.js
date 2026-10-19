@@ -1,4 +1,6 @@
 const ingredientRepository = require('./ingredient.repository');
+const mongoose = require('mongoose');
+const userService = require('../users/user.service');
 const { assertIngredientCanDeactivate } = require('./ingredient-dependency.guard');
 const { AppError } = require('../../shared/errors/app-error');
 const { resolveIngredientLines } = require('./ingredient-resolution');
@@ -6,6 +8,17 @@ const { classifyProposedIngredientAliasWarnings } = require('./ingredient-alias-
 
 const DUPLICATE_KEY_ERROR_CODE = 11000;
 const MAX_DEACTIVATION_WRITE_ATTEMPTS = 2;
+
+function runIngredientAuditMutation({ actorId, actorSessionId, eventType, ingredientId, mutate }) {
+  return userService.runPrivilegedAuditTransaction({
+    actorUserId: actorId, actorSessionId, capability: 'catalog.write',
+    operation: 'CATALOG_INGREDIENT_WRITE',
+    event: { eventType, actorKind: 'verified_user', actorUserId: actorId,
+      actorRole: 'moderator', actorSessionId, targetType: 'ingredient',
+      targetId: ingredientId, outcome: 'success', reasonCode: null, metadata: {} },
+    mutate,
+  });
+}
 
 const SORT_MAP = {
   nameAsc: { name: 1 },
@@ -69,17 +82,24 @@ function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-async function createIngredient({ name, aliases = [], category, allergenTags = [] }) {
+async function createIngredient({ name, aliases = [], category, allergenTags = [] }, { actorId, actorSessionId } = {}) {
   const trimmedName = name.trim();
 
   try {
-    return await ingredientRepository.createIngredient({
+    const ingredientId = new mongoose.Types.ObjectId();
+    const data = {
+      _id: ingredientId,
       name: trimmedName,
       normalizedName: normalizeName(trimmedName),
       aliases: normalizeAliases(aliases),
       category,
       allergenTags: normalizeAllergenTags(allergenTags),
+    };
+    const outcome = await runIngredientAuditMutation({
+      actorId, actorSessionId, eventType: 'catalog.ingredient.created', ingredientId,
+      mutate: async (session) => ({ winner: true, ingredient: await ingredientRepository.createIngredient(data, { session }) }),
     });
+    return outcome.ingredient;
   } catch (err) {
     if (err && err.code === DUPLICATE_KEY_ERROR_CODE) {
       throw duplicateNameError();
@@ -151,7 +171,7 @@ async function findAliasCollisions({ name, aliases, ingredientId }) {
   }, catalog);
 }
 
-async function applyInactiveUpdate(id, update, { runValidators = true } = {}) {
+async function applyInactiveUpdate(id, update, { runValidators = true, session, returnOutcome = false } = {}) {
   let existing = await ingredientRepository.findById(id);
   if (!existing) {
     throw notFoundError();
@@ -162,15 +182,14 @@ async function applyInactiveUpdate(id, update, { runValidators = true } = {}) {
     if (expectedIsActive) {
       await assertIngredientCanDeactivate(id);
     }
-
     const updated = await ingredientRepository.updateByIdIfActiveState(
       id,
       expectedIsActive,
       update,
-      { runValidators }
+      { runValidators, session }
     );
     if (updated) {
-      return updated;
+      return returnOutcome ? { ingredient: updated, changed: expectedIsActive } : updated;
     }
 
     existing = await ingredientRepository.findById(id);
@@ -182,7 +201,9 @@ async function applyInactiveUpdate(id, update, { runValidators = true } = {}) {
   throw editConflictError();
 }
 
-async function updateIngredient(id, patch) {
+async function updateIngredient(id, patch, { actorId, actorSessionId } = {}) {
+  const existing = patch.isActive === undefined ? null : await ingredientRepository.findById(id);
+  if (patch.isActive !== undefined && !existing) throw notFoundError();
   const update = {};
   if (patch.name !== undefined) {
     const trimmedName = patch.name.trim();
@@ -203,13 +224,21 @@ async function updateIngredient(id, patch) {
   }
 
   try {
-    const updated = patch.isActive === false
-      ? await applyInactiveUpdate(id, { $set: update })
-      : await ingredientRepository.updateById(id, { $set: update });
-    if (!updated) {
-      throw notFoundError();
-    }
-    return updated;
+    const eventType = patch.isActive === true && !existing?.isActive
+      ? 'catalog.ingredient.restored'
+      : patch.isActive === false && existing?.isActive
+        ? 'catalog.ingredient.archived' : 'catalog.ingredient.updated';
+    const outcome = await runIngredientAuditMutation({
+      actorId, actorSessionId, eventType, ingredientId: existing?._id || id,
+      mutate: async (session) => {
+        const updated = patch.isActive === false
+          ? await applyInactiveUpdate(id, { $set: update }, { session })
+          : await ingredientRepository.updateById(id, { $set: update }, { session });
+        if (!updated) throw notFoundError();
+        return { winner: true, ingredient: updated };
+      },
+    });
+    return outcome.ingredient;
   } catch (err) {
     if (err && err.code === DUPLICATE_KEY_ERROR_CODE) {
       throw duplicateNameError();
@@ -218,12 +247,17 @@ async function updateIngredient(id, patch) {
   }
 }
 
-async function archiveIngredient(id) {
-  return applyInactiveUpdate(
-    id,
-    { $set: { isActive: false } },
-    { runValidators: false }
-  );
+async function archiveIngredient(id, { actorId, actorSessionId } = {}) {
+  const outcome = await runIngredientAuditMutation({
+    actorId, actorSessionId, eventType: 'catalog.ingredient.archived', ingredientId: id,
+    mutate: async (session) => {
+      const result = await applyInactiveUpdate(
+        id, { $set: { isActive: false } }, { runValidators: false, session, returnOutcome: true }
+      );
+      return { winner: result.changed, ingredient: result.ingredient };
+    },
+  });
+  return outcome.ingredient;
 }
 
 module.exports = {

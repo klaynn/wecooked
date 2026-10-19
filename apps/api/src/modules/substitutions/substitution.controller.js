@@ -41,19 +41,19 @@ const getSubstitution = asyncHandler(async (req, res) => {
 });
 
 const createSubstitution = asyncHandler(async (req, res) => {
-  const substitution = await substitutionService.createSubstitution(req.body);
+  const substitution = await substitutionService.createSubstitution(req.body, { actorId: req.auth.userId, actorSessionId: req.auth.sessionId });
   sendSuccess(res, { substitution: toPublicSubstitution(substitution) }, 201);
 });
 
 const updateSubstitution = asyncHandler(async (req, res) => {
   const { substitutionId } = req.params;
-  const substitution = await substitutionService.updateSubstitution(substitutionId, req.body);
+  const substitution = await substitutionService.updateSubstitution(substitutionId, req.body, { actorId: req.auth.userId, actorSessionId: req.auth.sessionId });
   sendSuccess(res, { substitution: toPublicSubstitution(substitution) });
 });
 
 const archiveSubstitution = asyncHandler(async (req, res) => {
   const { substitutionId } = req.params;
-  const substitution = await substitutionService.archiveSubstitution(substitutionId);
+  const substitution = await substitutionService.archiveSubstitution(substitutionId, { actorId: req.auth.userId, actorSessionId: req.auth.sessionId });
   sendSuccess(res, { substitution: toPublicSubstitution(substitution) });
 });
 

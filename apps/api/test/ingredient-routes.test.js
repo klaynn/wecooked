@@ -1,23 +1,42 @@
 process.env.NODE_ENV = 'test';
 process.env.PORT = '4022';
-process.env.MONGODB_URI = 'mongodb://127.0.0.1:27017/wecooked_test';
+// Route tests stay offline unless the guarded S3 replica-set target is explicitly enabled.
+const S3_PHYSICAL = process.env.STAFF_AUDIT1_S3_MONGO_QA === '1';
+process.env.MONGODB_URI = S3_PHYSICAL
+  ? require('./helpers/staff-audit1-s3-mongo-target').isolatedTarget()
+  : 'mongodb://127.0.0.1:27017/wecooked_test';
 process.env.CORS_ORIGINS = 'http://localhost:5173';
 process.env.JWT_ACCESS_SECRET = 'test-suite-access-secret-at-least-32-chars-long';
 process.env.BCRYPT_ROUNDS = '10';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const mongoose = require('mongoose');
 const request = require('supertest');
 
 const { createApp } = require('../src/app');
 const userRepository = require('../src/modules/users/user.repository');
 const sessionRepository = require('../src/modules/sessions/session.repository');
 const ingredientRepository = require('../src/modules/ingredients/ingredient.repository');
+const Ingredient = require('../src/modules/ingredients/ingredient.model');
+const userService = require('../src/modules/users/user.service');
 const recipeRepository = require('../src/modules/recipes/recipe.repository');
 const substitutionRepository = require('../src/modules/substitutions/substitution.repository');
 const { signAccessToken } = require('../src/shared/security/access-token');
 
 const app = createApp();
+
+test.before(async () => {
+  if (S3_PHYSICAL) await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+});
+
+test.after(async () => {
+  if (mongoose.connection.readyState === 1) await mongoose.disconnect();
+});
+
+test.beforeEach((t) => {
+  t.mock.method(userService, 'runPrivilegedAuditTransaction', async ({ mutate }) => mutate({}));
+});
 
 const MODERATOR_ID = '507f1f77bcf86cd799439001';
 const MODERATOR_SESSION_ID = '507f1f77bcf86cd799439002';
@@ -476,7 +495,12 @@ test('PATCH /api/v1/ingredients/:id rejects retired Other before persistence', a
   assert.equal(updateCalled, false);
 });
 
-test('PATCH /api/v1/ingredients/:id keeps isActive=true reactivation supported for a moderator', async (t) => {
+test('PATCH /api/v1/ingredients/:id keeps isActive=true reactivation supported for a moderator',
+  { skip: !S3_PHYSICAL && 'requires the guarded S3 replica-set target' }, async (t) => {
+  const reactivationId = new mongoose.Types.ObjectId(INGREDIENT_ID);
+  await Ingredient.create({ _id: reactivationId, name: 'S3 Reactivation Fixture',
+    normalizedName: 's3 reactivation fixture', category: 'pantry', isActive: false });
+  t.after(() => Ingredient.deleteOne({ _id: reactivationId }));
   mockAuth(t, { id: MODERATOR_ID, role: 'moderator', sessionId: MODERATOR_SESSION_ID });
   t.mock.method(ingredientRepository, 'updateById', async (id, update) =>
     fakeIngredientDoc({ _id: id, isActive: update.$set.isActive })

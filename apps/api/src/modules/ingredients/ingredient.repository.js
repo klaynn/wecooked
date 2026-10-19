@@ -1,22 +1,22 @@
 const Ingredient = require('./ingredient.model');
 
-function createIngredient(data) {
-  return Ingredient.create(data);
+function createIngredient(data, { session } = {}) {
+  return session ? Ingredient.create([data], { session }).then((rows) => rows[0]) : Ingredient.create(data);
 }
 
 function findById(id) {
   return Ingredient.findById(id);
 }
 
-function updateById(id, update) {
-  return Ingredient.findByIdAndUpdate(id, update, { returnDocument: 'after', runValidators: true });
+function updateById(id, update, { session } = {}) {
+  return Ingredient.findByIdAndUpdate(id, update, { returnDocument: 'after', runValidators: true, ...(session ? { session } : {}) });
 }
 
-function updateByIdIfActiveState(id, expectedIsActive, update, { runValidators = true } = {}) {
+function updateByIdIfActiveState(id, expectedIsActive, update, { runValidators = true, session } = {}) {
   return Ingredient.findOneAndUpdate(
     { _id: id, isActive: expectedIsActive },
     update,
-    { returnDocument: 'after', runValidators }
+    { returnDocument: 'after', runValidators, ...(session ? { session } : {}) }
   );
 }
 

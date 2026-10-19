@@ -25,9 +25,41 @@ const {
   publishReadinessSchema,
   lifecycleRecipeSchema,
   importRecipeUrlSchema,
+  servingTimeEstimateSchema,
+  servingTimePreviewSchema,
+  spicePreviewSchema,
+  spiceDraftSchemas,
+  spiceAutomationSchema,
 } = require('./recipe.validation');
 
 const router = Router();
+
+for (const [method, suffix, action] of [
+  ['get', '', 'list'], ['post', '', 'create'], ['get', '/:draftId', 'get'],
+  ['patch', '/:draftId', 'update'], ['post', '/:draftId/approve', 'approve'], ['post', '/:draftId/publish', 'publish'],
+]) {
+  router[method](`/:recipeId/spice-drafts${suffix}`, authenticate, requireCapability(CAPABILITIES.CATALOG_WRITE),
+    validate(spiceDraftSchemas[action]), recipeController.spiceDraftAction(action));
+}
+
+router.post('/:recipeId/spice-automation/preview', authenticate, requireCapability(CAPABILITIES.CATALOG_WRITE),
+  validate(spicePreviewSchema), recipeController.previewSpiceSuggestions);
+router.patch('/:recipeId/spice-automation', authenticate, requireCapability(CAPABILITIES.CATALOG_WRITE),
+  validate(spiceAutomationSchema), recipeController.updateRecipeSpiceAutomation);
+
+router.post('/time-estimate/preview', authenticate, requireCapability(CAPABILITIES.CATALOG_WRITE),
+  validate(servingTimePreviewSchema), recipeController.previewServingTimeEstimate);
+router.get('/:recipeId/time-estimate', authenticate, validate(servingTimeEstimateSchema), recipeController.getServingTimeEstimate);
+
+function preventRecipeListRevalidation(req, res, next) {
+  // Lists always return a body. Response cache policy alone does not prevent
+  // Express from converting a matching conditional GET into a bodyless 304.
+  // Discard validators replayed by a transport cache for this endpoint.
+  delete req.headers['if-none-match'];
+  delete req.headers['if-modified-since'];
+  res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+  next();
+}
 
 router.get(
   '/smart-collections',
@@ -63,6 +95,7 @@ router.post(
 
 router.get(
   '/',
+  preventRecipeListRevalidation,
   authenticate,
   validate(listRecipesSchema),
   requireCatalogWriteForDraftList,

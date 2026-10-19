@@ -49,8 +49,8 @@ function withCookingSummaries(query) {
   ]);
 }
 
-async function createRecipe(data) {
-  const doc = await Recipe.create(data);
+async function createRecipe(data, { session } = {}) {
+  const doc = session ? (await Recipe.create([data], { session }))[0] : await Recipe.create(data);
   return doc.populate([
     { path: 'ingredients.ingredientId', select: INGREDIENT_SUMMARY_FIELDS },
     { path: 'cooking.spiceAlternatives.ingredients.ingredientId', select: INGREDIENT_SUMMARY_FIELDS },
@@ -60,12 +60,15 @@ async function createRecipe(data) {
 // Unpopulated lookup for internal service logic (existence checks, patch
 // merges) where ingredients[].ingredientId must stay a raw ObjectId rather
 // than a populated Ingredient document.
-function findRawById(id) {
-  return Recipe.findById(id);
+function findRawById(id, { session } = {}) {
+  const query = Recipe.findById(id);
+  return session ? query.session(session) : query;
 }
 
-function findByIdWithIngredients(id) {
-  return withCookingSummaries(Recipe.findById(id));
+function findByIdWithIngredients(id, { session, includeSpiceAutomation = false } = {}) {
+  const query = withCookingSummaries(Recipe.findById(id));
+  if (includeSpiceAutomation) query.select('+spiceAutomation');
+  return session ? query.session(session) : query;
 }
 
 function findShoppingSourceCandidates(ids) {
@@ -86,8 +89,8 @@ function mutationFilter(id, expectedRevision, expectedUpdatedAt) {
   return filter;
 }
 
-function updateById(id, update, { expectedUpdatedAt, expectedRevision, nextUpdatedAt } = {}) {
-  return withCookingSummaries(
+function updateById(id, update, { expectedUpdatedAt, expectedRevision, nextUpdatedAt, session, includeSpiceAutomation = false } = {}) {
+  let query = withCookingSummaries(
     Recipe.findOneAndUpdate(mutationFilter(id, expectedRevision, expectedUpdatedAt), {
       ...update,
       $set: { ...update.$set, updatedAt: nextUpdatedAt },
@@ -96,13 +99,16 @@ function updateById(id, update, { expectedUpdatedAt, expectedRevision, nextUpdat
       returnDocument: 'after',
       runValidators: true,
       timestamps: false,
+      ...(session ? { session } : {}),
     })
   );
+  if (includeSpiceAutomation) query = query.select('+spiceAutomation');
+  return query;
 }
 
 function publishById(id, {
   actorId, publishedAt, expectedUpdatedAt, expectedRevision, nextUpdatedAt,
-  imageUrlIsPublicHttps, nutritionSourceUrlIsPublicHttps,
+  imageUrlIsPublicHttps, nutritionSourceUrlIsPublicHttps, session,
 }) {
   return withCookingSummaries(
     Recipe.findOneAndUpdate(
@@ -123,26 +129,26 @@ function publishById(id, {
         },
         $inc: { __v: 1 },
       },
-      { returnDocument: 'after', runValidators: true, timestamps: false }
+      { returnDocument: 'after', runValidators: true, timestamps: false, ...(session ? { session } : {}) }
     )
   );
 }
 
-function archiveById(id, { actorId, expectedUpdatedAt, expectedRevision, nextUpdatedAt } = {}) {
+function archiveById(id, { actorId, expectedUpdatedAt, expectedRevision, nextUpdatedAt, session } = {}) {
   const update = { isActive: false, updatedAt: nextUpdatedAt };
   if (actorId) update.updatedBy = actorId;
   return withCookingSummaries(
     Recipe.findOneAndUpdate(
       mutationFilter(id, expectedRevision, expectedUpdatedAt),
       { $set: update, $inc: { __v: 1 } },
-      { returnDocument: 'after', timestamps: false }
+      { returnDocument: 'after', timestamps: false, ...(session ? { session } : {}) }
     )
   );
 }
 
 function restoreById(id, {
   actorId, expectedUpdatedAt, expectedRevision, nextUpdatedAt,
-  imageUrlIsPublicHttps, nutritionSourceUrlIsPublicHttps,
+  imageUrlIsPublicHttps, nutritionSourceUrlIsPublicHttps, session,
 } = {}) {
   const update = { isActive: true, imageUrlIsPublicHttps, nutritionSourceUrlIsPublicHttps, updatedAt: nextUpdatedAt };
   if (actorId) update.updatedBy = actorId;
@@ -150,7 +156,7 @@ function restoreById(id, {
     Recipe.findOneAndUpdate(
       mutationFilter(id, expectedRevision, expectedUpdatedAt),
       { $set: update, $inc: { __v: 1 } },
-      { returnDocument: 'after', timestamps: false }
+      { returnDocument: 'after', timestamps: false, ...(session ? { session } : {}) }
     )
   );
 }

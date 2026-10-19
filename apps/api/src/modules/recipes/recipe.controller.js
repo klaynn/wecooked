@@ -1,6 +1,8 @@
 const recipeService = require('./recipe.service');
+const spiceAutomationService = require('./recipe-spice-automation.service');
+const spiceDraftService = require('./recipe-spice-draft.service');
 const recipeUrlImportService = require('./recipe-url-import.service');
-const { toPublicRecipe, toStaffRecipe } = require('./recipe.serializer');
+const { toPublicRecipe, toStaffRecipe, toServingTimeEstimate } = require('./recipe.serializer');
 const { sendSuccess } = require('../../shared/http/response');
 const { asyncHandler } = require('../../shared/http/async-handler');
 const { CAPABILITIES, hasCapability } = require('../../shared/security/capabilities');
@@ -81,20 +83,35 @@ const getSmartCollection = asyncHandler(async (req, res) => {
 const getRecipe = asyncHandler(async (req, res) => {
   const { recipeId } = req.params;
   const canReadAll = hasCapability(req.auth.role, CAPABILITIES.CATALOG_READ_ALL);
+  const canWrite = hasCapability(req.auth.role, CAPABILITIES.CATALOG_WRITE);
 
-  const recipe = await recipeService.getRecipeById(recipeId, { isAdmin: canReadAll });
+  const recipe = await recipeService.getRecipeById(recipeId, { isAdmin: canReadAll, includeSpiceAutomation: canWrite });
   sendSuccess(res, { recipe: canReadAll
-    ? toStaffRecipe(recipe, { includeCooking: true })
+    ? toStaffRecipe(recipe, { includeCooking: true, includeSpiceAutomation: canWrite })
     : toPublicRecipe(recipe, { includeCooking: true }) });
 });
 
+const getServingTimeEstimate = asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const timeEstimate = await recipeService.getServingTimeEstimate(req.params.recipeId, {
+    ...req.validated.query, isAdmin: hasCapability(req.auth.role, CAPABILITIES.CATALOG_READ_ALL),
+  });
+  delete req.headers['if-none-match'];
+  delete req.headers['if-modified-since'];
+  sendSuccess(res, { timeEstimate: toServingTimeEstimate(timeEstimate) });
+});
+const previewServingTimeEstimate = asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  sendSuccess(res, { timeEstimate: toServingTimeEstimate(recipeService.estimateServingTime(req.body)) });
+});
+
 const createRecipe = asyncHandler(async (req, res) => {
-  const recipe = await recipeService.createRecipe(req.body, { actorId: req.auth.userId });
+  const recipe = await recipeService.createRecipe(req.body, { actorId: req.auth.userId, actorSessionId: req.auth.sessionId });
   sendSuccess(res, { recipe: toStaffRecipe(recipe, { includeCooking: true }) }, 201);
 });
 
 const createDraft = asyncHandler(async (req, res) => {
-  const recipe = await recipeService.createDraft(req.body, { actorId: req.auth.userId });
+  const recipe = await recipeService.createDraft(req.body, { actorId: req.auth.userId, actorSessionId: req.auth.sessionId });
   sendSuccess(res, { recipe: toStaffRecipe(recipe, { includeCooking: true }) }, 201);
 });
 
@@ -105,13 +122,22 @@ const checkRecipeDuplicates = asyncHandler(async (req, res) => {
 
 const updateRecipe = asyncHandler(async (req, res) => {
   const { recipeId } = req.params;
-  const recipe = await recipeService.updateRecipe(recipeId, req.body, { actorId: req.auth.userId });
-  sendSuccess(res, { recipe: toStaffRecipe(recipe, { includeCooking: true }) });
+  const recipe = await recipeService.updateRecipe(recipeId, req.body, { actorId: req.auth.userId, actorSessionId: req.auth.sessionId });
+  sendSuccess(res, { recipe: toStaffRecipe(recipe, { includeCooking: true, includeSpiceAutomation: true }) });
+});
+
+const updateRecipeSpiceAutomation = asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  delete req.headers['if-none-match']; delete req.headers['if-modified-since'];
+  const recipe = await recipeService.updateRecipeSpiceAutomation(req.params.recipeId, req.body, {
+    actorId: req.auth.userId, actorSessionId: req.auth.sessionId,
+  });
+  sendSuccess(res, { recipe: toStaffRecipe(recipe, { includeCooking: true, includeSpiceAutomation: true }) });
 });
 
 const publishRecipe = asyncHandler(async (req, res) => {
   const { recipeId } = req.params;
-  const recipe = await recipeService.publishRecipe(recipeId, req.body, { actorId: req.auth.userId });
+  const recipe = await recipeService.publishRecipe(recipeId, req.body, { actorId: req.auth.userId, actorSessionId: req.auth.sessionId });
   sendSuccess(res, { recipe: toStaffRecipe(recipe, { includeCooking: true }) });
 });
 
@@ -123,13 +149,13 @@ const getRecipePublishReadiness = asyncHandler(async (req, res) => {
 
 const archiveRecipe = asyncHandler(async (req, res) => {
   const { recipeId } = req.params;
-  const recipe = await recipeService.archiveRecipe(recipeId, req.body || {}, { actorId: req.auth.userId });
+  const recipe = await recipeService.archiveRecipe(recipeId, req.body || {}, { actorId: req.auth.userId, actorSessionId: req.auth.sessionId });
   sendSuccess(res, { recipe: toStaffRecipe(recipe, { includeCooking: true }) });
 });
 
 const restoreRecipe = asyncHandler(async (req, res) => {
   const { recipeId } = req.params;
-  const recipe = await recipeService.restoreRecipe(recipeId, req.body, { actorId: req.auth.userId });
+  const recipe = await recipeService.restoreRecipe(recipeId, req.body, { actorId: req.auth.userId, actorSessionId: req.auth.sessionId });
   sendSuccess(res, { recipe: toStaffRecipe(recipe, { includeCooking: true }) });
 });
 
@@ -138,7 +164,33 @@ const importRecipeUrl = asyncHandler(async (req, res) => {
   sendSuccess(res, result);
 });
 
+const previewSpiceSuggestions = asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const spiceSuggestions = await spiceAutomationService.previewSpiceSuggestions(req.params.recipeId, req.body);
+  sendSuccess(res, { spiceSuggestions });
+});
+
+const spiceDraftAction = (action) => asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  delete req.headers['if-none-match']; delete req.headers['if-modified-since'];
+  const actor = { actorId: req.auth.userId, actorSessionId: req.auth.sessionId, role: req.auth.role };
+  const { recipeId, draftId } = req.params;
+  if (action === 'list') return sendSuccess(res, { spiceDrafts: await spiceDraftService.list(recipeId, actor) });
+  if (action === 'get') return sendSuccess(res, { spiceDraft: await spiceDraftService.get(recipeId, draftId, actor) });
+  if (action === 'publish') {
+    const result = await spiceDraftService.publish(recipeId, draftId, req.body, actor);
+    return sendSuccess(res, { spiceDraft: result.spiceDraft, recipe: toStaffRecipe(result.recipe, { includeCooking: true }) });
+  }
+  const result = action === 'approve' ? await spiceDraftService.approve(recipeId, draftId, req.body, actor)
+    : await spiceDraftService.save(recipeId, draftId, req.body, actor);
+  return sendSuccess(res, { spiceDraft: result }, action === 'create' ? 201 : 200);
+});
+
 module.exports = {
+  spiceDraftAction,
+  previewSpiceSuggestions,
+  getServingTimeEstimate,
+  previewServingTimeEstimate,
   listRecipes,
   listSmartCollections,
   getSmartCollection,
@@ -147,6 +199,7 @@ module.exports = {
   createDraft,
   checkRecipeDuplicates,
   updateRecipe,
+  updateRecipeSpiceAutomation,
   getRecipePublishReadiness,
   publishRecipe,
   archiveRecipe,

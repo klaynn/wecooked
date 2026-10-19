@@ -38,19 +38,19 @@ const getIngredient = asyncHandler(async (req, res) => {
 });
 
 const createIngredient = asyncHandler(async (req, res) => {
-  const ingredient = await ingredientService.createIngredient(req.body);
+  const ingredient = await ingredientService.createIngredient(req.body, { actorId: req.auth.userId, actorSessionId: req.auth.sessionId });
   sendSuccess(res, { ingredient: toPublicIngredient(ingredient) }, 201);
 });
 
 const updateIngredient = asyncHandler(async (req, res) => {
   const { ingredientId } = req.params;
-  const ingredient = await ingredientService.updateIngredient(ingredientId, req.body);
+  const ingredient = await ingredientService.updateIngredient(ingredientId, req.body, { actorId: req.auth.userId, actorSessionId: req.auth.sessionId });
   sendSuccess(res, { ingredient: toPublicIngredient(ingredient) });
 });
 
 const archiveIngredient = asyncHandler(async (req, res) => {
   const { ingredientId } = req.params;
-  const ingredient = await ingredientService.archiveIngredient(ingredientId);
+  const ingredient = await ingredientService.archiveIngredient(ingredientId, { actorId: req.auth.userId, actorSessionId: req.auth.sessionId });
   sendSuccess(res, { ingredient: toPublicIngredient(ingredient) });
 });
 

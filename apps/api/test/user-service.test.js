@@ -1770,3 +1770,51 @@ test('status cleanup is generation bounded after the committed transition', asyn
   assert.equal(newer.revoked, false);
 });
 
+test('caller-owned audit operation revalidates the actor and writes the signed row on the same session without owning it', async (t) => {
+  const session = {
+    startTransaction: () => assert.fail('Caller transaction must not be started.'),
+    commitTransaction: () => assert.fail('Caller transaction must not be committed.'),
+    abortTransaction: () => assert.fail('Caller transaction must not be aborted.'),
+    endSession: () => assert.fail('Caller session must not be closed.'),
+  };
+  const signedRow = { _id: 'preallocated-audit-row', schemaVersion: 2, integrity: { digest: 'signed' } };
+  const actor = fakeUser({ _id: ACTING_ADMIN_ID, role: 'moderator' });
+  const revalidate = t.mock.method(userRepository, 'findPrivilegedActor', async (...args) => {
+    assert.deepEqual(args, [ACTING_ADMIN_ID, ACTING_SESSION_ID, 'catalog.write', session]);
+    return actor;
+  });
+  const sign = t.mock.method(auditService, 'buildV2', () => signedRow);
+  const insert = t.mock.method(auditLogRepository, 'create', async (row, transaction) => {
+    assert.equal(row, signedRow); assert.equal(transaction, session); return row;
+  });
+  const startSession = t.mock.method(mongoose, 'startSession', async () => assert.fail('Must reuse caller session.'));
+  const mutated = await userService.runPrivilegedAuditInSession({
+    session, actorUserId: ACTING_ADMIN_ID, actorSessionId: ACTING_SESSION_ID, capability: 'catalog.write',
+    event: { eventType: 'catalog.recipe.updated' }, operation: 'CATALOG_RECIPE_WRITE',
+    mutate: async (transaction, verifiedActor) => {
+      assert.equal(transaction, session); assert.equal(verifiedActor, actor);
+      return { winner: true, value: 'committed-with-receipt' };
+    },
+  });
+  assert.equal(mutated.value, 'committed-with-receipt');
+  assert.equal(revalidate.mock.callCount(), 1); assert.equal(sign.mock.callCount(), 1);
+  assert.equal(insert.mock.callCount(), 1); assert.equal(startSession.mock.callCount(), 0);
+});
+
+test('caller-owned audit insertion failure returns unavailable and leaves rollback to the transaction owner', async (t) => {
+  const session = { endSession: () => assert.fail('Caller session must remain open.') };
+  t.mock.method(userRepository, 'findPrivilegedActor', async () => fakeUser({ _id: ACTING_ADMIN_ID, role: 'moderator' }));
+  t.mock.method(auditService, 'buildV2', () => ({ _id: 'signed-row', schemaVersion: 2 }));
+  t.mock.method(auditService, 'signal', () => {});
+  const insert = t.mock.method(auditLogRepository, 'create', async (_row, transaction) => {
+    assert.equal(transaction, session); throw new Error('private storage detail');
+  });
+  let mutationAttempted = false;
+  await assert.rejects(userService.runPrivilegedAuditInSession({
+    session, actorUserId: ACTING_ADMIN_ID, actorSessionId: ACTING_SESSION_ID, capability: 'catalog.write',
+    event: { eventType: 'catalog.recipe.updated' }, operation: 'CATALOG_RECIPE_WRITE',
+    mutate: async () => { mutationAttempted = true; return { winner: true }; },
+  }), { code: 'AUDIT_WRITE_UNAVAILABLE', statusCode: 503 });
+  assert.equal(mutationAttempted, true);
+  assert.equal(insert.mock.callCount(), 1);
+});

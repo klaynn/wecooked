@@ -14,9 +14,14 @@ const userRepository = require('../src/modules/users/user.repository');
 const sessionRepository = require('../src/modules/sessions/session.repository');
 const ingredientRepository = require('../src/modules/ingredients/ingredient.repository');
 const recipeRepository = require('../src/modules/recipes/recipe.repository');
+const userService = require('../src/modules/users/user.service');
 const { signAccessToken } = require('../src/shared/security/access-token');
 
 const app = createApp();
+
+test.beforeEach((t) => {
+  t.mock.method(userService, 'runPrivilegedAuditTransaction', async ({ mutate }) => mutate({}));
+});
 
 const MODERATOR_ID = '507f1f77bcf86cd799439001';
 const MODERATOR_SESSION_ID = '507f1f77bcf86cd799439002';
@@ -114,6 +119,77 @@ function mockAuth(t, { id, role, sessionId }) {
 function tokenFor({ id, role, sessionId }) {
   return signAccessToken({ userId: id, role, sessionId });
 }
+
+test('serving-time endpoints keep preview staff-only, strictly validate, gate live reads and return no-store DTOs',async(t)=>{
+  const actor={id:MODERATOR_ID,role:'moderator',sessionId:MODERATOR_SESSION_ID};mockAuth(t,actor);
+  for (const method of ['createRecipe', 'updateById', 'deleteById']) {
+    if (typeof recipeRepository[method] === 'function') t.mock.method(recipeRepository, method, async () => { assert.fail(`Preview must not call ${method}`); });
+  }
+  const body={baseServings:4,selectedServings:8,prepTimeMinutes:15,cookTimeMinutes:40};
+  await request(app).post('/api/v1/recipes/time-estimate/preview').send(body).expect(401);
+  const preview=await request(app).post('/api/v1/recipes/time-estimate/preview').set('Authorization',`Bearer ${tokenFor(actor)}`).send(body).expect(200);
+  assert.equal(preview.body.data.timeEstimate.totalTimeMinutes,65);assert.equal(preview.body.data.timeEstimate.recipeId,null);
+  assert.equal(preview.headers['cache-control'],'private, no-store');
+  await request(app).post('/api/v1/recipes/time-estimate/preview').set('Authorization',`Bearer ${tokenFor(actor)}`).send({...body,actorId:USER_ID}).expect(400);
+  const old=process.env.COOKING_AUTO1_SERVING_TIME_ENABLED;
+  t.after(()=>{if(old===undefined)delete process.env.COOKING_AUTO1_SERVING_TIME_ENABLED;else process.env.COOKING_AUTO1_SERVING_TIME_ENABLED=old;});
+  delete process.env.COOKING_AUTO1_SERVING_TIME_ENABLED;
+  await request(app).get(`/api/v1/recipes/${RECIPE_ID}/time-estimate`).query({servings:8,expectedUpdatedAt:'2026-10-17T00:00:00Z'}).set('Authorization',`Bearer ${tokenFor(actor)}`).expect(503);
+  process.env.COOKING_AUTO1_SERVING_TIME_ENABLED='true';
+  t.mock.method(recipeRepository,'findByIdWithIngredients',async()=>fakeRecipeDoc({updatedAt:new Date('2026-10-17T00:00:00Z')}));
+  const estimate=await request(app).get(`/api/v1/recipes/${RECIPE_ID}/time-estimate`).query({servings:8,expectedUpdatedAt:'2026-10-17T00:00:00Z'}).set('Authorization',`Bearer ${tokenFor(actor)}`).expect(200);
+  assert.equal(estimate.body.data.timeEstimate.totalTimeMinutes,65);assert.equal(estimate.headers['cache-control'],'private, no-store');
+});
+
+test('ordinary authenticated users cannot call the staff serving-time preview', async (t) => {
+  const actor = { id: USER_ID, role: 'user', sessionId: USER_SESSION_ID }; mockAuth(t, actor);
+  const response = await request(app).post('/api/v1/recipes/time-estimate/preview')
+    .set('Authorization', `Bearer ${tokenFor(actor)}`)
+    .send({ baseServings: 4, selectedServings: 8, prepTimeMinutes: 15, cookTimeMinutes: 40 });
+  assert.equal(response.status, 403);
+});
+
+for (const role of ['user', 'admin']) {
+test(`${role} cannot preview spices without catalog-write authority, before any recipe lookup`, async (t) => {
+  const actor = { id: USER_ID, role, sessionId: USER_SESSION_ID }; mockAuth(t, actor);
+  t.mock.method(recipeRepository, 'findByIdWithIngredients', async () => { assert.fail('Unauthorized preview looked up a recipe'); });
+  const url = `/api/v1/recipes/${RECIPE_ID}/spice-automation/preview`;
+  const body = { schemaVersion: 1, policyVersion: 'spice-suggestions-v1', expectedUpdatedAt: '2026-10-17T01:00:00.000Z',
+    heatUsages: [{ usageIndex: 0, ingredientId: CHICKEN_ID }], targetLevels: ['mild'] };
+  await request(app).post(url).send(body).expect(401);
+  await request(app).post(url).set('Authorization', `Bearer ${tokenFor(actor)}`).send(body).expect(403);
+});
+}
+
+  test('moderator receives a deterministic nonpersisting spice preview, never public generated levels', async (t) => {
+    const actor = { id: MODERATOR_ID, role: 'moderator', sessionId: MODERATOR_SESSION_ID }; mockAuth(t, actor);
+    const original = fakeRecipeDoc({ updatedAt: new Date('2026-10-17T01:00:00.000Z'), cooking: {
+      schemaVersion: 1, defaultSpiceLevel: 'medium', spiceAlternatives: [], stepTimers: [],
+    } });
+    t.mock.method(recipeRepository, 'findByIdWithIngredients', async () => original);
+    for (const method of ['createRecipe', 'updateById', 'publishById', 'archiveById', 'restoreById']) {
+      t.mock.method(recipeRepository, method, async () => { assert.fail(`Spice preview called ${method}`); });
+    }
+    const snapshot = JSON.stringify(original);
+    const url = `/api/v1/recipes/${RECIPE_ID}/spice-automation/preview`;
+    const body = { schemaVersion: 1, policyVersion: 'spice-suggestions-v1', expectedUpdatedAt: original.updatedAt.toISOString(),
+      heatUsages: [{ usageIndex: 0, ingredientId: CHICKEN_ID }], targetLevels: ['mild'] };
+    // Deliberately mark Chicken: the server follows explicit usage designation,
+    // never an Ingredient category/name heat taxonomy.
+    const one = await request(app).post(url).set('Authorization', `Bearer ${tokenFor(actor)}`).send(body).expect(200);
+    const two = await request(app).post(url).set('Authorization', `Bearer ${tokenFor(actor)}`).send(body).expect(200);
+    assert.deepEqual(one.body, two.body); assert.equal(one.headers['cache-control'], 'private, no-store');
+    const value = one.body.data.spiceSuggestions;
+    assert.equal(value.persistenceAllowed, false); assert.equal(value.candidates[0].ingredients[0].quantity, 0.5);
+    assert.equal(value.candidates[0].status, 'suggested'); assert.equal(JSON.stringify(original), snapshot);
+    await request(app).post(url).set('Authorization', `Bearer ${tokenFor(actor)}`).send({ ...body, expectedUpdatedAt: '2026-10-17T00:00:00Z' }).expect(409).expect((res) => assert.equal(res.body.error.code, 'RECIPE_STALE'));
+    await request(app).post(url).set('Authorization', `Bearer ${tokenFor(actor)}`).send({ ...body, heatUsages: [{ usageIndex: 0, ingredientId: GARLIC_ID }] }).expect(400);
+    await request(app).post(url).set('Authorization', `Bearer ${tokenFor(actor)}`).send({ ...body, overrides: [] }).expect(400);
+    await request(app).post(url).query({ persist: 'true' }).set('Authorization', `Bearer ${tokenFor(actor)}`).send(body).expect(400);
+    const publicDetail = await request(app).get(`/api/v1/recipes/${RECIPE_ID}`).set('Authorization', `Bearer ${tokenFor(actor)}`).expect(200);
+    assert.deepEqual(publicDetail.body.data.recipe.cooking.spiceAlternatives, []);
+    await request(app).post(`/api/v1/recipes/${RECIPE_ID}/spice-automation/approve`).set('Authorization', `Bearer ${tokenFor(actor)}`).send(body).expect(404);
+  });
 
 test('smart collection routes require auth, return frozen summaries/details, and reject unknown inputs', async (t) => {
   const actor = { id: USER_ID, role: 'user', sessionId: USER_SESSION_ID };
@@ -354,6 +430,45 @@ test('GET /api/v1/recipes is readable by an authenticated normal user', async (t
   assert.equal(response.body.data.recipes[0].ingredients[0].ingredient.name, 'Chicken');
   assert.deepEqual(response.body.data.pagination, { page: 1, limit: 20, total: 1, totalPages: 1 });
 });
+
+for (const sort of ['newest', 'titleAsc']) {
+  test(`GET /api/v1/recipes ${sort} returns a usable 200 body for a matching ETag`, async (t) => {
+    mockAuth(t, { id: USER_ID, role: 'user', sessionId: USER_SESSION_ID });
+    const recipe = fakeRecipeDoc({
+      createdAt: new Date('2026-10-15T00:00:00.000Z'),
+      updatedAt: new Date('2026-10-15T00:00:00.000Z'),
+    });
+    t.mock.method(recipeRepository, 'findConsumerPage', async () => ({ items: [recipe], total: 1 }));
+    const token = tokenFor({ id: USER_ID, role: 'user', sessionId: USER_SESSION_ID });
+    const path = `/api/v1/recipes?sort=${sort}`;
+    const first = await request(app)
+      .get(path)
+      .set('Authorization', `Bearer ${token}`);
+    assert.equal(first.status, 200, `${sort} initial response`);
+    assert.ok(first.headers.etag, `${sort} initial ETag`);
+
+    const revalidated = await request(app)
+      .get(path)
+      .set('Authorization', `Bearer ${token}`)
+      .set('If-None-Match', first.headers.etag);
+
+    assert.equal(revalidated.status, 200, `${sort} conditional response`);
+    assert.equal(revalidated.headers.etag, first.headers.etag, 'the representation and ETag must stay fixed');
+    assert.match(revalidated.headers['cache-control'], /no-cache/);
+    assert.match(revalidated.headers['cache-control'], /no-store/);
+    assert.deepEqual(revalidated.body, first.body);
+    assert.equal(revalidated.body.data.recipes.length, 1);
+    assert.equal(revalidated.body.data.pagination.total, 1);
+
+    const wildcard = await request(app)
+      .get(path)
+      .set('Authorization', `Bearer ${token}`)
+      .set('If-None-Match', '*')
+      .set('If-Modified-Since', 'Thu, 15 Oct 2099 00:00:00 GMT');
+    assert.equal(wildcard.status, 200);
+    assert.deepEqual(wildcard.body, first.body);
+  });
+}
 
 test('GET /api/v1/recipes never leaks internal ingredient fields in the populated summary', async (t) => {
   mockAuth(t, { id: USER_ID, role: 'user', sessionId: USER_SESSION_ID });
@@ -1555,6 +1670,8 @@ test('explicit archive/restore preserve Draft state and restore does not require
     ingredients: [],
     instructions: [],
   }));
+  t.mock.method(recipeRepository, 'findByIdWithIngredients', async () =>
+    fakeRecipeDoc({ isActive: false, publicationStatus: 'draft' }));
   t.mock.method(recipeRepository, 'restoreById', async () => fakeRecipeDoc({ isActive: true, publicationStatus: 'draft' }));
   const token = tokenFor({ id: MODERATOR_ID, role: 'moderator', sessionId: MODERATOR_SESSION_ID });
 

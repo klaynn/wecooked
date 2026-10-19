@@ -8,6 +8,16 @@ const { RECIPE_REGIONS, RECIPE_CATEGORIES } = require('@wecooked/contracts');
 const INGREDIENT_ID = '507f1f77bcf86cd799439011';
 const OTHER_INGREDIENT_ID = '507f1f77bcf86cd799439012';
 
+test('time policy is optional, strict, and staff-only without exposing reviewer provenance',async()=>{
+  const value=baseRecipe({servingTimePolicy:{schemaVersion:1,mode:'reviewed_batch',servingsPerBatch:4,minutesPerBatch:40}});
+  await value.validate();
+  assert.equal(toPublicRecipe(value).servingTimePolicy,undefined);
+  assert.equal(toStaffRecipe(value).servingTimePolicy.minutesPerBatch,40);
+  assert.equal(toStaffRecipe(value).servingTimePolicyProvenance,undefined);
+  value.servingTimePolicy={schemaVersion:1,mode:'heuristic',actorId:'spoof'};
+  await assert.rejects(value.validate());
+});
+
 function baseRecipe(overrides = {}) {
   return new Recipe({
     title: 'Chicken Adobo',

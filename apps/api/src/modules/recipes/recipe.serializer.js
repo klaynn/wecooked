@@ -179,12 +179,27 @@ function toStaffRecipe(recipe, options) {
   return {
     ...toPublicRecipe(recipe, options),
     ...(options?.includeCooking ? { cooking: toStaffCooking(recipe.cooking) } : {}),
+    ...(options?.includeSpiceAutomation ? { spiceAutomation: recipe.spiceAutomation == null ? null : {
+      schemaVersion: recipe.spiceAutomation.schemaVersion,
+      heatUsages: (recipe.spiceAutomation.heatUsages || []).map((entry) => ({
+        usageIndex: entry.usageIndex,
+        ingredientId: String(entry.ingredientId?._id || entry.ingredientId),
+      })),
+    } } : {}),
     publicationStatus: recipe.publicationStatus === undefined ? 'published' : recipe.publicationStatus,
     createdBy: actorId(recipe.createdBy),
     updatedBy: actorId(recipe.updatedBy),
     publishedBy: actorId(recipe.publishedBy),
     publishedAt: recipe.publishedAt ?? null,
     nutritionSource: recipe.nutrition == null ? null : toStaffNutritionSource(recipe.nutritionProvenance),
+    servingTimePolicy: recipe.servingTimePolicy == null ? null : {
+      schemaVersion: recipe.servingTimePolicy.schemaVersion,
+      mode: recipe.servingTimePolicy.mode,
+      ...(recipe.servingTimePolicy.mode === 'reviewed_batch' ? {
+        servingsPerBatch: recipe.servingTimePolicy.servingsPerBatch,
+        minutesPerBatch: recipe.servingTimePolicy.minutesPerBatch,
+      } : {}),
+    },
   };
 }
 
@@ -201,9 +216,15 @@ function toDuplicateCandidateRecipe(recipe) {
 }
 
 module.exports = {
+  toServingTimeEstimate,
   toPublicRecipe,
   toStaffRecipe,
   toStructuredSteps,
   toDuplicateCandidateRecipe,
   toPublicNutrition,
 };
+
+function toServingTimeEstimate(value) {
+  const fields = ['schemaVersion','policyVersion','recipeId','recipeUpdatedAt','baseServings','selectedServings','source','isEstimated','reason','prepTimeMinutes','cookTimeMinutes','totalTimeMinutes','capacityCaveat'];
+  return Object.fromEntries(fields.map((key) => [key, value[key]]));
+}

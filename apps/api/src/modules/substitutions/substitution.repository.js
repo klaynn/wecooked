@@ -11,8 +11,8 @@ function withIngredientSummaries(query) {
     .populate('substituteIngredientId', INGREDIENT_SUMMARY_FIELDS);
 }
 
-async function createSubstitution(data) {
-  const doc = await Substitution.create(data);
+async function createSubstitution(data, { session } = {}) {
+  const doc = session ? (await Substitution.create([data], { session }))[0] : await Substitution.create(data);
   return doc.populate([
     { path: 'sourceIngredientId', select: INGREDIENT_SUMMARY_FIELDS },
     { path: 'substituteIngredientId', select: INGREDIENT_SUMMARY_FIELDS },
@@ -30,15 +30,15 @@ function findByIdWithIngredients(id) {
   return withIngredientSummaries(Substitution.findById(id));
 }
 
-function updateById(id, update) {
+function updateById(id, update, { session } = {}) {
   return withIngredientSummaries(
-    Substitution.findByIdAndUpdate(id, update, { returnDocument: 'after', runValidators: true })
+    Substitution.findByIdAndUpdate(id, update, { returnDocument: 'after', runValidators: true, ...(session ? { session } : {}) })
   );
 }
 
-function archiveById(id) {
+function archiveById(id, { session } = {}) {
   return withIngredientSummaries(
-    Substitution.findByIdAndUpdate(id, { $set: { isActive: false } }, { returnDocument: 'after' })
+    Substitution.findOneAndUpdate({ _id: id, isActive: { $ne: false } }, { $set: { isActive: false } }, { returnDocument: 'after', ...(session ? { session } : {}) })
   );
 }
 

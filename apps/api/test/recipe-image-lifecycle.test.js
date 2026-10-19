@@ -10,6 +10,11 @@ const Recipe = require('../src/modules/recipes/recipe.model');
 const { createRecipeSchema, updateRecipeSchema } = require('../src/modules/recipes/recipe.validation');
 const { toPublicRecipe } = require('../src/modules/recipes/recipe.serializer');
 const recipeService = require('../src/modules/recipes/recipe.service');
+const userService = require('../src/modules/users/user.service');
+test.beforeEach((t) => {
+  t.mock.method(userService, 'runPrivilegedAuditTransaction', async ({ mutate }) => mutate({}));
+});
+
 const recipeRepository = require('../src/modules/recipes/recipe.repository');
 const ingredientService = require('../src/modules/ingredients/ingredient.service');
 const imageProvider = require('../src/modules/uploads/cloudinary-image.provider');

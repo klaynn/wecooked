@@ -21,6 +21,36 @@ const INGREDIENT_ID = '507f1f77bcf86cd799439011';
 const OTHER_INGREDIENT_ID = '507f1f77bcf86cd799439012';
 const RECIPE_ID = '507f1f77bcf86cd799439099';
 
+test('staff spice preview strictly validates version, revision, individual usages and permitted levels', () => {
+  const { spicePreviewSchema } = require('../src/modules/recipes/recipe.validation');
+  const body = { schemaVersion: 1, policyVersion: 'spice-suggestions-v1', expectedUpdatedAt: '2026-10-17T01:00:00.000Z',
+    heatUsages: [{ usageIndex: 0, ingredientId: INGREDIENT_ID }], targetLevels: ['mild', 'none'] };
+  const parse = (change = {}, params = { recipeId: RECIPE_ID }, query = {}) => spicePreviewSchema.safeParse({ params, query, body: { ...body, ...change } });
+  assert.ok(parse().success);
+  for (const change of [
+    { schemaVersion: 2 }, { policyVersion: 'other' }, { expectedUpdatedAt: null }, { expectedUpdatedAt: 'yesterday' },
+    { heatUsages: [] }, { heatUsages: [{ usageIndex: -1, ingredientId: INGREDIENT_ID }] },
+    { heatUsages: [{ usageIndex: 0.5, ingredientId: INGREDIENT_ID }] }, { heatUsages: [{ usageIndex: 50, ingredientId: INGREDIENT_ID }] },
+    { heatUsages: [{ usageIndex: 0, ingredientId: 'bad' }] },
+    { heatUsages: [{ usageIndex: 0, ingredientId: INGREDIENT_ID }, { usageIndex: 0, ingredientId: OTHER_INGREDIENT_ID }] },
+    { targetLevels: [] }, { targetLevels: ['warm'] }, { targetLevels: ['mild', 'mild'] },
+    { targetLevels: ['none', 'mild', 'medium', 'hot', 'extra_hot'] }, { baseSpiceLevel: 'warm' },
+    { ingredientCategory: 'spice' }, { overrides: [] }, { confirmReviewed: true }, { acceptedBy: RECIPE_ID }, { ingredients: [] },
+  ]) assert.equal(parse(change).success, false, JSON.stringify(change));
+  assert.equal(parse({}, { recipeId: 'bad' }).success, false);
+  assert.equal(parse({}, { recipeId: RECIPE_ID }, { persist: 'true' }).success, false);
+  assert.ok(parse({ heatUsages: [{ usageIndex: 0, ingredientId: INGREDIENT_ID }, { usageIndex: 1, ingredientId: INGREDIENT_ID }] }).success);
+});
+
+test('time estimate inputs and optional policy use strict typed preview/query contracts',()=>{
+  const {servingTimePreviewSchema,servingTimeEstimateSchema}=require('../src/modules/recipes/recipe.validation');
+  const body={baseServings:4,selectedServings:8,prepTimeMinutes:15,cookTimeMinutes:40};
+  assert.ok(servingTimePreviewSchema.safeParse({body}).success);
+  for(const bad of [{...body,actorId:RECIPE_ID},{...body,prepTimeMinutes:null},{...body,selectedServings:101},{...body,servingTimePolicy:{schemaVersion:1,mode:'reviewed_batch',servingsPerBatch:0,minutesPerBatch:40}}]) assert.equal(servingTimePreviewSchema.safeParse({body:bad}).success,false);
+  assert.ok(servingTimeEstimateSchema.safeParse({params:{recipeId:RECIPE_ID},query:{servings:'100',expectedUpdatedAt:'2026-10-17T00:00:00.000Z'}}).success);
+  assert.equal(updateRecipeSchema.safeParse({params:{recipeId:RECIPE_ID},body:{servingTimePolicy:null}}).success,false);
+});
+
 test('smart collection validation freezes keys and strict query shapes', () => {
   assert.deepEqual(SMART_COLLECTION_KEYS, [
     'quick-meals', 'balanced-meals', 'weekend-cooking', 'dinner-ideas', 'breakfast',

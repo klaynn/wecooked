@@ -114,6 +114,14 @@ const nutritionNumberSchema = z
   .finite('Nutrition values must be finite numbers.')
   .nonnegative('Nutrition values must be nonnegative.');
 
+const servingTimePolicySchema = z.discriminatedUnion('mode', [
+  z.object({ schemaVersion: z.literal(1), mode: z.literal('heuristic') }).strict(),
+  z.object({ schemaVersion: z.literal(1), mode: z.literal('authored_only') }).strict(),
+  z.object({ schemaVersion: z.literal(1), mode: z.literal('reviewed_batch'),
+    servingsPerBatch: z.number().int().min(1).max(100), minutesPerBatch: z.number().int().min(1).max(1440),
+  }).strict(),
+]);
+
 const nutritionSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -322,6 +330,24 @@ const draftIngredientsArraySchema = z
   .max(MAX_INGREDIENTS, `A maximum of ${MAX_INGREDIENTS} ingredients is allowed.`);
 
 const spiceLevelSchema = z.enum(SPICE_LEVELS, 'Invalid spice level.');
+const spiceAutomationBodySchema = z.object({
+  schemaVersion: z.literal(1),
+  expectedUpdatedAt: z.iso.datetime(),
+  heatUsages: z.array(z.object({
+    usageIndex: z.number().int().min(0).max(MAX_INGREDIENTS - 1),
+    ingredientId: objectIdSchema,
+  }).strict()).max(MAX_INGREDIENTS),
+}).strict().superRefine((body, ctx) => {
+  const indices = body.heatUsages.map((entry) => entry.usageIndex);
+  if (new Set(indices).size !== indices.length) {
+    ctx.addIssue({ code: 'custom', path: ['heatUsages'], message: 'Heat-adjustable usages must be unique.' });
+  }
+});
+const spiceAutomationSchema = z.object({
+  params: z.object({ recipeId: objectIdSchema }).strict(),
+  query: z.object({}).strict(),
+  body: spiceAutomationBodySchema,
+}).strict();
 const cookingSchema = z.object({
   schemaVersion: z.literal(1),
   defaultSpiceLevel: spiceLevelSchema.nullable(),
@@ -526,6 +552,7 @@ const publishedRecipeFields = {
   nutritionSource: nutritionSourceSchema.optional(),
   ingredients: ingredientsArraySchema,
   cooking: cookingSchema.nullable().optional(),
+      servingTimePolicy: servingTimePolicySchema.nullable().optional(),
   // Steps may arrive as legacy `instructions: string[]` or as structured
   // `steps: [{ order, text }]`. At least one is required on create; when
   // both are given they must be equivalent (refineStepConsistency).
@@ -604,6 +631,7 @@ const createDraftSchema = z.object({
       nutritionSource: nutritionSourceSchema.optional(),
       ingredients: draftIngredientsArraySchema.optional(),
       cooking: cookingSchema.nullable().optional(),
+      servingTimePolicy: servingTimePolicySchema.nullable().optional(),
       instructions: draftInstructionsArraySchema.optional(),
       steps: draftStepsArraySchema.optional(),
       dietaryTags: dietaryTagsArraySchema.optional(),
@@ -642,6 +670,7 @@ const updateRecipeSchema = z.object({
       nutritionSource: nutritionSourceSchema.optional(),
       ingredients: draftIngredientsArraySchema.optional(),
       cooking: cookingSchema.nullable().optional(),
+      servingTimePolicy: servingTimePolicySchema.nullable().optional(),
       instructions: draftInstructionsArraySchema.optional(),
       steps: draftStepsArraySchema.optional(),
       dietaryTags: dietaryTagsArraySchema.optional(),
@@ -659,6 +688,9 @@ const updateRecipeSchema = z.object({
           code: 'custom', path: ['expectedUpdatedAt'],
           message: 'expectedUpdatedAt is required when cooking is written.',
         });
+      }
+      if (body.servingTimePolicy !== undefined && body.expectedUpdatedAt === undefined) {
+        ctx.addIssue({ code: 'custom', path: ['expectedUpdatedAt'], message: 'Required for time policy writes.' });
       }
     })
     .refine((body) => Object.keys(body).some((field) => field !== 'expectedUpdatedAt'), {
@@ -702,7 +734,85 @@ const lifecycleRecipeSchema = z.object({
   body: z.object({ expectedUpdatedAt: expectedUpdatedAtSchema.optional() }).strict(),
 });
 
+const servingTimeEstimateSchema = z.object({
+  params: z.object({ recipeId: objectIdSchema }).strict(),
+  query: z.object({
+    servings: z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(servingsSchema),
+    expectedUpdatedAt: expectedUpdatedAtSchema,
+  }).strict(),
+});
+const servingTimePreviewSchema = z.object({
+  body: z.object({
+    baseServings: servingsSchema, selectedServings: servingsSchema,
+    prepTimeMinutes: z.number().int().min(0).max(1440),
+    cookTimeMinutes: z.number().int().min(0).max(1440),
+    servingTimePolicy: servingTimePolicySchema.nullable().optional(),
+  }).strict(),
+});
+
+const spicePreviewBodySchema = z.object({
+  schemaVersion: z.literal(1),
+  policyVersion: z.literal('spice-suggestions-v1'),
+  expectedUpdatedAt: expectedUpdatedAtSchema,
+  baseSpiceLevel: spiceLevelSchema.optional(),
+  heatUsages: z.array(z.object({
+    usageIndex: z.number().int().min(0).max(MAX_INGREDIENTS - 1),
+    ingredientId: objectIdSchema,
+  }).strict()).min(1).max(MAX_INGREDIENTS),
+  targetLevels: z.array(spiceLevelSchema).min(1).max(SPICE_LEVELS.length - 1),
+}).strict().superRefine((body, ctx) => {
+  if (new Set(body.heatUsages.map((usage) => usage.usageIndex)).size !== body.heatUsages.length) {
+    ctx.addIssue({ code: 'custom', path: ['heatUsages'], message: 'Heat usage indices must be unique.' });
+  }
+  if (new Set(body.targetLevels).size !== body.targetLevels.length) {
+    ctx.addIssue({ code: 'custom', path: ['targetLevels'], message: 'Target levels must be unique.' });
+  }
+});
+const spicePreviewSchema = z.object({
+  params: z.object({ recipeId: objectIdSchema }).strict(),
+  query: z.object({}).strict(),
+  body: spicePreviewBodySchema,
+});
+
+const spiceDraftParams = z.object({ recipeId: objectIdSchema, draftId: objectIdSchema }).strict();
+const spiceDraftVersion = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1);
+const spiceDigest = z.string().regex(/^[a-f0-9]{64}$/);
+const spiceDraftContent = {
+  previewInput: spicePreviewBodySchema,
+  previewDigest: spiceDigest,
+  overrides: z.array(z.object({
+    spiceLevel: spiceLevelSchema,
+    usageIndex: z.number().int().min(0).max(MAX_INGREDIENTS - 1),
+    quantity: z.number().positive().finite(),
+  }).strict()).max(MAX_INGREDIENTS * 4),
+};
+const spiceDraftSchemas = {
+  list: z.object({ params: z.object({ recipeId: objectIdSchema }).strict(), query: z.object({}).strict() }),
+  get: z.object({ params: spiceDraftParams, query: z.object({}).strict() }),
+  create: z.object({ params: z.object({ recipeId: objectIdSchema }).strict(), query: z.object({}).strict(),
+    body: z.object(spiceDraftContent).strict() }),
+  update: z.object({ params: spiceDraftParams, query: z.object({}).strict(),
+    body: z.object({ ...spiceDraftContent, expectedVersion: spiceDraftVersion }).strict() }),
+  approve: z.object({ params: spiceDraftParams, query: z.object({}).strict(), body: z.object({
+    expectedVersion: spiceDraftVersion, reviewDigest: spiceDigest,
+    reviewedLevels: z.array(spiceLevelSchema).min(1).max(4), acknowledgeWarnings: z.literal(true),
+    confirmRemovals: z.literal(true).optional(), confirmBaseline: z.literal(true).optional(),
+  }).strict() }),
+  publish: z.object({ params: spiceDraftParams, query: z.object({}).strict(), body: z.object({
+    expectedVersion: spiceDraftVersion, reviewDigest: spiceDigest, confirmPublication: z.literal(true),
+  }).strict() }),
+};
+
 module.exports = {
+  spiceDraftSchemas,
+  spiceAutomationSchema,
+  spiceAutomationBodySchema,
+  spicePreviewBodySchema,
+  spicePreviewSchema,
+  ingredientsArraySchema,
+  servingTimePolicySchema,
+  servingTimeEstimateSchema,
+  servingTimePreviewSchema,
   recipeParamsSchema,
   listRecipesSchema,
   listSmartCollectionsSchema,

@@ -23,6 +23,17 @@ const MAX_IMAGE_ASSET_ID_LENGTH = 255;
 const MAX_NUTRITION_SOURCE_LABEL_LENGTH = 500;
 const SPICE_LEVELS = ['none', 'mild', 'medium', 'hot', 'extra_hot'];
 
+function validServingTimePolicy(value) {
+  if (value == null) return true;
+  if (typeof value !== 'object' || Array.isArray(value) || value.schemaVersion !== 1) return false;
+  const batch = value.mode === 'reviewed_batch';
+  const keys = batch ? ['schemaVersion', 'mode', 'servingsPerBatch', 'minutesPerBatch'] : ['schemaVersion', 'mode'];
+  return ['heuristic', 'authored_only', 'reviewed_batch'].includes(value.mode)
+    && Object.keys(value).length === keys.length && Object.keys(value).every((key) => keys.includes(key))
+    && (!batch || (Number.isInteger(value.servingsPerBatch) && value.servingsPerBatch >= 1 && value.servingsPerBatch <= 100
+      && Number.isInteger(value.minutesPerBatch) && value.minutesPerBatch >= 1 && value.minutesPerBatch <= 1440));
+}
+
 function collapseWhitespace(value) {
   return typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ') : value;
 }
@@ -85,6 +96,17 @@ const stepTimerSchema = new mongoose.Schema({
   servings: { type: Number, required: true, min: 1, max: MAX_SERVINGS, validate: Number.isInteger },
   spiceLevel: { type: String, enum: SPICE_LEVELS, default: null },
   durationSeconds: { type: Number, required: true, min: 1, max: 10800, validate: Number.isInteger },
+}, { _id: false, strict: 'throw' });
+
+// Private staff authoring metadata. Usage identity is the current complete-list
+// index plus canonical Ingredient ID; ingredient-list writes invalidate it.
+const heatAdjustableUsageSchema = new mongoose.Schema({
+  usageIndex: { type: Number, required: true, min: 0, max: MAX_INGREDIENTS - 1, validate: Number.isInteger },
+  ingredientId: { type: mongoose.Schema.Types.ObjectId, required: true },
+}, { _id: false, strict: 'throw' });
+const spiceAutomationSchema = new mongoose.Schema({
+  schemaVersion: { type: Number, required: true, enum: [1] },
+  heatUsages: { type: [heatAdjustableUsageSchema], required: true, validate: (entries) => Array.isArray(entries) && entries.length <= MAX_INGREDIENTS },
 }, { _id: false, strict: 'throw' });
 
 const cookingSchema = new mongoose.Schema({
@@ -236,6 +258,18 @@ const recipeSchema = new mongoose.Schema(
       },
     },
     cooking: { type: cookingSchema, default: undefined },
+    // Private authoring metadata; opt-in selected only for staff detail reads.
+    spiceAutomation: { type: spiceAutomationSchema, default: undefined, select: false },
+    servingTimePolicy: { type: mongoose.Schema.Types.Mixed, default: undefined, validate: { validator: validServingTimePolicy, message: 'Invalid serving-time policy.' } },
+    servingTimePolicyProvenance: {
+      type: new mongoose.Schema({
+        acceptedBy: { type: mongoose.Schema.Types.ObjectId, required: true },
+        acceptedAt: { type: Date, required: true },
+        policyVersion: { type: String, enum: ['serving-time-v1'], required: true },
+        contextHash: { type: String, match: /^[a-f0-9]{64}$/, required: true },
+      }, { _id: false, strict: 'throw' }),
+      default: undefined,
+    },
     instructions: {
       type: [{ type: String, trim: true, maxlength: MAX_INSTRUCTION_LENGTH }],
       validate: {

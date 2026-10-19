@@ -12,11 +12,17 @@ const substitutionRepository = require('../src/modules/substitutions/substitutio
 const Substitution = require('../src/modules/substitutions/substitution.model');
 const ingredientService = require('../src/modules/ingredients/ingredient.service');
 const substitutionService = require('../src/modules/substitutions/substitution.service');
+const userService = require('../src/modules/users/user.service');
 const { AppError } = require('../src/shared/errors/app-error');
+
+test.beforeEach((t) => {
+  t.mock.method(userService, 'runPrivilegedAuditTransaction', async ({ mutate }) => mutate({}));
+});
 
 const SOURCE_ID = '507f1f77bcf86cd799439011';
 const SUBSTITUTE_ID = '507f1f77bcf86cd799439012';
 const OTHER_ID = '507f1f77bcf86cd799439013';
+const ARCHIVED_SUBSTITUTION_ID = '507f1f77bcf86cd799439014';
 
 function activeIngredient(id, name = 'Ingredient') {
   return { _id: id, name, isActive: true };
@@ -440,17 +446,19 @@ test('updateSubstitution translates a duplicate-pair error into SUBSTITUTION_ALR
 
 test('archiveSubstitution sets isActive: false via the repository', async (t) => {
   let archivedId;
+  t.mock.method(substitutionRepository, 'findRawById', async (id) => ({ _id: id, isActive: true }));
   t.mock.method(substitutionRepository, 'archiveById', async (id) => {
     archivedId = id;
     return { _id: id, isActive: false };
   });
 
-  const substitution = await substitutionService.archiveSubstitution('sub1');
-  assert.equal(archivedId, 'sub1');
+  const substitution = await substitutionService.archiveSubstitution(ARCHIVED_SUBSTITUTION_ID);
+  assert.equal(archivedId, ARCHIVED_SUBSTITUTION_ID);
   assert.equal(substitution.isActive, false);
 });
 
 test('archiveSubstitution throws SUBSTITUTION_NOT_FOUND when no document matches', async (t) => {
+  t.mock.method(substitutionRepository, 'findRawById', async () => null);
   t.mock.method(substitutionRepository, 'archiveById', async () => null);
 
   await assert.rejects(

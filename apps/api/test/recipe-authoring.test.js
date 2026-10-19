@@ -10,6 +10,7 @@ const { promisify } = require('node:util');
 const recipeRepository = require('../src/modules/recipes/recipe.repository');
 const ingredientService = require('../src/modules/ingredients/ingredient.service');
 const recipeService = require('../src/modules/recipes/recipe.service');
+const userService = require('../src/modules/users/user.service');
 const {
   createDraftSchema,
   createRecipeSchema,
@@ -28,6 +29,24 @@ const RECIPE_ID = '507f1f77bcf86cd799439099';
 const MODERATOR_ID = '507f1f77bcf86cd799439001';
 const INGREDIENT_ID = '507f1f77bcf86cd799439011';
 const UPDATED_AT = new Date('2026-09-15T10:00:00.000Z');
+
+test('reviewed batch acceptance derives attribution and context, requires re-review, and clears explicitly',async(t)=>{
+  const policy={schemaVersion:1,mode:'reviewed_batch',servingsPerBatch:4,minutesPerBatch:40};
+  let stored;
+  t.mock.method(recipeRepository,'createRecipe',async(doc)=>{stored={...doc,_id:RECIPE_ID,updatedAt:UPDATED_AT,__v:1};return stored;});
+  await recipeService.createDraft({title:'Batch Adobo',prepTimeMinutes:15,cookTimeMinutes:40,servings:4,servingTimePolicy:policy},{actorId:MODERATOR_ID,now:UPDATED_AT});
+  assert.equal(stored.servingTimePolicyProvenance.acceptedBy,MODERATOR_ID);
+  assert.equal(stored.servingTimePolicyProvenance.contextHash,recipeService.servingTimeContextHash(stored));
+  t.mock.method(recipeRepository,'findRawById',async()=>stored);
+  let writes=0;
+  t.mock.method(recipeRepository,'updateById',async(_id,ops)=>{writes++; const result={...stored,...ops.$set};for(const k of Object.keys(ops.$unset||{}))delete result[k];return result;});
+  await assert.rejects(recipeService.updateRecipe(RECIPE_ID,{prepTimeMinutes:16,expectedUpdatedAt:UPDATED_AT.toISOString()},{actorId:MODERATOR_ID}),{code:'RECIPE_TIME_POLICY_REVIEW_REQUIRED'});
+  assert.equal(writes,0);
+  const revised=await recipeService.updateRecipe(RECIPE_ID,{prepTimeMinutes:16,servingTimePolicy:policy,expectedUpdatedAt:UPDATED_AT.toISOString()},{actorId:MODERATOR_ID});
+  assert.notEqual(revised.servingTimePolicyProvenance.contextHash,stored.servingTimePolicyProvenance.contextHash);
+  const cleared=await recipeService.updateRecipe(RECIPE_ID,{servingTimePolicy:null,expectedUpdatedAt:UPDATED_AT.toISOString()},{actorId:MODERATOR_ID});
+  assert.equal(cleared.servingTimePolicy,undefined);assert.equal(cleared.servingTimePolicyProvenance,undefined);
+});
 const atlasExecFile = promisify(execFile);
 const QA_PROJECT_ID = '6acb1e1905708eb667a03f01';
 const QA_CLUSTER_NAME = 'wecooked-rank1-qa';
@@ -303,6 +322,10 @@ test.before(async () => {
   const configuration = requireAuthoringTargetConfiguration({ uri, path, mode: 'authoring' });
   await requireAuthoringExternalApproval(configuration);
   approvedAuthoringLiveRun = { uri, path, configuration: JSON.stringify(configuration) };
+});
+
+test.beforeEach((t) => {
+  t.mock.method(userService, 'runPrivilegedAuditTransaction', async ({ mutate }) => mutate({}));
 });
 
 function fullRecipe(overrides = {}) {

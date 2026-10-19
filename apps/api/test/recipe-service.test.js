@@ -14,15 +14,72 @@ const Review = require('../src/modules/reviews/review.model');
 const Ingredient = require('../src/modules/ingredients/ingredient.model');
 const ingredientService = require('../src/modules/ingredients/ingredient.service');
 const recipeService = require('../src/modules/recipes/recipe.service');
+const userService = require('../src/modules/users/user.service');
 const { AppError } = require('../src/shared/errors/app-error');
+
+test.beforeEach((t) => {
+  t.mock.method(userService, 'runPrivilegedAuditTransaction', async ({ mutate }) => mutate({}));
+});
 
 const CHICKEN_ID = '507f1f77bcf86cd799439011';
 const GARLIC_ID = '507f1f77bcf86cd799439012';
 const OTHER_ID = '507f1f77bcf86cd799439013';
 
+test('serving-time v1 uses exact rounding, bounded estimates, unchanged baselines and separate batch rules', () => {
+  const calc = (b,s,p,c,policy) => recipeService.estimateServingTime({ baseServings:b, selectedServings:s, prepTimeMinutes:p, cookTimeMinutes:c, servingTimePolicy:policy });
+  for (const [b,s,p,c,want] of [[4,4,15,40,55],[4,2,15,40,55],[4,5,15,40,60],[4,8,15,40,65],[4,8,0,30,30],[99,100,1,3,9],[9,21,15,40,65]]) {
+    const result=calc(b,s,p,c); assert.equal(result.totalTimeMinutes,want); assert.equal(result.isEstimated,s>b); assert.equal(result.cookTimeMinutes,c);
+  }
+  assert.equal(calc(1,100,15,40).reason,'ratio_limit');
+  assert.equal(calc(4,8,1440,1440).reason,'total_limit');
+  assert.equal(calc(4,8,15,40,{schemaVersion:1,mode:'authored_only'}).reason,'moderator_disabled');
+  assert.equal(calc(4,8,15,40,{schemaVersion:1,mode:'reviewed_batch',servingsPerBatch:4,minutesPerBatch:40}).totalTimeMinutes,105);
+  assert.equal(calc(4,8,15,40,{schemaVersion:1,mode:'reviewed_batch',servingsPerBatch:4,minutesPerBatch:30}).reason,'invalid_policy');
+  for(const bad of [null,undefined,'4',NaN,Infinity,-1,1.5]) assert.equal(calc(4,8,bad,40).reason,'unsupported_input');
+  for(let b=1;b<=100;b++) for(let s=1;s<=100;s++) for(const p of [0,1,15,1440]) {
+    const result=calc(b,s,p,40);
+    if(result.source!=='unavailable') { assert.ok(result.totalTimeMinutes<=2880); assert.equal(result.cookTimeMinutes,40); if(p===0) assert.equal(result.prepTimeMinutes,0); }
+  }
+});
+
+test('serving-time lookup is disabled by default, checks revision and visibility, and never writes', async(t) => {
+  const previous=process.env.COOKING_AUTO1_SERVING_TIME_ENABLED;
+  t.after(()=> { if(previous===undefined) delete process.env.COOKING_AUTO1_SERVING_TIME_ENABLED; else process.env.COOKING_AUTO1_SERVING_TIME_ENABLED=previous; });
+  delete process.env.COOKING_AUTO1_SERVING_TIME_ENABLED;
+  failOnRecipeWrites(t);
+  await assert.rejects(recipeService.getServingTimeEstimate('recipe1',{servings:8,expectedUpdatedAt:'2026-10-17T00:00:00Z'}),{code:'SERVING_TIME_ESTIMATES_DISABLED'});
+  process.env.COOKING_AUTO1_SERVING_TIME_ENABLED='true';
+  const stored=completeStoredRecipe({ updatedAt:new Date('2026-10-17T00:00:00Z'), ingredients:[{ingredientId:activeIngredient(CHICKEN_ID)}] });
+  t.mock.method(recipeRepository,'findByIdWithIngredients',async()=>stored);
+  const result=await recipeService.getServingTimeEstimate('recipe1',{servings:8,expectedUpdatedAt:stored.updatedAt.toISOString()});
+  assert.equal(result.totalTimeMinutes,65); assert.equal(stored.prepTimeMinutes,15); assert.equal(stored.cookTimeMinutes,40);
+  await assert.rejects(recipeService.getServingTimeEstimate('recipe1',{servings:8,expectedUpdatedAt:'2020-01-01T00:00:00Z'}),{code:'RECIPE_STALE'});
+  stored.isActive=false;
+  await assert.rejects(recipeService.getServingTimeEstimate('recipe1',{servings:8,expectedUpdatedAt:stored.updatedAt.toISOString()}),{code:'RECIPE_NOT_FOUND'});
+});
+
 function activeIngredient(id, name = 'Ingredient') {
   return { _id: id, name, isActive: true };
 }
+
+test('saved reviewed batches require matching server provenance and preserve the authored baseline', async (t) => {
+  const previous = process.env.COOKING_AUTO1_SERVING_TIME_ENABLED;
+  t.after(() => { if (previous === undefined) delete process.env.COOKING_AUTO1_SERVING_TIME_ENABLED; else process.env.COOKING_AUTO1_SERVING_TIME_ENABLED = previous; });
+  process.env.COOKING_AUTO1_SERVING_TIME_ENABLED = 'true'; failOnRecipeWrites(t);
+  const stored = completeStoredRecipe({ updatedAt: new Date('2026-10-17T00:00:00Z'),
+    ingredients: [{ ingredientId: activeIngredient(CHICKEN_ID) }],
+    servingTimePolicy: { schemaVersion: 1, mode: 'reviewed_batch', servingsPerBatch: 4, minutesPerBatch: 40 } });
+  t.mock.method(recipeRepository, 'findByIdWithIngredients', async () => stored);
+  const options = { servings: 8, expectedUpdatedAt: stored.updatedAt.toISOString() };
+  assert.equal((await recipeService.getServingTimeEstimate('recipe1', options)).reason, 'invalid_policy');
+  stored.servingTimePolicyProvenance = { acceptedBy: CHICKEN_ID, acceptedAt: stored.updatedAt,
+    policyVersion: 'serving-time-v1', contextHash: recipeService.servingTimeContextHash(stored) };
+  const result = await recipeService.getServingTimeEstimate('recipe1', options);
+  assert.equal(result.totalTimeMinutes, 105); assert.equal(result.source, 'reviewed_batch_v1');
+  assert.equal(stored.cookTimeMinutes, 40); assert.equal(stored.prepTimeMinutes, 15);
+  stored.prepTimeMinutes = 16;
+  assert.equal((await recipeService.getServingTimeEstimate('recipe1', options)).reason, 'invalid_policy');
+});
 
 function inactiveIngredient(id, name = 'Ingredient') {
   return { _id: id, name, isActive: false };
@@ -2332,6 +2389,7 @@ test('readiness and Publish have decision parity, and Publish reruns DUP1 before
     nextUpdatedAt: new Date('2026-09-30T02:00:00.000Z'),
     imageUrlIsPublicHttps: false,
     nutritionSourceUrlIsPublicHttps: false,
+    session: {},
   });
 });
 
@@ -2797,6 +2855,34 @@ test('nutrition clearing removes public data and provenance atomically, while st
   await assert.rejects(() => recipeService.updateRecipe('recipe1', {
     nutrition: null, expectedUpdatedAt: '2026-10-04T00:00:00.000Z',
   }, { actorId: CHICKEN_ID }), { code: 'RECIPE_EDIT_CONFLICT', statusCode: 409 });
+});
+
+test('private heat-usage writes use the signed Moderator Recipe update transaction', async (t) => {
+  const updatedAt = new Date('2026-10-17T00:00:00.000Z');
+  const existing = completeStoredRecipe({ _id: '507f1f77bcf86cd799439099', updatedAt,
+    ingredients: [{ ingredientId: activeIngredient(CHICKEN_ID), quantity: 1, unit: 'kg' }] });
+  let mutation; let audit;
+  t.mock.method(recipeRepository, 'findRawById', async () => existing);
+  t.mock.method(recipeRepository, 'updateById', async (id, update, options) => {
+    mutation = { id, update, options }; return { ...existing, ...update.$set };
+  });
+  t.mock.method(userService, 'runPrivilegedAuditTransaction', async (args) => {
+    audit = args;
+    return args.mutate({ transaction: true });
+  });
+
+  await recipeService.updateRecipeSpiceAutomation(existing._id, {
+    schemaVersion: 1, expectedUpdatedAt: updatedAt.toISOString(),
+    heatUsages: [{ usageIndex: 0, ingredientId: CHICKEN_ID }],
+  }, { actorId: CHICKEN_ID, actorSessionId: '507f1f77bcf86cd799439002' });
+
+  assert.equal(audit.capability, 'catalog.write');
+  assert.equal(audit.event.eventType, 'catalog.recipe.updated');
+  assert.equal(audit.event.targetType, 'recipe');
+  assert.equal(audit.event.targetId, existing._id);
+  assert.deepEqual(audit.event.metadata, {});
+  assert.deepEqual(mutation.options.session, { transaction: true });
+  assert.deepEqual(mutation.update.$set.spiceAutomation.heatUsages, [{ usageIndex: 0, ingredientId: CHICKEN_ID }]);
 });
 
 test('consumer detail rejects malformed present nutrition before ordinary usability filtering', async (t) => {

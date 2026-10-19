@@ -1,5 +1,8 @@
 const recipeRepository = require('./recipe.repository');
+const mongoose = require('mongoose');
+const { createHash } = require('node:crypto');
 const ingredientService = require('../ingredients/ingredient.service');
+const userService = require('../users/user.service');
 const { AppError } = require('../../shared/errors/app-error');
 const imageProvider = require('../uploads/cloudinary-image.provider');
 const { toDuplicateCandidateRecipe, toPublicNutrition } = require('./recipe.serializer');
@@ -19,8 +22,21 @@ const {
   nutritionSourceSchema,
   cookingSchema,
   cookingContextIssues,
+  spiceAutomationBodySchema,
+  servingTimePolicySchema,
 } = require('./recipe.validation');
 const { consumerPublicationFilter } = require('./recipe.visibility');
+
+function runRecipeAuditMutation({ actorId, actorSessionId, eventType, recipeId, mutate }) {
+  return userService.runPrivilegedAuditTransaction({
+    actorUserId: actorId, actorSessionId, capability: 'catalog.write',
+    operation: 'CATALOG_RECIPE_WRITE',
+    event: { eventType, actorKind: 'verified_user', actorUserId: actorId,
+      actorRole: 'moderator', actorSessionId, targetType: 'recipe',
+      targetId: recipeId, outcome: 'success', reasonCode: null, metadata: {} },
+    mutate,
+  });
+}
 const { isPublicHttpsUrl } = require('../../shared/validation/public-https-url');
 
 const SORT_MAP = {
@@ -34,6 +50,78 @@ const SORT_MAP = {
   prepTimeDesc: { prepTimeMinutes: -1, _id: 1 },
   updatedDesc: { updatedAt: -1, _id: 1 },
 };
+
+const SERVING_TIME_VERSION = 'serving-time-v1';
+const CAPACITY_CAVEAT = 'Cook time uses the base recipe. Extra batches or equipment limits may change actual time.';
+
+function estimateServingTime(input, { recipeId = null, recipeUpdatedAt = null } = {}) {
+  const { baseServings: b, selectedServings: s, prepTimeMinutes: p, cookTimeMinutes: c } = input;
+  const result = { schemaVersion: 1, policyVersion: SERVING_TIME_VERSION, recipeId, recipeUpdatedAt,
+    baseServings: Number.isInteger(b) && b >= 1 && b <= 100 ? b : null, selectedServings: s,
+    source: 'unavailable', isEstimated: false, reason: null,
+    prepTimeMinutes: null, cookTimeMinutes: null, totalTimeMinutes: null, capacityCaveat: null };
+  const unavailable = (reason) => ({ ...result, reason });
+  if (![b,s].every((n) => Number.isInteger(n) && n >= 1 && n <= 100)
+    || ![p,c].every((n) => Number.isInteger(n) && n >= 0 && n <= 1440)) return unavailable('unsupported_input');
+  const parsed = servingTimePolicySchema.safeParse(input.servingTimePolicy ?? { schemaVersion: 1, mode: 'heuristic' });
+  if (!parsed.success) return unavailable('invalid_policy');
+  const policy = parsed.data;
+  if (policy.mode === 'reviewed_batch' && c !== Math.ceil(b / policy.servingsPerBatch) * policy.minutesPerBatch) return unavailable('invalid_policy');
+  if (s > b && policy.mode === 'authored_only') return unavailable('moderator_disabled');
+  if (s > 4*b) return unavailable('ratio_limit');
+  const prep = s <= b ? p : p + 5*Math.ceil((p*(s-b))/(10*b));
+  const cook = s > b && policy.mode === 'reviewed_batch' ? Math.ceil(s/policy.servingsPerBatch)*policy.minutesPerBatch : c;
+  const total = prep + cook;
+  if (!Number.isSafeInteger(total) || total > 2880) return unavailable('total_limit');
+  return { ...result, source: s <= b ? 'authored_baseline' : policy.mode === 'reviewed_batch' ? 'reviewed_batch_v1' : 'heuristic_v1',
+    isEstimated: s > b, prepTimeMinutes: prep, cookTimeMinutes: cook, totalTimeMinutes: total,
+    capacityCaveat: s > b ? policy.mode === 'reviewed_batch' ? 'Estimate assumes the reviewed batch capacity and duration.' : CAPACITY_CAVEAT : null };
+}
+
+function servingTimeContextHash(recipe) {
+  return createHash('sha256').update(JSON.stringify({
+    servings: recipe.servings ?? null, prep: recipe.prepTimeMinutes ?? null, cook: recipe.cookTimeMinutes ?? null,
+    instructions: recipe.instructions || [],
+    ingredients: (recipe.ingredients || []).map((entry) => ({
+      ingredientId: String(entry.ingredientId?._id || entry.ingredientId || '').toLowerCase(), quantity: entry.quantity ?? null,
+      unit: entry.unit ?? null, note: entry.note ?? null, optional: entry.optional ?? false,
+    })),
+  })).digest('hex');
+}
+
+function applyServingTimePolicy(doc, policy, { actorId, now }) {
+  if (policy == null) { delete doc.servingTimePolicy; delete doc.servingTimePolicyProvenance; return; }
+  const parsed = parseAuthoringValue(servingTimePolicySchema, policy, 'servingTimePolicy');
+  if (parsed.mode === 'reviewed_batch' && estimateServingTime({ baseServings: doc.servings, selectedServings: doc.servings,
+    prepTimeMinutes: doc.prepTimeMinutes, cookTimeMinutes: doc.cookTimeMinutes, servingTimePolicy: parsed }).source === 'unavailable') {
+    throw new AppError('The batch rule must match complete authored base time and servings.', { statusCode: 400, code: 'VALIDATION_ERROR' });
+  }
+  if (!actorId) throw new AppError('Authenticated policy reviewer is required.', { statusCode: 400, code: 'VALIDATION_ERROR' });
+  doc.servingTimePolicy = parsed;
+  doc.servingTimePolicyProvenance = { acceptedBy: actorId, acceptedAt: now, policyVersion: SERVING_TIME_VERSION, contextHash: servingTimeContextHash(doc) };
+}
+
+async function getServingTimeEstimate(id, { servings, expectedUpdatedAt, isAdmin = false }) {
+  // This flag remains unset until the owner approves actual-recipe runtime review.
+  if (process.env.COOKING_AUTO1_SERVING_TIME_ENABLED !== 'true') {
+    throw new AppError('Serving-time estimates are not enabled.', { statusCode: 503, code: 'SERVING_TIME_ESTIMATES_DISABLED' });
+  }
+  const recipe = await getRecipeById(id, { isAdmin, includeTimePolicyContext: true });
+  if (!expectedUpdatedAt || new Date(recipe.updatedAt).getTime() !== new Date(expectedUpdatedAt).getTime()) {
+    throw new AppError('Recipe changed. Refresh before estimating time.', { statusCode: 409, code: 'RECIPE_STALE' });
+  }
+  const input = { baseServings: recipe.servings, selectedServings: servings,
+    prepTimeMinutes: recipe.prepTimeMinutes, cookTimeMinutes: recipe.cookTimeMinutes, servingTimePolicy: recipe.servingTimePolicy };
+  const result = estimateServingTime(input, { recipeId: String(recipe._id || recipe.id), recipeUpdatedAt: new Date(recipe.updatedAt).toISOString() });
+  if (recipe.servingTimePolicy?.mode === 'reviewed_batch') {
+    const proof = recipe.servingTimePolicyProvenance;
+    if (!proof?.acceptedBy || proof.acceptedAt == null || !Number.isFinite(new Date(proof.acceptedAt).getTime()) || proof.policyVersion !== SERVING_TIME_VERSION
+      || proof.contextHash !== servingTimeContextHash(recipe)) {
+      return { ...result, source: 'unavailable', isEstimated: false, reason: 'invalid_policy', prepTimeMinutes: null, cookTimeMinutes: null, totalTimeMinutes: null, capacityCaveat: null };
+    }
+  }
+  return result;
+}
 
 const SMART_COLLECTIONS = Object.freeze([
   Object.freeze({ key: 'quick-meals', name: 'Quick Meals' }),
@@ -481,7 +569,7 @@ function toNonAdminView(recipe) {
 function buildPublishedRecipeDocument({
   title, description, region, category, difficulty, prepTimeMinutes,
   cookTimeMinutes, servings, ingredients, instructions, steps,
-  dietaryTags = [], imageUrl, imageAssetId, nutrition, nutritionSource, cooking,
+  dietaryTags = [], imageUrl, imageAssetId, nutrition, nutritionSource, cooking, servingTimePolicy,
 }, { actorId, now = new Date() } = {}) {
   const doc = {
     title: normalizeTitle(title),
@@ -508,6 +596,7 @@ function buildPublishedRecipeDocument({
   if (region !== undefined) doc.region = region;
   if (category !== undefined) doc.category = category;
   applyNutritionToDocument(doc, nutrition, nutritionSource, { actorId, now });
+  if (servingTimePolicy !== undefined) applyServingTimePolicy(doc, servingTimePolicy, { actorId, now });
   doc.nutritionSourceUrlIsPublicHttps = deriveNutritionSourceUrlIsPublicHttps(doc.nutritionProvenance);
 
   return doc;
@@ -638,7 +727,7 @@ function throwPublishReadinessIssue(evaluation) {
   throw duplicateReviewError(issue.code, issue.message, evaluation.duplicateReview);
 }
 
-async function createRecipe(input, { actorId, now = new Date() } = {}) {
+async function createRecipe(input, { actorId, actorSessionId, now = new Date() } = {}) {
   const candidate = { ...input };
   const duplicateReview = candidate.duplicateReview;
   delete candidate.duplicateReview;
@@ -650,7 +739,13 @@ async function createRecipe(input, { actorId, now = new Date() } = {}) {
   await assertCookingIngredientsActive(doc.cooking);
   const freshReview = await compareRecipeSubject(doc);
   enforceDuplicateReview(freshReview, duplicateReview);
-  return recipeRepository.createRecipe(doc);
+  const recipeId = new mongoose.Types.ObjectId();
+  doc._id = recipeId;
+  const outcome = await runRecipeAuditMutation({
+    actorId, actorSessionId, eventType: 'catalog.recipe.created', recipeId,
+    mutate: async (session) => ({ winner: true, recipe: await recipeRepository.createRecipe(doc, { session }) }),
+  });
+  return outcome.recipe;
 }
 
 async function checkRecipeDuplicates({ recipeId, expectedUpdatedAt, candidate }) {
@@ -688,7 +783,7 @@ async function checkRecipeDuplicates({ recipeId, expectedUpdatedAt, candidate })
   return compareRecipeSubject(subject, { excludeId: subject._id });
 }
 
-async function createDraft(input, { actorId, now = new Date() } = {}) {
+async function createDraft(input, { actorId, actorSessionId, now = new Date() } = {}) {
   const doc = {
     title: normalizeTitle(input.title),
     publicationStatus: 'draft',
@@ -719,8 +814,15 @@ async function createDraft(input, { actorId, now = new Date() } = {}) {
   if (input.imageAssetId !== undefined) doc.imageAssetId = input.imageAssetId;
   doc.imageUrlIsPublicHttps = deriveImageUrlIsPublicHttps(doc.imageUrl);
   applyNutritionToDocument(doc, input.nutrition, input.nutritionSource, { actorId, now });
+  if (input.servingTimePolicy !== undefined) applyServingTimePolicy(doc, input.servingTimePolicy, { actorId, now });
   doc.nutritionSourceUrlIsPublicHttps = deriveNutritionSourceUrlIsPublicHttps(doc.nutritionProvenance);
-  return recipeRepository.createRecipe(doc);
+  const recipeId = new mongoose.Types.ObjectId();
+  doc._id = recipeId;
+  const outcome = await runRecipeAuditMutation({
+    actorId, actorSessionId, eventType: 'catalog.recipe.draft_created', recipeId,
+    mutate: async (session) => ({ winner: true, recipe: await recipeRepository.createRecipe(doc, { session }) }),
+  });
+  return outcome.recipe;
 }
 
 // Raw lookup with no visibility filtering, for trusted cross-module use
@@ -732,8 +834,8 @@ function findRecipeById(id) {
 
 // HTTP-facing lookup: a non-admin caller gets a 404 for an archived or
 // unusable recipe exactly as if it didn't exist.
-async function getRecipeById(id, { isAdmin } = {}) {
-  const recipe = await recipeRepository.findByIdWithIngredients(id);
+async function getRecipeById(id, { isAdmin, includeSpiceAutomation = false, includeTimePolicyContext = false } = {}) {
+  const recipe = await recipeRepository.findByIdWithIngredients(id, { includeSpiceAutomation });
   if (!recipe) {
     throw notFoundError();
   }
@@ -743,7 +845,7 @@ async function getRecipeById(id, { isAdmin } = {}) {
     toPublicNutrition(recipe.nutrition);
     if (!isUsableForNonAdmin(recipe)) throw notFoundError();
   }
-  return isAdmin ? recipe : toNonAdminView(recipe);
+  return isAdmin || includeTimePolicyContext ? recipe : toNonAdminView(recipe);
 }
 
 // A plain, stable { id, name } ingredient summary for one usage entry —
@@ -1065,8 +1167,8 @@ async function listRecipes({
   return { items, total, page, limit };
 }
 
-async function updateRecipe(id, patch, { actorId, now = new Date() } = {}) {
-  const existing = await recipeRepository.findRawById(id);
+async function updateRecipe(id, patch, { actorId, actorSessionId, now = new Date(), session, spiceAlternativeAppendOnly = false } = {}) {
+  const existing = await recipeRepository.findRawById(id, ...(session ? [{ session }] : []));
   if (!existing) {
     throw notFoundError();
   }
@@ -1075,6 +1177,9 @@ async function updateRecipe(id, patch, { actorId, now = new Date() } = {}) {
   patch = contentPatch;
   assertCurrentPrecondition(existing, expectedUpdatedAt);
   const expectedRevision = snapshotRevision(existing);
+  if (patch.servingTimePolicy !== undefined && expectedUpdatedAt === undefined) {
+    throw new AppError('expectedUpdatedAt is required for time policy writes.', { statusCode: 400, code: 'VALIDATION_ERROR' });
+  }
   if (existing.cooking != null && patch.cooking === undefined
     && (patch.ingredients !== undefined || patch.servings !== undefined
       || patch.instructions !== undefined || patch.steps !== undefined)) {
@@ -1157,10 +1262,28 @@ async function updateRecipe(id, patch, { actorId, now = new Date() } = {}) {
     // persist it wholesale rather than merging with what's stored.
     await assertIngredientsActive(patch.ingredients);
     update.ingredients = normalizeIngredients(patch.ingredients);
+    // Ingredient-list edits may reorder or replace usages. Force moderators to
+    // confirm the new rows again instead of remapping marks by position.
+    unset.spiceAutomation = '';
   }
   if (patch.cooking !== undefined) {
     if (patch.cooking === null) unset.cooking = '';
     else update.cooking = normalizeCooking(patch.cooking);
+    if (spiceAlternativeAppendOnly) {
+      const original = existing.cooking == null ? null
+        : typeof existing.cooking.toObject === 'function' ? existing.cooking.toObject() : existing.cooking;
+      const previous = cookingForValidation(original);
+      const next = cookingForValidation(patch.cooking);
+      const count = previous?.spiceAlternatives.length || 0;
+      if (!next || (previous && (next.defaultSpiceLevel !== previous.defaultSpiceLevel
+        || JSON.stringify(next.stepTimers) !== JSON.stringify(previous.stepTimers)
+        || JSON.stringify(next.spiceAlternatives.slice(0, count)) !== JSON.stringify(previous.spiceAlternatives)))) {
+        throw conflictError();
+      }
+      // Private publication only appends. Do not normalize or reauthor any
+      // pre-existing alternative (including omitted/null usage metadata).
+      update.cooking.spiceAlternatives = [...(original?.spiceAlternatives || []), ...update.cooking.spiceAlternatives.slice(count)];
+    }
   }
   if (actorId) update.updatedBy = actorId;
 
@@ -1169,6 +1292,17 @@ async function updateRecipe(id, patch, { actorId, now = new Date() } = {}) {
     ...update,
   };
   for (const field of Object.keys(unset)) delete merged[field];
+  if (existing.servingTimePolicy?.mode === 'reviewed_batch' && patch.servingTimePolicy === undefined
+    && servingTimeContextHash(existing) !== servingTimeContextHash(merged)) {
+    throw new AppError('Re-review or clear the batch rule when its Recipe context changes.', { statusCode: 409, code: 'RECIPE_TIME_POLICY_REVIEW_REQUIRED' });
+  }
+  if (patch.servingTimePolicy !== undefined) {
+    applyServingTimePolicy(merged, patch.servingTimePolicy, { actorId, now });
+    for (const field of ['servingTimePolicy', 'servingTimePolicyProvenance']) {
+      if (merged[field] === undefined) unset[field] = '';
+      else update[field] = merged[field];
+    }
+  }
   assertCookingValid(merged);
   await assertCookingIngredientsActive(merged.cooking);
   update.imageUrlIsPublicHttps = deriveImageUrlIsPublicHttps(merged.imageUrl);
@@ -1210,12 +1344,28 @@ async function updateRecipe(id, patch, { actorId, now = new Date() } = {}) {
   if (Object.keys(update).length > 0) ops.$set = update;
   if (Object.keys(unset).length > 0) ops.$unset = unset;
 
-  const updated = await recipeRepository.updateById(id, ops, {
+  const writeOptions = {
     expectedUpdatedAt, expectedRevision, nextUpdatedAt: nextRecipeUpdatedAt(existing, now),
-  });
-  if (!updated) {
-    throw conflictError();
+    includeSpiceAutomation: true,
+  };
+  let updated;
+  if (session || !actorSessionId) {
+    // Cooking spice-draft publication owns this transaction. Direct service
+    // callers without an authenticated session also retain their existing
+    // internal-call behavior; HTTP callers supply actorSessionId below.
+    updated = await recipeRepository.updateById(id, ops, { ...writeOptions, session });
+  } else {
+    const outcome = await runRecipeAuditMutation({
+      actorId, actorSessionId, eventType: 'catalog.recipe.updated', recipeId: existing._id,
+      mutate: async (transactionSession) => {
+        const result = await recipeRepository.updateById(id, ops, { ...writeOptions, session: transactionSession });
+        if (!result) throw conflictError();
+        return { winner: true, recipe: result };
+      },
+    });
+    updated = outcome.recipe;
   }
+  if (!updated) throw conflictError();
 
   // Database state changes first. Cleanup is best-effort and can never roll
   // back a successful recipe update or delete an unmanaged external image.
@@ -1229,6 +1379,42 @@ async function updateRecipe(id, patch, { actorId, now = new Date() } = {}) {
   return updated;
 }
 
+async function updateRecipeSpiceAutomation(id, body, { actorId, actorSessionId, now = new Date() } = {}) {
+  const parsed = parseAuthoringValue(spiceAutomationBodySchema, body, 'spiceAutomation');
+  const existing = await recipeRepository.findRawById(id);
+  if (!existing) throw notFoundError();
+  if (existing.isActive !== true) throw inactiveRecipeError();
+  assertCurrentPrecondition(existing, parsed.expectedUpdatedAt);
+  const expectedRevision = snapshotRevision(existing);
+  const ingredients = Array.isArray(existing.ingredients) ? existing.ingredients : [];
+  const heatUsages = [...parsed.heatUsages].sort((a, b) => a.usageIndex - b.usageIndex).map((entry) => {
+    const current = ingredients[entry.usageIndex];
+    const currentId = String(current?.ingredientId?._id || current?.ingredientId || '').toLowerCase();
+    if (!current || currentId !== entry.ingredientId.toLowerCase()) {
+      throw new AppError('Ingredient usages changed. Reload the recipe and select the current rows again.', {
+        statusCode: 409, code: 'RECIPE_EDIT_CONFLICT',
+      });
+    }
+    return { usageIndex: entry.usageIndex, ingredientId: entry.ingredientId };
+  });
+  const nextUpdatedAt = nextRecipeUpdatedAt(existing, now);
+  const update = { $set: { updatedBy: actorId } };
+  if (heatUsages.length) update.$set.spiceAutomation = { schemaVersion: 1, heatUsages };
+  else update.$unset = { spiceAutomation: '' };
+  const outcome = await runRecipeAuditMutation({
+    actorId, actorSessionId, eventType: 'catalog.recipe.updated', recipeId: existing._id,
+    mutate: async (session) => {
+      const saved = await recipeRepository.updateById(id, update, {
+        expectedUpdatedAt: parsed.expectedUpdatedAt, expectedRevision, nextUpdatedAt,
+        includeSpiceAutomation: true, session,
+      });
+      if (!saved) throw conflictError();
+      return { winner: true, recipe: saved };
+    },
+  });
+  return outcome.recipe;
+}
+
 async function getRecipePublishReadiness(id, { expectedUpdatedAt, duplicateReview }) {
   const existing = await recipeRepository.findRawById(id);
   if (!existing) throw notFoundError();
@@ -1237,7 +1423,7 @@ async function getRecipePublishReadiness(id, { expectedUpdatedAt, duplicateRevie
   return toPublishReadinessProjection(existing, evaluation);
 }
 
-async function publishRecipe(id, { expectedUpdatedAt, duplicateReview } = {}, { actorId, now = new Date() } = {}) {
+async function publishRecipe(id, { expectedUpdatedAt, duplicateReview } = {}, { actorId, actorSessionId, now = new Date() } = {}) {
   const existing = await recipeRepository.findRawById(id);
   if (!existing) throw notFoundError();
   assertCurrentPrecondition(existing, expectedUpdatedAt);
@@ -1250,34 +1436,46 @@ async function publishRecipe(id, { expectedUpdatedAt, duplicateReview } = {}, { 
   await assertCookingIngredientsActive(existing.cooking);
 
   const atomicUpdatedAt = expectedUpdatedAt || existing.updatedAt?.toISOString?.() || existing.updatedAt;
-  const published = await recipeRepository.publishById(id, {
-    actorId,
-    publishedAt: existing.publishedAt || now,
-    expectedUpdatedAt: atomicUpdatedAt,
-    expectedRevision,
-    nextUpdatedAt: nextRecipeUpdatedAt(existing, now),
-    imageUrlIsPublicHttps: deriveImageUrlIsPublicHttps(existing.imageUrl),
-    nutritionSourceUrlIsPublicHttps: deriveNutritionSourceUrlIsPublicHttps(existing.nutritionProvenance),
+  const outcome = await runRecipeAuditMutation({
+    actorId, actorSessionId, eventType: 'catalog.recipe.published', recipeId: existing._id,
+    mutate: async (session) => {
+      const published = await recipeRepository.publishById(id, {
+        actorId,
+        publishedAt: existing.publishedAt || now,
+        expectedUpdatedAt: atomicUpdatedAt,
+        expectedRevision,
+        nextUpdatedAt: nextRecipeUpdatedAt(existing, now),
+        imageUrlIsPublicHttps: deriveImageUrlIsPublicHttps(existing.imageUrl),
+        nutritionSourceUrlIsPublicHttps: deriveNutritionSourceUrlIsPublicHttps(existing.nutritionProvenance),
+        session,
+      });
+      if (!published) throw conflictError();
+      return { winner: true, recipe: published };
+    },
   });
-  if (!published) throw conflictError();
-  return published;
+  return outcome.recipe;
 }
 
-async function archiveRecipe(id, { expectedUpdatedAt } = {}, { actorId } = {}) {
+async function archiveRecipe(id, { expectedUpdatedAt } = {}, { actorId, actorSessionId } = {}) {
   const existing = await recipeRepository.findRawById(id);
   if (!existing) throw notFoundError();
   assertCurrentPrecondition(existing, expectedUpdatedAt);
+  if (!existing.isActive) return recipeRepository.findByIdWithIngredients(id);
   const expectedRevision = snapshotRevision(existing);
-  const archived = await recipeRepository.archiveById(id, {
-    actorId, expectedUpdatedAt, expectedRevision, nextUpdatedAt: nextRecipeUpdatedAt(existing),
+  const outcome = await runRecipeAuditMutation({
+    actorId, actorSessionId, eventType: 'catalog.recipe.archived', recipeId: existing._id,
+    mutate: async (session) => {
+      const archived = await recipeRepository.archiveById(id, {
+        actorId, expectedUpdatedAt, expectedRevision, nextUpdatedAt: nextRecipeUpdatedAt(existing), session,
+      });
+      if (!archived) throw conflictError();
+      return { winner: true, recipe: archived };
+    },
   });
-  if (!archived) {
-    throw conflictError();
-  }
-  return archived;
+  return outcome.recipe;
 }
 
-async function restoreRecipe(id, { expectedUpdatedAt } = {}, { actorId } = {}) {
+async function restoreRecipe(id, { expectedUpdatedAt } = {}, { actorId, actorSessionId } = {}) {
   const existing = await recipeRepository.findRawById(id);
   if (!existing) throw notFoundError();
   assertCurrentPrecondition(existing, expectedUpdatedAt);
@@ -1288,22 +1486,31 @@ async function restoreRecipe(id, { expectedUpdatedAt } = {}, { actorId } = {}) {
   }
   assertCookingValid(existing);
   await assertCookingIngredientsActive(existing.cooking);
+  if (existing.isActive) return recipeRepository.findByIdWithIngredients(id);
   const atomicUpdatedAt = expectedUpdatedAt || existing.updatedAt?.toISOString?.() || existing.updatedAt;
-  const restored = await recipeRepository.restoreById(id, {
-    actorId,
-    expectedUpdatedAt: atomicUpdatedAt,
-    expectedRevision,
-    nextUpdatedAt: nextRecipeUpdatedAt(existing),
-    imageUrlIsPublicHttps: deriveImageUrlIsPublicHttps(existing.imageUrl),
-    nutritionSourceUrlIsPublicHttps: deriveNutritionSourceUrlIsPublicHttps(existing.nutritionProvenance),
+  const outcome = await runRecipeAuditMutation({
+    actorId, actorSessionId, eventType: 'catalog.recipe.restored', recipeId: existing._id,
+    mutate: async (session) => {
+      const restored = await recipeRepository.restoreById(id, {
+        actorId,
+        expectedUpdatedAt: atomicUpdatedAt,
+        expectedRevision,
+        nextUpdatedAt: nextRecipeUpdatedAt(existing),
+        imageUrlIsPublicHttps: deriveImageUrlIsPublicHttps(existing.imageUrl),
+        nutritionSourceUrlIsPublicHttps: deriveNutritionSourceUrlIsPublicHttps(existing.nutritionProvenance),
+        session,
+      });
+      if (!restored) throw conflictError();
+      return { winner: true, recipe: restored };
+    },
   });
-  if (!restored) {
-    throw conflictError();
-  }
-  return restored;
+  return outcome.recipe;
 }
 
 module.exports = {
+  estimateServingTime,
+  getServingTimeEstimate,
+  servingTimeContextHash,
   createRecipe,
   checkRecipeDuplicates,
   createDraft,
@@ -1316,6 +1523,7 @@ module.exports = {
   listSmartCollections,
   getSmartCollection,
   updateRecipe,
+  updateRecipeSpiceAutomation,
   getRecipePublishReadiness,
   publishRecipe,
   archiveRecipe,

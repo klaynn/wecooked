@@ -1,3 +1,4 @@
+const { pathToFileURL } = require('node:url');
 const { AppError } = require('../../shared/errors/app-error');
 
 const MAX_JSONLD_BYTES = 256 * 1024;
@@ -39,7 +40,9 @@ function collectJsonLdText(node, output) {
 }
 
 async function extractRecipeJsonLd(html, { parseHtml } = {}) {
-  const parse = parseHtml || (await import('parse5')).parse;
+  // Resolve through CommonJS first, including the local API launcher's
+  // NODE_PATH dependencies. ESM bare imports do not consult NODE_PATH.
+  const parse = parseHtml || (await import(pathToFileURL(require.resolve('parse5')).href)).parse;
   const document = parse(html);
   const blocks = [];
   collectJsonLdText(document, blocks);

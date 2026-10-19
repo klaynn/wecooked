@@ -2,6 +2,10 @@ process.env.NODE_ENV = 'test';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const {
   MAX_JSONLD_BYTES,
   extractRecipeJsonLd,
@@ -70,4 +74,52 @@ test('only exact application/ld+json script types are inspected', async () => {
   const candidate = JSON.stringify({ '@type': 'Recipe', name: 'Valid' });
   const markup = `<script type="text/javascript">${candidate}</script><script type="APPLICATION/LD+JSON ; profile=x">${candidate}</script>`;
   assert.equal((await extractRecipeJsonLd(markup)).name, 'Valid');
+});
+
+test('loads the ESM parser through NODE_PATH for preview success and safe extraction failures', (t) => {
+  // The local API snapshot uses CommonJS NODE_PATH dependencies. Keep the
+  // fixture outside the checkout so a local node_modules cannot mask this bug.
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'recipe-jsonld-resolution-'));
+  t.after(() => {
+    assert.equal(path.dirname(path.resolve(fixture)), path.resolve(os.tmpdir()));
+    fs.rmSync(fixture, { recursive: true, force: true });
+  });
+  for (const relative of [
+    'modules/recipes/recipe-jsonld-extractor.js',
+    'shared/errors/app-error.js',
+  ]) {
+    const target = path.join(fixture, relative);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(__dirname, '../src', relative), target);
+  }
+  const child = spawnSync(process.execPath, ['-e', `
+    const assert = require('node:assert/strict');
+    const { extractRecipeJsonLd } = require('./modules/recipes/recipe-jsonld-extractor');
+    (async () => {
+      const markup = '<script type="application/ld+json">' + JSON.stringify({
+        '@graph': [{ '@type': 'Organization' }, {
+          '@type': 'Recipe', name: 'Carbonara Recipe Filipino Style',
+        }],
+      }) + '</script>';
+      assert.equal((await extractRecipeJsonLd(markup)).name, 'Carbonara Recipe Filipino Style');
+      for (const [html, code] of [
+        ['<html>No structured recipe</html>', 'RECIPE_IMPORT_NO_RECIPE'],
+        ['<script type="application/ld+json">{broken</script>', 'RECIPE_IMPORT_JSONLD_INVALID'],
+      ]) {
+        await assert.rejects(() => extractRecipeJsonLd(html), error =>
+          error.statusCode === 422 && error.code === code);
+      }
+    })().catch(error => { console.error(error); process.exitCode = 1; });
+  `], {
+    cwd: fixture,
+    env: {
+      ...process.env,
+      NODE_PATH: path.dirname(path.dirname(path.dirname(require.resolve('parse5')))),
+    },
+    encoding: 'utf8',
+    timeout: 10_000,
+    windowsHide: true,
+  });
+  assert.equal(child.error, undefined);
+  assert.equal(child.status, 0, child.stderr);
 });
