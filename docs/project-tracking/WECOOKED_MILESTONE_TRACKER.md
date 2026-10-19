@@ -228,7 +228,7 @@ Test results above are from the 10-19 ledger (REPORTED); none re-run. Not inspec
 |---|---|---|
 | API | `node --test` (`apps/api`) | 2751 tests, 2730 pass, 0 fail, 21 skipped |
 | Admin | `node --test` (`apps/admin`) | 412 tests, 412 pass, 0 fail |
-| Mobile | `npx jest --silent` (`apps/mobile`) | 108 suites, 2095 tests, 0 fail |
+| Mobile | `npx jest --silent` (`apps/mobile`) | 108 suites, 2096 tests, 0 fail |
 | Admin build | `npx vite build` (outDir in scratch) | succeeded |
 
 Skips are the opt-in Mongo suites (`STAFF_AUDIT1_S3_MONGO_QA=1` for the S3 route suite, same pattern as S1). **NOT RUN, NOT CLAIMED AS PASS:** every physical Mongo suite including the S3 15-test suite on this branch, devices/native, browser accessibility, provider calls, independent review of the ported code.
