@@ -5,10 +5,53 @@ export const AUDIT_EVENT_TYPES = Object.freeze([
   'admin.staff.moderator_approved',
   'admin.staff.application_rejected',
   'admin.staff.moderator_demoted',
+  'staff.application.submitted',
+  'auth.login.succeeded',
+  'auth.login.failed',
+  'auth.social_login.succeeded',
+  'auth.social_login.failed',
+  'account.registered',
+  'account.reactivated',
+  'account.password_changed',
+  'account.password_reset_requested',
+  'account.password_reset',
+  'account.email_change_requested',
+  'account.email_change_cancelled',
+  'account.email_change_completed',
+  'account.deactivated',
+  'session.created',
+  'session.rotated',
+  'session.revoked',
+  'session.refresh_rejected',
+  'session.all_revoked',
+  'session.cleanup_failed',
+  'community.post.created',
+  'community.post.deleted',
+  'community.comment.created',
+  'community.comment.deleted',
+  'catalog.recipe.created',
+  'catalog.recipe.draft_created',
+  'catalog.recipe.updated',
+  'catalog.recipe.published',
+  'catalog.recipe.archived',
+  'catalog.recipe.restored',
+  'catalog.ingredient.created',
+  'catalog.ingredient.updated',
+  'catalog.ingredient.archived',
+  'catalog.ingredient.restored',
+  'catalog.substitution.created',
+  'catalog.substitution.updated',
+  'catalog.substitution.archived',
+  'catalog.substitution.restored',
+  'security.authorization.denied',
+  'security.audit_log.read',
 ]);
 
-export const AUDIT_TARGET_TYPES = Object.freeze(['user', 'moderator_application']);
-export const AUDIT_OUTCOMES = Object.freeze(['success', 'partial_failure']);
+export const AUDIT_TARGET_TYPES = Object.freeze([
+  'user', 'session', 'community_post', 'community_comment', 'recipe',
+  'ingredient', 'substitution', 'moderator_application',
+]);
+export const AUDIT_OUTCOMES = Object.freeze(['success', 'denied', 'failure', 'partial_failure']);
 export const AUDIT_ACTOR_ROLES = Object.freeze(['user', 'moderator', 'admin']);
 
 const OBJECT_ID_PATTERN = /^[a-f\d]{24}$/i;

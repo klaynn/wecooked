@@ -304,7 +304,7 @@ export function AuditLogsView({
             <select value={draft.eventType} onChange={(event) => onDraftChange('eventType', event.target.value)}>
               <option value="">All events</option>
               {AUDIT_EVENT_TYPES.map((value) => (
-                <option key={value} value={value}>{EVENT_LABELS[value]}</option>
+                <option key={value} value={value}>{EVENT_LABELS[value] || optionLabel(value)}</option>
               ))}
             </select>
           </label>
@@ -322,7 +322,7 @@ export function AuditLogsView({
             <select value={draft.targetType} onChange={(event) => onDraftChange('targetType', event.target.value)}>
               <option value="">All target types</option>
               {AUDIT_TARGET_TYPES.map((value) => (
-                <option key={value} value={value}>{TARGET_LABELS[value]}</option>
+                <option key={value} value={value}>{TARGET_LABELS[value] || optionLabel(value)}</option>
               ))}
             </select>
           </label>
