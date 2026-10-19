@@ -144,7 +144,7 @@ test('start errors map to safe wording and leave the session intact', async () =
   for (const [error, text] of [
     [new ApiError('x', { code: 'MFA_RECENT_AUTH_REQUIRED', status: 403 }), 'For your security, sign out and sign in again, then set up two-factor within five minutes.'],
     [new ApiError('x', { code: 'MFA_ALREADY_ENABLED', status: 409 }), 'Two-factor sign-in is already on for this account.'],
-    [new ApiError('x', { code: 'MFA_STATE_CHANGED', status: 409 }), "Two-factor setup isn't available right now."],
+    [new ApiError('x', { code: 'MFA_STATE_CHANGED', status: 409 }), "Two-factor setup isn't available right now. If you just tried, wait 5 minutes and try again."],
     [new ApiError('x', { kind: 'network' }), 'Check your connection and try again.'],
   ]) {
     api.post.mockRejectedValueOnce(error);

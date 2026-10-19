@@ -227,7 +227,7 @@ export default function SecurityScreen({ navigation }) {
       setMfaStep('confirm');
     } catch (err) {
       if (!mountedRef.current) return;
-      setMfaError(mfaSetupMessage(err, "Two-factor setup isn't available right now."));
+      setMfaError(mfaSetupMessage(err, "Two-factor setup isn't available right now. If you just tried, wait 5 minutes and try again."));
       setMfaStep('idle');
     } finally { mfaBusyRef.current = false; }
   };
