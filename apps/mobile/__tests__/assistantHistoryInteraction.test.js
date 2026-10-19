@@ -571,6 +571,15 @@ it('drops pending content at the known deadline and ignores a later otherwise va
   expect(view.queryByText('Deadline question')).toBeNull(); expect(view.queryByText('Fresh answer')).toBeNull();
   expect(sendCalls()).toHaveLength(1);
 });
+it('keeps an unsent composer draft when the app resumes and refreshes the open conversation', async () => {
+  api.get.mockImplementation(async (path) => path === ROOT ? { conversations: [A], pageInfo } : opened(A));
+  mount(); await openA();
+  fireEvent.changeText(view.getByLabelText('Question for Chef Assistant'), 'Unsent draft');
+  await act(async () => mockResume('active'));
+  await flush();
+  expect(view.getByLabelText('Question for Chef Assistant').props.value).toBe('Unsent draft');
+  expect(view.queryByText('Saved answer')).not.toBeNull();
+});
 it('checks a known expired deadline on resume even if background timers did not run', async () => {
   jest.useFakeTimers(); jest.setSystemTime(new Date('2026-11-13T23:59:59.999Z'));
   const parent = { ...A, expiresAt: '2026-11-14T00:00:00.000Z' };
