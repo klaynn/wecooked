@@ -35,3 +35,25 @@ Upgrade the existing Bitwarden Secrets Manager choice to a plan that includes ev
 ## What is not claimed
 
 No resolver exists, no provider was contacted, and nothing here makes MFA production-ready. Isolated Mongo QA of rate limits and the device tests remain open.
+
+## Verification update — 2026-10-19 (later) — still PROPOSED, nothing approved
+
+Owner direction recorded: keep **Bitwarden Secrets Manager** as the intended provider; do not call key custody final until audit logging is verified; do not claim the resolver is complete until it is configured and tested against the real provider. Checked against Bitwarden's public documentation today (no account, token or provider request was made):
+
+| Question | Finding | Source |
+|---|---|---|
+| Free plan limits | Up to 2 users, 3 projects, 3 machine accounts. **Event/audit logs: not included.** | bitwarden.com/help/secrets-manager-plans |
+| Teams plan | Unlimited secrets/projects/users; up to 20 machine accounts; **event logs included**. Enterprise appears to include them (inferred from the table). | same |
+| Does it log secret reads? | Yes. Event type **2100 "Accessed a secret"**; each machine account has an Event logs tab with timestamped records of actions taken with it. Retained indefinitely; 367 days viewable at a time; CSV export and Public API `/events`. | bitwarden.com/help/event-logs, /help/machine-accounts |
+| Does the log name the machine account as the actor for a token-based read? | **Not stated in the documentation.** The per-machine-account tab implies it. **Must be confirmed in a Teams trial** by reading one secret with a machine-account token and finding the 2100 event. | — |
+| Node SDK | `@bitwarden/sdk-napi` (access-token login, read secrets, scoped to the token). Described as **beta**; a community thread reports it failing for a user. Settings key casing (`api_url` vs `apiUrl`) is inconsistent between README and users. | npm / community.bitwarden.com |
+
+**Conclusion.** Free is acceptable for isolated development only; it cannot satisfy section 9's access-audit requirement, so **production needs Teams (or above)**. SEC2 key custody is **not finalized**: the actor-attribution check and a real end-to-end read are still outstanding, and the SDK's beta status is a delivery risk.
+
+**Smallest amendment proposed (owner approval required; not applied):**
+- Add exactly `apps/api/src/modules/auth/mfa-key-resolver.bitwarden.js` and `apps/api/test/mfa-key-resolver.bitwarden.test.js`; wire it in `apps/api/src/server.js` only when `MFA_ROLLOUT_ENABLED` is true; add one dependency, `@bitwarden/sdk-napi`, to `apps/api/package.json` with the lockfile.
+- Design kept minimal: at startup, log in once with the access token from the deployment secret store, read the named secrets once, hold them in memory only, and expose the existing eight resolver methods synchronously from that cache. No per-request provider call, no key material in logs or `.env`, startup fails closed if any secret is missing.
+- Tests use a fake client only. A provider-backed run is a separate gate, performed by the owner against a Teams trial.
+- `MFA_ENROLLMENT_ENABLED` stays false until the actor-attribution check and the provider-backed run pass.
+
+**Fallback if the SDK proves unusable:** the same resolver interface can be backed by AWS KMS/Secrets Manager with CloudTrail (see the options table); only the adapter file changes.
