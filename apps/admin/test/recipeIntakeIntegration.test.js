@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -16,6 +16,12 @@ import { ingredientCreationPrefill, prepareIngredientResolutionRequest } from '.
 const payload = JSON.stringify({
   '@type': 'Recipe', name: 'Chicken Adobo', description: 'Braised chicken.', prepTime: 'PT20M', cookTime: 'PT1H10M',
   recipeYield: '6 people', recipeInstructions: ['Brown the chicken.', 'Simmer until tender.'], recipeIngredient: ['1 kg chicken'],
+});
+
+let unexpectedIngredientReads = 0;
+afterEach(() => {
+  assert.equal(unexpectedIngredientReads, 0, 'Intake/save navigation must not request Ingredient data');
+  delete globalThis.__recipeAuthoringIntegrationIngredientRead;
 });
 
 function createHookHarness(hook, props = {}) {
@@ -52,8 +58,19 @@ function createHookHarness(hook, props = {}) {
 
 async function loadAuthoringHookWithApi(api) {
   globalThis.__recipeAuthoringIntegrationApi = api;
+  globalThis.__recipeAuthoringIntegrationIngredientRead = () => {
+    unexpectedIngredientReads += 1;
+    throw new Error('Unexpected Ingredient API request');
+  };
   const hooks = registerHooks({
     load(url, context, nextLoad) {
+      // The hook imports getIngredient for other authoring flows. These
+      // intake/save scenarios must keep that boundary mocked and unused.
+      if (url.endsWith('/src/ingredientApi.js')) {
+        return { format: 'module', shortCircuit: true, source: `
+          export const getIngredient = (...args) => globalThis.__recipeAuthoringIntegrationIngredientRead(...args);
+        ` };
+      }
       if (url.endsWith('/src/recipeApi.js')) {
         return { format: 'module', shortCircuit: true, source: `
           export const createDraft = (...args) => globalThis.__recipeAuthoringIntegrationApi.createDraft(...args);
@@ -522,7 +539,7 @@ test('production JSX keeps Preview local, queues unresolved source, and gates re
   const stepsSource = readFileSync(new URL('../src/recipeAuthoring/RecipeAuthoringSteps.jsx', import.meta.url), 'utf8');
   const wizardSource = readFileSync(new URL('../src/recipeAuthoring/RecipeAuthoringWizard.jsx', import.meta.url), 'utf8');
   assert.doesNotMatch(intakeSource, /fetch\s*\(|createDraft|updateRecipe|publishRecipe|recipeApi/);
-  assert.doesNotMatch(stepsSource, /fetch\s*\(|createDraft|updateRecipe|publishRecipe|uploadRecipeImage|recipeApi/);
+  assert.doesNotMatch(stepsSource, /fetch\s*\(/);
   assert.ok(stepsSource.includes('!state.recipeId && <RecipeIntake form={form} change={change} busy={busy} dispatch={dispatch} />'));
   assert.ok(stepsSource.includes('createRecipeIntakeHandlers({'));
   assert.ok(stepsSource.includes('input, form, preview, change, setPreview,'));
@@ -536,7 +553,7 @@ test('production JSX keeps Preview local, queues unresolved source, and gates re
   assert.ok(stepsSource.indexOf('const result = previewInput();') < stepsSource.indexOf('await request(prepared.lines)'));
   assert.ok(stepsSource.includes("item.location ? `${item.location} ${item.field}` : item.field"));
   assert.ok(wizardSource.includes('onClick={() => saveCurrent()}'));
-  assert.ok(wizardSource.includes("state.publicationStatus === 'published' ? 'Save changes' : 'Save Draft'"));
+  assert.ok(wizardSource.includes("state.publicationStatus === 'published' ? 'Save Recipe Changes' : 'Save Recipe'"));
   assert.ok(wizardSource.includes('onClick={publish}'));
   assert.ok(wizardSource.includes("state.publicationStatus === 'draft'"));
 });

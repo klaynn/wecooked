@@ -10,6 +10,7 @@ import { createServer } from 'vite';
 const adminRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appSource = fs.readFileSync(path.join(adminRoot, 'src/App.jsx'), 'utf8');
 const shellCss = fs.readFileSync(path.join(adminRoot, 'src/styles/shell.css'), 'utf8');
+const indexHtml = fs.readFileSync(path.join(adminRoot, 'index.html'), 'utf8');
 const server = await createServer({
   root: adminRoot,
   logLevel: 'silent',
@@ -19,8 +20,12 @@ const server = await createServer({
 });
 
 let ProfileMenu;
+let StaffShell;
+let ThemeControl;
+let AdminNavigation;
+let containDialogTab;
 try {
-  ({ ProfileMenu } = await server.ssrLoadModule('/src/App.jsx'));
+  ({ ProfileMenu, StaffShell, ThemeControl, AdminNavigation, containDialogTab } = await server.ssrLoadModule('/src/App.jsx'));
 } catch (error) {
   await server.close();
   throw error;
@@ -56,11 +61,69 @@ test('Admin and Moderator navigation use role-appropriate visual groups', () => 
   assert.match(shellCss, /\.wc-nav-section-label/);
 });
 
-test('role and existing account treatments remain explicit for both workspaces', () => {
-  assert.match(appSource, /<div className="wc-role-label">Admin<\/div>/);
+test('shell role labels render the supplied backend role and never grant destinations', () => {
+  for (const role of ['admin', 'moderator']) {
+    const markup = renderToStaticMarkup(React.createElement(StaffShell, {
+      identity: { role, name: 'Backend identity' }, navigation: null, account: null,
+      theme: 'system', onThemeChange() {},
+    }));
+    assert.match(markup, new RegExp('class="wc-role-label">' + role.toUpperCase()));
+    assert.match(markup, new RegExp('class="wc-mobile-role">' + role.toUpperCase()));
+    assert.match(markup, /Notifications unavailable/);
+    assert.match(markup, /Search unavailable/);
+    assert.doesNotMatch(markup, /unread|revenue|projects/i);
+  }
+  const unknown = renderToStaticMarkup(React.createElement(StaffShell, { identity: null }));
+  assert.match(unknown, /class="wc-role-label">STAFF/);
   assert.doesNotMatch(appSource, /Delete admin account|DeleteAccountModal|confirmDeleteAccount|firebaseAccountAvailable/);
-  assert.match(appSource, /<div className="wc-role-label">Moderator<\/div>/);
-  assert.match(appSource, /className="wc-nav-item wc-signout-item" onClick=\{onSignOut\}/);
+});
+
+test('sidebar brand uses the supplied pan mark, clear hierarchy, and registered favicon', () => {
+  const markup = renderToStaticMarkup(React.createElement(StaffShell, {
+    identity: { role: 'admin' }, navigation: null, account: null,
+    theme: 'system', onThemeChange() {},
+  }));
+  assert.match(markup, /class="wc-brand-image" src="\/brand\/wecooked-pan-icon\.png" alt=""/);
+  assert.ok(markup.indexOf('wc-brand-subtitle') < markup.indexOf('wc-role-section'));
+  assert.match(markup, /wc-brand-subtitle">STAFF PORTAL/);
+  assert.match(indexHtml, /rel="icon" type="image\/png" href="\/brand\/wecooked-pan-icon\.png"/);
+  assert.ok(fs.existsSync(path.join(adminRoot, 'public/brand/wecooked-pan-icon.png')));
+});
+
+test('theme controls preserve mutually exclusive Light Dark System choices', () => {
+  for (const theme of ['light', 'dark', 'system']) {
+    const markup = renderToStaticMarkup(React.createElement(ThemeControl, { value: theme }));
+    assert.equal((markup.match(/aria-pressed="true"/g) || []).length, 1);
+    assert.equal((markup.match(/aria-label="(?:Light|Dark|System) theme"/g) || []).length, 3);
+    assert.match(markup, /role="group" aria-label="Color theme"/);
+  }
+});
+
+test('Admin navigation retains exactly its existing role-authorized destinations', () => {
+  const markup = renderToStaticMarkup(React.createElement(AdminNavigation, { tab: 'overview', setTab() {} }));
+  for (const label of ['Overview','Recipes','Ingredients','Substitutions','Users','Staff Management','Audit Logs']) assert.ok(markup.includes(label));
+  assert.equal((markup.match(/aria-current="page"/g) || []).length, 1);
+});
+
+test('dialog Tab boundaries wrap across visible enabled controls in both directions', () => {
+  let focused;
+  let prevented = 0;
+  const control = (name, visible = true, disabled = false) => ({
+    tabIndex: 0, disabled, getClientRects: () => visible ? [{}] : [], focus: () => { focused = name; },
+  });
+  const first = control('first');
+  const last = control('last');
+  const dialog = {
+    querySelectorAll: () => [control('hidden', false), first, last, control('disabled', true, true)],
+    ownerDocument: { activeElement: last },
+  };
+  const event = { key: 'Tab', currentTarget: dialog, shiftKey: false, preventDefault: () => { prevented++; } };
+  containDialogTab(event);
+  assert.equal(focused, 'first');
+  dialog.ownerDocument.activeElement = first;
+  containDialogTab({ ...event, shiftKey: true });
+  assert.equal(focused, 'last');
+  assert.equal(prevented, 2);
 });
 
 test('closed Admin account trigger has a meaningful name without a dangling control', () => {
@@ -92,6 +155,15 @@ test('shell styling stays scoped and covers required responsive widths', () => {
   assert.match(shellCss, /\.wc-admin \.wc-staff-main/);
   assert.match(shellCss, /@media \(max-width: 900px\)/);
   assert.match(shellCss, /@media \(max-width: 620px\)/);
-  assert.match(shellCss, /overflow-x: auto/);
+  assert.match(shellCss, /width: 240px/);
+  assert.match(shellCss, /height: 56px/);
+  assert.match(shellCss, /--sidebar: #eeeef0/);
+  assert.match(shellCss, /--surface: #ffffff/);
+  assert.match(shellCss, /--text-secondary: #52525b/);
+  assert.match(shellCss, /--border: #d4d4d8/);
+  assert.match(shellCss, /\.wc-admin\.wc-staff-authenticated\.wc-dark\s*\{[^}]*--background: #09090b;[^}]*--sidebar: #111113;[^}]*--surface: #17171a/s);
+  assert.match(shellCss, /\.wc-nav-drawer::backdrop/);
+  assert.match(appSource, /dialog\.showModal\(\)/);
+  assert.match(appSource, /event\.key === 'Escape'/);
   assert.doesNotMatch(shellCss, /^button\s*\{/m);
 });

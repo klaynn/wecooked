@@ -18,7 +18,9 @@ const pageFiles = [
 test('every management page places the shared pagination before its results table', () => {
   for (const file of pageFiles) {
     const contents = source(file);
-    const pagination = contents.lastIndexOf('<ManagementPagination');
+    // The cursor-based audit viewer owns its own results navigation instead of the numbered pager.
+    const pagination = Math.max(contents.lastIndexOf('<ManagementPagination'),
+      contents.lastIndexOf('<nav className="wc-audit-pagination"'));
     const standardTable = contents.lastIndexOf('<div className="wc-table-wrap"');
     const table = standardTable >= 0
       ? standardTable
@@ -51,7 +53,7 @@ test('management headers and controls use the compact utility density', () => {
 test('recipe actions retain the existing role gate', () => {
   const recipes = source('RecipesTab.jsx');
   assert.match(recipes, /!canWrite && <span className="wc-pill active">Read-only<\/span>/);
-  assert.match(recipes, /canWrite && <button className="wc-btn-primary"[^>]*>.*Add recipe/s);
+  assert.match(recipes, /canWrite && <button type="button" className="wc-btn-primary[^"]*"[^>]*>.*Add recipe/s);
   assert.match(recipes, /canWrite \? .* : 'View'/s);
   assert.match(recipes, /\{canWrite && \(recipe\.isActive/);
 });

@@ -331,7 +331,8 @@ test('URL import handler exposes loading, safe error, retry, and success without
 function findElement(node, type) {
   if (!node || typeof node !== 'object') return null;
   if (node.type === type) return node;
-  const children = Array.isArray(node.props?.children) ? node.props.children : [node.props?.children];
+  // React flattens nested child arrays (e.g. whitespace text plus a mapped list), so the walker must too.
+  const children = [node.props?.children].flat(Infinity);
   for (const child of children) {
     const found = findElement(child, type);
     if (found) return found;
@@ -449,7 +450,8 @@ function resolutionEntry(kind, index, candidates = [], truncated = false) {
 function findElementMatching(node, predicate) {
   if (!node || typeof node !== 'object') return null;
   if (predicate(node)) return node;
-  const children = Array.isArray(node.props?.children) ? node.props.children : [node.props?.children];
+  // React flattens nested child arrays (whitespace text beside a mapped list), so the walker must too.
+  const children = [node.props?.children].flat(Infinity);
   for (const child of children) {
     const match = findElementMatching(child, predicate);
     if (match) return match;

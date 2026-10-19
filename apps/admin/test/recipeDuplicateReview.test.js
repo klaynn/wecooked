@@ -211,6 +211,7 @@ async function loadAuthoringHookWithApi(api) {
       }
       if (url.endsWith('/src/apiClient.js')) {
         return { format: 'module', shortCircuit: true, source: `
+          export const api = Object.freeze({});
           export class ApiError extends Error {
             constructor(message, options = {}) { super(message); Object.assign(this, options); }
             get isForbidden() { return this.status === 403; }

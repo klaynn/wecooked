@@ -58,6 +58,7 @@ export default function RecipeDraftReview({ onOpenDraft, onAuthorityLost, refres
   const [listState, setListState] = useState({ items: [], pagination: null, loading: true, error: '' });
   const [selected, setSelected] = useState(null);
   const [reviewState, setReviewState] = useState({ status: 'idle', projection: null, error: '' });
+  const searchInputRef = useRef(null);
   const generation = useRef(0);
   const listGeneration = useRef(0);
   const replacementLoading = useRef(true);
@@ -80,6 +81,13 @@ export default function RecipeDraftReview({ onOpenDraft, onAuthorityLost, refres
     setPage(1);
     setListNonce((value) => value + 1);
   }, [beginListReplacement]);
+
+  const clearSearch = () => {
+    beginListReplacement();
+    setSearch('');
+    setPage(1);
+    requestAnimationFrame(() => searchInputRef.current?.focus());
+  };
 
   useEffect(() => {
     let active = true;
@@ -174,16 +182,17 @@ export default function RecipeDraftReview({ onOpenDraft, onAuthorityLost, refres
     return 'Not checked';
   };
   return <section className="wc-review-view" aria-label="Draft review">
-    <style>{`
-      .wc-review-toolbar{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px}.wc-review-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,.65fr);gap:16px;align-items:start}.wc-review-panel{border:1px solid var(--stone-light);border-radius:12px;padding:16px;background:var(--parchment)}.wc-review-panel h2,.wc-review-panel h3{margin-top:0}.wc-review-status{padding:10px;border-radius:8px;background:var(--sage-light);color:var(--sage-deep)}.wc-review-error,.wc-review-warning{padding:10px;border-radius:8px;background:#E9D3CB;color:var(--clay)}.wc-review-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.wc-review-evidence{color:var(--stone);font-size:12px;margin-top:3px}.wc-review-selected{outline:2px solid var(--sage);outline-offset:-2px}.wc-review-updated{white-space:nowrap}.wc-review-panel li{margin-bottom:8px}@media(max-width:900px){.wc-review-grid{grid-template-columns:1fr}}
-    `}</style>
     <div className="wc-review-toolbar">
-      <div className="wc-search"><Search size={15} /><input aria-label="Search Draft titles" placeholder="Search Draft titles…" value={search} onChange={(event) => {
+      <div className="wc-search"><Search size={15} aria-hidden="true" /><input ref={searchInputRef} aria-label="Search Draft titles" placeholder="Search Draft titles…" value={search} onChange={(event) => {
         if (event.target.value === search) return;
         beginListReplacement();
         setSearch(event.target.value);
         setPage(1);
       }} /></div>
+      {search.trim() && <div className="wc-review-active-search" role="group" aria-label="Active Draft search">
+        <span>Title contains: {search.trim()}</span>
+        <button type="button" className="wc-btn-secondary" onClick={clearSearch}>Clear search</button>
+      </div>}
       <button className="wc-btn-secondary" onClick={refreshList}>Refresh list</button>
     </div>
     {listState.error && <div className="wc-review-error" role="alert"><AlertCircle size={15} /> {listState.error} <button className="wc-btn-secondary" onClick={refreshList}>Retry</button></div>}
@@ -194,7 +203,7 @@ export default function RecipeDraftReview({ onOpenDraft, onAuthorityLost, refres
     }} />}
     <div className="wc-review-grid">
       {!listState.error && <div className="wc-table-wrap" aria-busy={listState.loading}>
-        {listState.loading && !listState.items.length ? <div className="wc-rcp-status">Loading Drafts…</div> : !listState.items.length ? <div className="wc-empty"><ChefHat size={28} /><div>No active Drafts match this view.</div></div> : <table className="wc-table">
+        {listState.loading && !listState.items.length ? <div className="wc-rcp-status" role="status">Loading Drafts…</div> : !listState.items.length ? <div className="wc-empty"><ChefHat size={28} aria-hidden="true" /><div>{search.trim() ? 'No active Drafts match this search.' : 'No active Drafts currently need review.'}{search.trim() && <button type="button" className="wc-review-empty-reset" onClick={clearSearch}>Clear search and show active Drafts</button>}</div></div> : <table className="wc-table">
           <thead><tr><th>Title</th><th>Status</th><th>Updated</th><th>Readiness</th><th>Action</th></tr></thead>
           <tbody>{listState.items.map((recipe) => <tr key={recipe.id} className={selected?.id === recipe.id ? 'wc-review-selected' : ''} aria-selected={selected?.id === recipe.id || undefined}>
             <td>{recipe.title}</td><td><span className="wc-pill inactive">Draft</span></td><td className="wc-review-updated"><time dateTime={recipe.updatedAt}>{formatDate(recipe.updatedAt)}</time></td>

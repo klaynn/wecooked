@@ -1,6 +1,6 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
-  LayoutDashboard, ChefHat, Users, X,
+  LayoutDashboard, ChefHat, Users, X, Menu, Search, Bell, Sun, Moon, Monitor,
   Leaf, Check, CheckCircle2, LogOut, Mail, Lock, Eye, EyeOff,
   AlertCircle, ArrowRight, User, Settings, HelpCircle,
   Accessibility, ChevronDown, Carrot, ShieldAlert, Replace, ShieldCheck, UserCog, ScrollText,
@@ -49,8 +49,95 @@ import {
   validateStaffName,
 } from './staffContracts.js';
 import { completeStaffPasswordChange, updateStaffName } from './staffAccountActions.js';
+import { Button } from './components/ui/button.jsx';
+import { Card } from './components/ui/card.jsx';
 
 const DISPLAY_PREFS_KEY = 'wecooked-admin-display-prefs';
+
+export function ThemeControl({ value = 'system', onChange }) {
+  return <div className="wc-theme-control" role="group" aria-label="Color theme">
+    {[['light', Sun], ['dark', Moon], ['system', Monitor]].map(([theme, Icon]) => (
+      <Button key={theme} variant="ghost" size="icon" aria-label={`${theme[0].toUpperCase()}${theme.slice(1)} theme`}
+        aria-pressed={value === theme} onClick={() => onChange?.(theme)}><Icon size={15} aria-hidden="true" /></Button>
+    ))}
+  </div>;
+}
+
+export function containDialogTab(event) {
+  if (event.key !== 'Tab') return;
+  const dialog = event.currentTarget;
+  const controls = Array.from(dialog.querySelectorAll('button, a[href], input, select, textarea, [tabindex]'))
+    .filter((node) => !node.disabled && node.tabIndex >= 0 && node.getClientRects().length);
+  const first = controls[0];
+  const last = controls[controls.length - 1];
+  const active = dialog.ownerDocument.activeElement;
+  if (controls.length && ((!event.shiftKey && active === last) || (event.shiftKey && active === first))) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
+}
+
+export function StaffShell({ identity, navigation, account, theme, onThemeChange, children }) {
+  const [narrow, setNarrow] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [notice, setNotice] = useState('');
+  const drawer = useRef(null);
+  const menuTrigger = useRef(null);
+  const role = identity?.role === 'admin' ? 'ADMIN' : identity?.role === 'moderator' ? 'MODERATOR' : 'STAFF';
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 900px)');
+    const change = () => { setNarrow(media.matches); setDrawerOpen(false); };
+    change();
+    media.addEventListener('change', change);
+    return () => media.removeEventListener('change', change);
+  }, []);
+  useEffect(() => {
+    const dialog = drawer.current;
+    if (!dialog) return;
+    if (drawerOpen && !dialog.open) dialog.showModal();
+    if (!drawerOpen && dialog.open) dialog.close();
+  }, [drawerOpen, narrow]);
+  const sidebar = <aside className="wc-sidebar wc-staff-sidebar">
+    <div className="wc-brand">
+      <span className="wc-brand-badge"><img className="wc-brand-image" src="/brand/wecooked-pan-icon.png" alt="" /></span>
+      <span className="wc-brand-copy">
+        <span className="wc-brand-name">WeCooked</span>
+        <span className="wc-brand-subtitle">STAFF PORTAL</span>
+      </span>
+    </div>
+    <div className="wc-role-section"><span className="wc-role-label">{role}</span></div>
+    {narrow && <Button className="wc-drawer-close" variant="ghost" size="icon" aria-label="Close navigation" onClick={() => setDrawerOpen(false)}><X size={17} /></Button>}
+    <div className="wc-shell-navigation" onClick={(event) => { if (event.target.closest('button')) setDrawerOpen(false); }}>{navigation}</div>
+    <div className="wc-sidebar-footer" onClick={(event) => {
+      if (event.target.closest('.wc-dropdown-item, .wc-signout-item')) setDrawerOpen(false);
+    }}>{account}</div>
+  </aside>;
+  return <div className="wc-shell-layout">
+    {narrow ? <dialog ref={drawer} className="wc-nav-drawer" aria-label={`${role} navigation`} onKeyDown={containDialogTab}
+      onCancel={(event) => { event.preventDefault(); setDrawerOpen(false); }}
+      onClose={() => {
+        setDrawerOpen(false);
+        if (!document.querySelector('.wc-account-dialog[open]')) menuTrigger.current?.focus();
+      }}
+      onClick={(event) => { if (event.target === event.currentTarget) setDrawerOpen(false); }}>{sidebar}</dialog> : sidebar}
+    <div className="wc-shell-body">
+      <header className="wc-shell-header">
+        <Button ref={menuTrigger} className="wc-mobile-menu" variant="ghost" size="icon" aria-label="Open navigation"
+          aria-haspopup="dialog" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(true)}><Menu size={18} /></Button>
+        <span className="wc-mobile-role">{role}</span>
+        <Button className="wc-shell-search" variant="outline" size="sm" aria-label="Search unavailable"
+          onClick={() => setNotice('Search is not available in the Staff Portal.')}><Search size={15} /><span>Search…</span><kbd>Unavailable</kbd></Button>
+        <div className="wc-shell-header-actions">
+          <Button variant="ghost" size="icon" aria-label="Notifications unavailable"
+            onClick={() => setNotice('Notifications are not available in the Staff Portal.')}><Bell size={16} /></Button>
+          <ThemeControl value={theme} onChange={onThemeChange} />
+        </div>
+      </header>
+      {notice && <div className="wc-shell-notice" role="status"><span>{notice}</span><Button variant="ghost" size="icon" aria-label="Dismiss message" onClick={() => setNotice('')}><X size={15} /></Button></div>}
+      <main className="wc-main wc-staff-main" id="staff-main">{children}</main>
+    </div>
+  </div>;
+}
 
 export function AdminNavigation({ tab, setTab }) {
   return (
@@ -64,6 +151,9 @@ export function AdminNavigation({ tab, setTab }) {
         >
           <LayoutDashboard size={17} /> Overview
         </button>
+      </div>
+      <div className="wc-nav-group">
+        <p className="wc-nav-section-label">Catalog</p>
         <button
           className={`wc-nav-item ${tab === 'recipes' ? 'active' : ''}`}
           onClick={() => setTab('recipes')}
@@ -102,6 +192,9 @@ export function AdminNavigation({ tab, setTab }) {
         >
           <UserCog size={17} /> Staff Management
         </button>
+      </div>
+      <div className="wc-nav-group">
+        <p className="wc-nav-section-label">Monitoring</p>
         <button
           className={`wc-nav-item ${tab === 'audit-logs' ? 'active' : ''}`}
           onClick={() => setTab('audit-logs')}
@@ -144,7 +237,7 @@ export async function loadRecipeDashboardData(request = listRecipes) {
 // for the current session even if persistence isn't available.
 async function safeGet(key, shared = false) {
   try {
-    if (!window.storage) return null;
+    if (!window.storage) return { value: window.localStorage.getItem(key) };
     const r = await window.storage.get(key, shared);
     return r || null;
   } catch (e) {
@@ -153,7 +246,7 @@ async function safeGet(key, shared = false) {
 }
 async function safeSet(key, value, shared = false) {
   try {
-    if (!window.storage) return false;
+    if (!window.storage) { window.localStorage.setItem(key, value); return true; }
     await window.storage.set(key, value, shared);
     return true;
   } catch (e) {
@@ -195,7 +288,16 @@ function WeCookedAdminApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [displayOpen, setDisplayOpen] = useState(false);
-  const [displayPrefs, setDisplayPrefs] = useState({ theme: 'light', reduceMotion: false });
+  const [displayPrefs, setDisplayPrefs] = useState({ theme: 'system', reduceMotion: false });
+  const [systemDark, setSystemDark] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (!media) return undefined;
+    const change = () => setSystemDark(media.matches);
+    change();
+    media.addEventListener('change', change);
+    return () => media.removeEventListener('change', change);
+  }, []);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
 
   const [resetToken, setResetToken] = useState(() => resetTokenFromHash(window.location.hash));
@@ -289,7 +391,7 @@ function WeCookedAdminApp() {
       if (p && p.value && !cancelled) {
         try {
           const parsed = JSON.parse(p.value);
-          setDisplayPrefs((prev) => ({ ...prev, ...parsed }));
+          setDisplayPrefs({ theme: ['light', 'dark', 'system'].includes(parsed.theme) ? parsed.theme : 'system', reduceMotion: parsed.reduceMotion === true });
         } catch (e) { /* corrupt data, keep defaults */ }
       }
       if (!cancelled) setPrefsLoaded(true);
@@ -384,13 +486,13 @@ function WeCookedAdminApp() {
   }
 
   // The REST-hydrated backend user is the sole displayed Staff identity.
-  const identity = backendStaffIdentity(backend.user);
+  const identity = backend.user ? { ...backendStaffIdentity(backend.user), role: backend.user.role } : null;
 
   const portalDestination = getPortalDestination(staffState.data?.mode);
   const catalogPolicy = getCatalogPolicy(staffState.data?.mode);
 
   return (
-    <div className={`wc-admin ${displayPrefs.theme === 'dark' ? 'wc-dark' : ''} ${displayPrefs.reduceMotion ? 'wc-reduce-motion' : ''}`}>
+    <div className={`wc-admin ${['admin', 'moderator'].includes(portalDestination) ? 'wc-staff-authenticated' : ''} ${displayPrefs.theme === 'dark' || (displayPrefs.theme === 'system' && systemDark) ? 'wc-dark' : ''} ${displayPrefs.reduceMotion ? 'wc-reduce-motion' : ''}`}>
       <style>{`
         .wc-admin {
           --cream: #FAF9F6;
@@ -1082,25 +1184,17 @@ function WeCookedAdminApp() {
           catalogPolicy={catalogPolicy}
           onSignOut={signOut}
           onAuthorityLost={refreshAuthority}
+          theme={displayPrefs.theme}
+          onThemeChange={(theme) => updateDisplayPrefs({ theme })}
         />
       ) : portalDestination !== 'admin' ? (
         <StaffBootstrapError message="The Staff Portal returned an unsupported access state." onRetry={() => refreshStaffState()} onSignOut={signOut} />
       ) : (
         <>
-          <aside className="wc-sidebar wc-staff-sidebar">
-            <div className="wc-brand">
-              <div className="wc-brand-badge">
-                <Leaf size={18} color="#4A5D4E" />
-              </div>
-              <div>
-                <div className="wc-brand-name">WeCooked</div>
-                <div className="wc-brand-sub">Staff Portal</div>
-                <div className="wc-role-label">Admin</div>
-              </div>
-            </div>
-            <AdminNavigation tab={tab} setTab={setTab} />
-            <div className="wc-sidebar-footer">
-              <ProfileMenu
+          <StaffShell identity={identity} theme={displayPrefs.theme}
+            onThemeChange={(theme) => updateDisplayPrefs({ theme })}
+            navigation={<AdminNavigation tab={tab} setTab={setTab} />}
+            account={<ProfileMenu
                 account={identity}
                 open={profileMenuOpen}
                 onToggle={() => setProfileMenuOpen((o) => !o)}
@@ -1109,11 +1203,7 @@ function WeCookedAdminApp() {
                 onOpenSettings={() => { setSettingsOpen(true); setProfileMenuOpen(false); }}
                 onOpenHelp={() => { setHelpOpen(true); setProfileMenuOpen(false); }}
                 onOpenDisplay={() => { setDisplayOpen(true); setProfileMenuOpen(false); }}
-              />
-            </div>
-          </aside>
-
-          <main className="wc-main wc-staff-main">
+              />}>
             {tab === 'overview' && (
               <OverviewTab
                 totalRecipes={recipeStats.total}
@@ -1156,7 +1246,7 @@ function WeCookedAdminApp() {
             {tab === 'staff' && <StaffManagementTab onAuthorityLost={refreshAuthority} />}
 
             {tab === 'audit-logs' && <AuditLogsTab onAuthorityLost={refreshAuthority} />}
-          </main>
+          </StaffShell>
 
           {settingsOpen && (
             <SettingsModal
@@ -1193,25 +1283,26 @@ export function ModeratorWorkspace({
   catalogPolicy,
   onSignOut,
   onAuthorityLost,
+  theme,
+  onThemeChange,
 }) {
   const areas = [
     { id: 'recipes', label: 'Recipes', description: 'Author, review, and publish recipes for the shared catalog.', icon: ChefHat },
     { id: 'ingredients', label: 'Ingredients', description: 'Maintain ingredient records and catalog consistency.', icon: Carrot },
     { id: 'substitutions', label: 'Substitutions', description: 'Maintain approved ingredient substitutions.', icon: Replace },
   ];
+  const [catalog, setCatalog] = useState({ status: 'idle', total: 0, latest: [] });
+  useEffect(() => {
+    if (tab !== 'moderator-home' || identity?.role !== 'moderator') return undefined;
+    let cancelled = false;
+    setCatalog({ status: 'loading', total: 0, latest: [] });
+    loadRecipeDashboardData().then((result) => { if (!cancelled) setCatalog(result); });
+    return () => { cancelled = true; };
+  }, [tab, identity?.role, identity?.email]);
 
   return (
-    <>
-      <aside className="wc-sidebar wc-staff-sidebar">
-        <div className="wc-brand">
-          <div className="wc-brand-badge"><Leaf size={18} color="#4A5D4E" /></div>
-          <div>
-            <div className="wc-brand-name">WeCooked</div>
-            <div className="wc-brand-sub">Staff Portal</div>
-            <div className="wc-role-label">Moderator</div>
-          </div>
-        </div>
-        <nav className="wc-nav" aria-label="Moderator workspace">
+    <StaffShell identity={identity} theme={theme} onThemeChange={onThemeChange}
+      navigation={<nav className="wc-nav" aria-label="Moderator workspace">
           <div className="wc-nav-group">
             <p className="wc-nav-section-label">Main</p>
             <button className={`wc-nav-item ${tab === 'moderator-home' ? 'active' : ''}`} onClick={() => setTab('moderator-home')} aria-current={tab === 'moderator-home' ? 'page' : undefined}><LayoutDashboard size={17} /> Overview</button>
@@ -1222,19 +1313,15 @@ export function ModeratorWorkspace({
               <button key={id} className={`wc-nav-item ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)} aria-current={tab === id ? 'page' : undefined}><Icon size={17} /> {label}</button>
             ))}
           </div>
-        </nav>
-        <div className="wc-sidebar-footer">
-          <div className="wc-staff-identity">
+        </nav>}
+      account={<><div className="wc-staff-identity">
             <span className="wc-profile-avatar" aria-hidden="true">{initials(identity?.name, identity?.email)}</span>
             <span className="wc-profile-info">
               <span className="wc-profile-name">{identity?.name || 'Moderator'}</span>
               <span className="wc-profile-email">{identity?.email}</span>
             </span>
           </div>
-          <button className="wc-nav-item wc-signout-item" onClick={onSignOut}><LogOut size={17} /> Sign Out</button>
-        </div>
-      </aside>
-      <main className="wc-main wc-staff-main">
+          <button className="wc-nav-item wc-signout-item" onClick={onSignOut}><LogOut size={17} /> Sign Out</button></>}>
         {tab === 'recipes' && (
           <RecipesTab
             canWrite={catalogPolicy.canWriteCatalog}
@@ -1259,10 +1346,15 @@ export function ModeratorWorkspace({
             <header className="wc-dashboard-header">
               <div>
                 <div className="wc-dashboard-eyebrow"><ShieldCheck size={15} /> Catalog operations</div>
-                <h1>Moderator Workspace</h1>
+                <h1>Moderator Overview</h1>
                 <p>Manage the recipe, ingredient, and substitution records that power the shared catalog.</p>
               </div>
             </header>
+            <Card className="wc-moderator-summary">
+              <ChefHat size={18} aria-hidden="true" /><span>Recipes in catalog</span>
+              <strong>{catalog.status === 'ready' ? catalog.total : '—'}</strong>
+              <small>{catalog.status === 'error' ? 'Catalog total unavailable' : catalog.status === 'ready' ? 'Current server total' : 'Loading catalog…'}</small>
+            </Card>
             <section className="wc-dashboard-section" aria-labelledby="moderator-work-areas">
               <div className="wc-dashboard-section-heading">
                 <div>
@@ -1286,10 +1378,17 @@ export function ModeratorWorkspace({
                 ))}
               </div>
             </section>
+            <section className="wc-dashboard-section wc-moderator-latest" aria-labelledby="moderator-latest-heading">
+              <div className="wc-dashboard-section-heading"><h2 id="moderator-latest-heading">Latest recipes</h2>
+                <button className="wc-dashboard-text-action" onClick={() => setTab('recipes')}>Open recipes <ArrowRight size={15} /></button>
+              </div>
+              {catalog.status !== 'ready' ? <div className="wc-dashboard-state" role="status">{catalog.status === 'error' ? 'Recipe data is unavailable.' : 'Loading recipe data…'}</div>
+                : catalog.latest.length === 0 ? <div className="wc-dashboard-state">No recipes are currently in the catalog.</div>
+                  : <ul className="wc-dashboard-recipe-list">{catalog.latest.map((recipe) => <li key={recipe.id}><strong>{recipe.title}</strong><small>{categoryLabel(recipe.category) || regionLabel(recipe.region) || 'Recipe'}</small></li>)}</ul>}
+            </section>
           </div>
         )}
-      </main>
-    </>
+    </StaffShell>
   );
 }
 
@@ -1307,11 +1406,27 @@ export function ProfileMenu({
   account, open, onToggle, onClose, onSignOut,
   onOpenSettings, onOpenHelp, onOpenDisplay,
 }) {
+  const container = useRef(null);
+  const trigger = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const outside = (event) => { if (!container.current?.contains(event.target)) onClose(); };
+    const escape = (event) => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(); trigger.current?.focus(); }
+    };
+    document.addEventListener('pointerdown', outside);
+    const current = container.current;
+    current?.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('pointerdown', outside); current?.removeEventListener('keydown', escape); };
+  }, [open, onClose]);
   if (!account) return null;
 
   return (
-    <div className="wc-profile">
+    <div className="wc-profile" ref={container} onBlur={(event) => {
+      if (open && !event.currentTarget.contains(event.relatedTarget)) onClose();
+    }}>
       <button
+        ref={trigger}
         className="wc-profile-btn"
         onClick={onToggle}
         aria-label={open ? 'Close account menu' : 'Open account menu'}
@@ -1328,7 +1443,6 @@ export function ProfileMenu({
 
       {open && (
         <>
-          <div className="wc-profile-backdrop" onClick={onClose} />
           <div className="wc-profile-dropdown" id="wc-account-menu">
             <button className="wc-dropdown-item" onClick={onOpenSettings}>
               <Settings size={15} /> Settings &amp; privacy
@@ -1348,6 +1462,23 @@ export function ProfileMenu({
       )}
     </div>
   );
+}
+
+function AccountDialog({ onClose, label, children }) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    const current = dialog.current;
+    const restore = document.querySelector('.wc-profile-btn') || document.querySelector('.wc-mobile-menu');
+    current.showModal();
+    return () => {
+      current.close();
+      if (restore?.isConnected && restore.getClientRects().length) restore.focus();
+      else document.querySelector('.wc-mobile-menu')?.focus();
+    };
+  }, []);
+  return <dialog ref={dialog} className="wc-modal-overlay wc-account-dialog" aria-label={label} onKeyDown={containDialogTab}
+    onCancel={(event) => { event.preventDefault(); onClose(); }}
+    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>{children}</dialog>;
 }
 
 function SettingsModal({
@@ -1417,7 +1548,7 @@ function SettingsModal({
   }
 
   return (
-    <div className="wc-modal-overlay" onClick={onClose}>
+    <AccountDialog onClose={onClose} label="Settings and privacy">
       <div className="wc-modal" onClick={(e) => e.stopPropagation()}>
         <div className="wc-modal-header">
           <h2 className="wc-serif">Settings &amp; privacy</h2>
@@ -1506,7 +1637,7 @@ function SettingsModal({
           </div>
         </form>
       </div>
-    </div>
+    </AccountDialog>
   );
 }
 
@@ -1527,7 +1658,7 @@ const HELP_FAQS = [
 
 function HelpModal({ onClose }) {
   return (
-    <div className="wc-modal-overlay" onClick={onClose}>
+    <AccountDialog onClose={onClose} label="Help and support">
       <div className="wc-modal" onClick={(e) => e.stopPropagation()}>
         <div className="wc-modal-header">
           <h2 className="wc-serif">Help &amp; support</h2>
@@ -1545,13 +1676,13 @@ function HelpModal({ onClose }) {
           <button type="button" className="wc-btn-primary" onClick={onClose}>Got it</button>
         </div>
       </div>
-    </div>
+    </AccountDialog>
   );
 }
 
 function DisplayModal({ prefs, onChange, onClose }) {
   return (
-    <div className="wc-modal-overlay" onClick={onClose}>
+    <AccountDialog onClose={onClose} label="Display and accessibility">
       <div className="wc-modal" onClick={(e) => e.stopPropagation()}>
         <div className="wc-modal-header">
           <h2 className="wc-serif">Display &amp; accessibility</h2>
@@ -1560,18 +1691,10 @@ function DisplayModal({ prefs, onChange, onClose }) {
 
         <div className="wc-display-row">
           <div>
-            <div className="wc-display-label">Dark mode</div>
-            <div className="wc-display-sub">Switch the dashboard to a low-light color scheme.</div>
+            <div className="wc-display-label">Color theme</div>
+            <div className="wc-display-sub">Choose Light, Dark, or follow your system.</div>
           </div>
-          <button
-            type="button"
-            className={`wc-toggle ${prefs.theme === 'dark' ? 'on' : ''}`}
-            role="switch"
-            aria-checked={prefs.theme === 'dark'}
-            onClick={() => onChange({ theme: prefs.theme === 'dark' ? 'light' : 'dark' })}
-          >
-            <span className="wc-toggle-knob" />
-          </button>
+          <ThemeControl value={prefs.theme} onChange={(theme) => onChange({ theme })} />
         </div>
 
         <div className="wc-display-row">
@@ -1594,13 +1717,13 @@ function DisplayModal({ prefs, onChange, onClose }) {
           <button type="button" className="wc-btn-primary" onClick={onClose}>Done</button>
         </div>
       </div>
-    </div>
+    </AccountDialog>
   );
 }
 
 function LogoutConfirmModal({ onCancel, onConfirm }) {
   return (
-    <div className="wc-modal-overlay" onClick={onCancel}>
+    <AccountDialog onClose={onCancel} label="Confirm logout">
       <div className="wc-modal wc-modal-sm" onClick={(e) => e.stopPropagation()}>
         <h2 className="wc-serif">Log out?</h2>
         <p className="wc-delete-desc">
@@ -1611,7 +1734,7 @@ function LogoutConfirmModal({ onCancel, onConfirm }) {
           <button type="button" className="wc-btn-primary" onClick={onConfirm}>Log out</button>
         </div>
       </div>
-    </div>
+    </AccountDialog>
   );
 }
 
@@ -1635,21 +1758,16 @@ export function OverviewTab({ totalRecipes, latestRecipes, recipeStatus, analyti
         </div>
       )}
 
-      <section
-        className="wc-dashboard-summary"
-        aria-label="Current totals"
-        aria-busy={recipeStatus === 'loading'}
-      >
+      <AnalyticsOverview state={analyticsState} catalogSummary={<Card
+        className="wc-dashboard-stat"
+        aria-label="Recipe catalog total"
+        aria-busy={recipeStatus === 'loading'}>
         {recipeStatus === 'loading' && (
           <span className="wc-dashboard-sr-only" role="status">Loading current totals…</span>
         )}
-        <div className="wc-dashboard-stat">
           <span className="wc-dashboard-stat-icon" aria-hidden="true"><ChefHat size={17} /></span>
           <span className="wc-dashboard-stat-copy"><span className="wc-dashboard-stat-label">Recipes</span><strong>{recipeValue}</strong><span className="wc-dashboard-stat-detail">Current catalog total</span></span>
-        </div>
-      </section>
-
-      <AnalyticsOverview state={analyticsState} />
+      </Card>} />
 
       <div className="wc-dashboard-columns">
         <section className="wc-dashboard-section wc-dashboard-recipes" aria-labelledby="latest-recipes-heading">

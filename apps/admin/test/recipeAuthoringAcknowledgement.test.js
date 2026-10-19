@@ -79,6 +79,16 @@ test('Published edit mode exposes neither acknowledgement control nor acknowledg
 
 test('active RecipeAuthoringWizard renders and focuses accessible acknowledgement validation', () => {
   const source = readFileSync(new URL('../src/recipeAuthoring/RecipeAuthoringWizard.jsx', import.meta.url), 'utf8');
+  const model = readFileSync(new URL('../src/recipeAuthoring/recipeAuthoringModel.js', import.meta.url), 'utf8');
+  const steps = readFileSync(new URL('../src/recipeAuthoring/RecipeAuthoringSteps.jsx', import.meta.url), 'utf8');
+  assert.match(source, /aria-label="Recipe authoring progress"/u);
+  assert.match(source, /authoring\.readiness\.sections\[step\]/u);
+  assert.match(source, /Needs attention/u);
+  assert.match(source, /aria-current=\{current \? 'step' : undefined\}/u);
+  assert.match(model, /\['basics', 'ingredients', 'instructions', 'details', 'review'\]/u);
+  assert.match(source, /Save Recipe/u);
+  assert.match(source, /onClick=\{back\}/u);
+  assert.match(source, />Next /u);
   assert.match(source, /shouldShowPublishAcknowledgement\(state\)/);
   assert.match(source, /checked=\{state\.publishAcknowledged\}/);
   assert.match(source, /type: 'ACKNOWLEDGE', value: e\.target\.checked/);
@@ -88,5 +98,13 @@ test('active RecipeAuthoringWizard renders and focuses accessible acknowledgemen
   assert.match(source, /aria-errormessage=\{state\.publishAcknowledgementError/);
   assert.match(source, /role="alert">\{state\.publishAcknowledgementError\}/);
   assert.match(source, /acknowledgementRef\.current\?\.focus\(\)/);
+  assert.match(source, /firstControl\?\.focus\(\)/u);
+  assert.match(source, /keepFocusInsideDialog/u);
+  assert.match(source, /event\.shiftKey[\s\S]*last\.focus\(\)/u);
+  assert.match(source, /onKeyDown=\{keepFocusInsideDialog\}/u);
+  assert.match(steps, /function fieldErrorId\(field\)/u);
+  assert.match(steps, /'aria-describedby': invalid \? fieldErrorId\(field\) : undefined/u);
+  assert.match(steps, /FieldError field="title" message=\{fieldErrors\.title\}/u);
+  assert.match(steps, /aria-describedby=\{fieldErrors\[`ingredients\.\$\{index\}\.ingredient`\][\s\S]*fieldErrorId/u);
   assert.doesNotMatch(source, /disabled=\{[^}]*!state\.publishAcknowledged/);
 });

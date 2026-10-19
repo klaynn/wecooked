@@ -13,6 +13,8 @@ import {
   INGREDIENT_STATUS_FILTERS, CATEGORY_LABELS, ALLERGEN_LABELS, DEFAULT_CATEGORY,
 } from './ingredientOptions.js';
 import ManagementPagination from './ManagementPagination.jsx';
+import { Button } from './components/ui/button.jsx';
+import { Card } from './components/ui/card.jsx';
 
 const PAGE_LIMIT = 20;
 const INGREDIENT_CATEGORY_VALUES = new Set(
@@ -261,24 +263,27 @@ function useIngredients() {
 
   const update = useCallback(
     async (id, patch) => {
-      await updateIngredient(id, patch);
+      const ingredient = await updateIngredient(id, patch);
       reload();
+      return ingredient;
     },
     [reload],
   );
 
   const archive = useCallback(
     async (id) => {
-      await archiveIngredient(id);
+      const ingredient = await archiveIngredient(id);
       reload();
+      return ingredient;
     },
     [reload],
   );
 
   const restore = useCallback(
     async (id) => {
-      await restoreIngredient(id);
+      const ingredient = await restoreIngredient(id);
       reload();
+      return ingredient;
     },
     [reload],
   );
@@ -295,6 +300,17 @@ export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
   const [modal, setModal] = useState(null); // null | 'new' | ingredient object
   const [confirmArchiveId, setConfirmArchiveId] = useState(null);
   const [rowError, setRowError] = useState(null); // { id, message }
+  const [notice, setNotice] = useState('');
+  const modalOpenerRef = useRef(null);
+
+  useEffect(() => {
+    if (!modal) modalOpenerRef.current?.focus();
+  }, [modal]);
+
+  const openModal = (target, opener) => {
+    modalOpenerRef.current = opener;
+    setModal(target);
+  };
 
   useEffect(() => {
     if (!loading && pagination && filters.page > Math.max(pagination.totalPages, 1)) {
@@ -302,10 +318,11 @@ export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
     }
   }, [filters.page, loading, pagination, patchFilters]);
 
-  const runRowAction = async (id, action) => {
+  const runRowAction = async (id, action, successMessage) => {
     setRowError(null);
     try {
       await action();
+      setNotice(successMessage);
     } catch (err) {
       if (err instanceof ApiError && err.isForbidden) onAuthorityLost?.();
       setRowError({ id, message: toMessage(err) });
@@ -314,77 +331,68 @@ export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
 
   const handleSubmit = async (payload) => {
     if (modal === 'new') {
-      await create(payload);
-    } else {
-      await update(modal.id, payload);
+      return create(payload);
     }
+    return update(modal.id, payload);
   };
 
-  return (
-    <div className="wc-management-page">
-      <style>{`
-        .wc-ing-filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-        .wc-ing-select {
-          padding: 9px 10px;
-          border-radius: 8px;
-          border: 1px solid var(--stone-light);
-          background: var(--parchment);
-          color: var(--ink);
-          font-size: 13px;
-        }
-        .wc-ing-status-line {
-          padding: 40px 20px;
-          text-align: center;
-          color: var(--stone);
-          font-size: 13.5px;
-        }
-        .wc-ing-error {
-          display: flex; align-items: center; gap: 8px;
-          background: #E9D3CB; color: var(--clay);
-          border-radius: 10px;
-          padding: 10px 14px;
-          font-size: 13px;
-          margin-bottom: 16px;
-        }
-        .wc-ing-aliases { color: var(--stone); font-size: 12.5px; }
-        .wc-ing-pagination {
-          display: flex; align-items: center; justify-content: flex-end; gap: 12px;
-          padding: 14px 4px 0;
-          font-size: 13px; color: var(--stone);
-        }
-        .wc-ing-pagination button {
-          display: flex; align-items: center;
-          background: var(--parchment);
-          border: 1px solid var(--stone-light);
-          border-radius: 8px;
-          padding: 6px 8px;
-          color: var(--ink);
-        }
-        .wc-ing-pagination button:disabled { opacity: 0.4; cursor: default; }
-        .wc-ing-modal-hint { font-size: 11.5px; color: var(--stone); margin-top: 4px; line-height: 1.4; }
-        .wc-ing-field-error { color: var(--clay); font-size: 12px; margin-top: 5px; }
-        .wc-field input[aria-invalid="true"], .wc-field select[aria-invalid="true"] {
-          border-color: var(--clay);
-        }
-        .wc-ing-archived-note {
-          font-size: 12.5px; color: var(--stone); line-height: 1.5;
-          background: var(--parchment); border: 1px solid var(--stone-light);
-          border-radius: 8px; padding: 10px 12px; margin-bottom: 14px;
-        }
-      `}</style>
+  const clearFilters = () => patchFilters({
+    search: '', category: '', allergen: '', status: 'active', sort: 'nameAsc',
+  });
+  const hasActiveCriteria = Boolean(
+    filters.search.trim() || filters.category || filters.allergen || filters.status !== 'active',
+  );
+  const hasNonDefaultFilters = Boolean(
+    hasActiveCriteria || filters.sort !== 'nameAsc',
+  );
+  const activeFilters = [
+    ...(filters.search.trim() ? [{ key: 'search', label: `Search: ${filters.search.trim()}`, patch: { search: '' } }] : []),
+    ...(filters.category ? [{ key: 'category', label: `Category: ${CATEGORY_LABELS[filters.category] || filters.category}`, patch: { category: '' } }] : []),
+    ...(filters.allergen ? [{ key: 'allergen', label: `Allergen: ${ALLERGEN_LABELS[filters.allergen] || filters.allergen}`, patch: { allergen: '' } }] : []),
+    ...(filters.status !== 'active' ? [{
+      key: 'status',
+      label: `Status: ${INGREDIENT_STATUS_FILTERS.find((item) => item.value === filters.status)?.label || filters.status}`,
+      patch: { status: 'active' },
+    }] : []),
+    ...(filters.sort !== 'nameAsc' ? [{
+      key: 'sort',
+      label: `Sort: ${INGREDIENT_SORTS.find((item) => item.value === filters.sort)?.label || filters.sort}`,
+      patch: { sort: 'nameAsc' },
+    }] : []),
+  ];
 
-      <div className="wc-topbar">
-        <h1>Ingredients</h1>
-        <div className="wc-topbar-actions wc-ing-filters">
-          {!canWrite && <span className="wc-pill active">Read-only</span>}
+  return (
+    <div className="wc-management-page wc-ingredients-page">
+      <header className="wc-page-heading wc-ing-heading">
+        <div>
+          <p className="wc-page-eyebrow">Catalog</p>
+          <h1>Ingredients</h1>
+          <p>Maintain canonical ingredients, aliases, categories and allergen tags.</p>
+        </div>
+      </header>
+
+      <Card className="wc-ing-controls">
+        <div className="wc-ing-primary-controls">
+          {!canWrite && <span className="wc-ing-readonly">Read-only</span>}
           <div className="wc-search">
             <Search size={15} />
             <input
+              aria-label="Search ingredients by name or alias"
               placeholder="Search name or alias…"
               value={filters.search}
               onChange={(e) => patchFilters({ search: e.target.value })}
             />
           </div>
+          {canWrite && (
+            <Button
+              className="wc-btn-primary wc-ing-add"
+              onClick={(event) => openModal('new', event.currentTarget)}
+            >
+              <Plus size={16} /> Add ingredient
+            </Button>
+          )}
+        </div>
+        <div className="wc-ing-filter-controls" role="group" aria-label="Ingredient catalog filters">
           <select
             className="wc-ing-select"
             value={filters.category}
@@ -394,17 +402,6 @@ export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
             <option value="">All categories</option>
             {INGREDIENT_CATEGORIES.map((c) => (
               <option key={c.value} value={c.value}>{c.label}</option>
-            ))}
-          </select>
-          <select
-            className="wc-ing-select"
-            value={filters.allergen}
-            onChange={(e) => patchFilters({ allergen: e.target.value })}
-            aria-label="Filter by allergen"
-          >
-            <option value="">All allergens</option>
-            {INGREDIENT_ALLERGEN_TAGS.map((tag) => (
-              <option key={tag.value} value={tag.value}>{tag.label}</option>
             ))}
           </select>
           <select
@@ -427,20 +424,51 @@ export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
               <option key={s.value} value={s.value}>{s.label}</option>
             ))}
           </select>
-          {canWrite && (
-            <button className="wc-btn-primary" onClick={() => setModal('new')}>
-              <Plus size={16} /> Add ingredient
-            </button>
-          )}
+          <details className="wc-ing-advanced-filters">
+            <summary>{filters.allergen ? 'More filters · 1 active' : 'More filters'}</summary>
+            <label className="wc-ing-advanced-field">
+              <span>Allergen</span>
+              <select
+                className="wc-ing-select"
+                value={filters.allergen}
+                onChange={(e) => patchFilters({ allergen: e.target.value })}
+                aria-label="Filter by allergen"
+              >
+                <option value="">All allergens</option>
+                {INGREDIENT_ALLERGEN_TAGS.map((tag) => (
+                  <option key={tag.value} value={tag.value}>{tag.label}</option>
+                ))}
+              </select>
+            </label>
+          </details>
         </div>
-      </div>
+        {activeFilters.length > 0 && (
+          <div className="wc-ing-active-filters" role="group" aria-label="Active ingredient filters">
+            <span className="wc-ing-active-label">Showing:</span>
+            {activeFilters.map((filter) => (
+              <button
+                key={filter.key}
+                type="button"
+                className="wc-ing-filter-chip"
+                aria-label={`Clear ${filter.key} filter${filter.key === 'search' ? '' : ` (${filter.label.split(': ')[1]})`}`}
+                onClick={() => patchFilters(filter.patch)}
+              >
+                <span>{filter.label}</span><X size={13} aria-hidden="true" />
+              </button>
+            ))}
+            {hasNonDefaultFilters && (
+              <button type="button" className="wc-ing-clear-filters" onClick={clearFilters}>Clear filters</button>
+            )}
+          </div>
+        )}
+      </Card>
 
+      {notice && <div className="wc-ing-notice" role="status">{notice}</div>}
       {error && (
-        <div className="wc-ing-error">
+        <div className="wc-ing-error" role="alert">
           <AlertCircle size={15} /> {error}
           <button
             className="wc-btn-secondary"
-            style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: 12 }}
             onClick={reload}
           >
             Retry
@@ -453,22 +481,27 @@ export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
       )}
 
       {!error && (
-        <div className="wc-table-wrap">
-        {loading && items.length === 0 ? (
-          <div className="wc-ing-status-line">Loading ingredients…</div>
-        ) : items.length === 0 ? (
-          <div className="wc-empty">
-            <Carrot size={28} />
-            <div>
-              {filters.search || filters.category || filters.allergen || filters.status !== 'active'
-                ? 'No ingredients match these filters.'
-                : canWrite
-                  ? 'No ingredients yet. Add one to build the catalog.'
-                  : 'No ingredients are currently available.'}
-            </div>
-          </div>
-        ) : (
-          <table className="wc-table">
+        <Card className="wc-ing-results" aria-busy={loading}>
+          {loading && items.length > 0 && <div className="wc-ing-refresh-status" role="status">Updating ingredient results…</div>}
+          <div className="wc-table-wrap" aria-busy={loading}>
+            {loading && items.length === 0 ? (
+              <div className="wc-ing-status-line" role="status">Loading ingredients…</div>
+            ) : items.length === 0 ? (
+              <div className="wc-empty">
+                <Carrot size={28} aria-hidden="true" />
+                <div>
+                  {hasActiveCriteria
+                    ? 'No ingredients match these filters.'
+                    : canWrite
+                      ? 'No ingredients yet. Add one to build the catalog.'
+                      : 'No ingredients are currently available.'}
+                    {hasActiveCriteria && (
+                      <button type="button" className="wc-ing-empty-reset" onClick={clearFilters}>Clear filters and show active ingredients</button>
+                    )}
+                </div>
+              </div>
+            ) : (
+              <table className="wc-table" aria-label="Ingredients">
             <thead>
               <tr>
                 <th>Name</th>
@@ -476,7 +509,7 @@ export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
                 <th>Category</th>
                 <th>Allergens</th>
                 <th>Status</th>
-                <th />
+                <th scope="col">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -502,32 +535,33 @@ export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
                   <td>
                     {!canWrite ? null : rowError && rowError.id === ing.id ? (
                       <div className="wc-confirm-row">
-                        <span style={{ color: 'var(--clay)' }}>{rowError.message}</span>
+                          <span className="wc-ing-row-error" role="alert">{rowError.message}</span>
                         <button className="wc-confirm-no" onClick={() => setRowError(null)}>
                           Dismiss
                         </button>
                       </div>
                     ) : confirmArchiveId === ing.id ? (
                       <div className="wc-confirm-row">
-                        <span>Archive?</span>
+                        <span>Archive {ing.name}?</span>
                         <button
+                          type="button"
                           className="wc-confirm-yes"
                           onClick={async () => {
-                            await runRowAction(ing.id, () => archive(ing.id));
+                            await runRowAction(ing.id, () => archive(ing.id), `${ing.name} archived.`);
                             setConfirmArchiveId(null);
                           }}
                         >
-                          Yes
+                          Archive
                         </button>
-                        <button className="wc-confirm-no" onClick={() => setConfirmArchiveId(null)}>
-                          No
+                        <button type="button" className="wc-confirm-no" onClick={() => setConfirmArchiveId(null)}>
+                          Cancel
                         </button>
                       </div>
                     ) : (
                       <div className="wc-row-actions">
                         <button
                           className="wc-icon-btn"
-                          onClick={() => setModal(ing)}
+                          onClick={(event) => openModal(ing, event.currentTarget)}
                           aria-label={`Edit ${ing.name}`}
                         >
                           <Pencil size={15} />
@@ -543,7 +577,7 @@ export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
                         ) : (
                           <button
                             className="wc-icon-btn"
-                            onClick={() => runRowAction(ing.id, () => restore(ing.id))}
+                            onClick={() => runRowAction(ing.id, () => restore(ing.id), `${ing.name} restored.`)}
                             aria-label={`Restore ${ing.name}`}
                           >
                             <ArchiveRestore size={15} />
@@ -555,9 +589,10 @@ export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
                 </tr>
               ))}
             </tbody>
-          </table>
-        )}
-        </div>
+              </table>
+            )}
+          </div>
+        </Card>
       )}
 
       {canWrite && modal && (
@@ -565,6 +600,7 @@ export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
           ingredient={modal === 'new' ? null : modal}
           onClose={() => setModal(null)}
           onSubmit={handleSubmit}
+          onSuccess={(saved) => setNotice(`${saved?.name || (modal === 'new' ? 'Ingredient' : modal.name)} ${modal === 'new' ? 'added' : 'updated'}.`)}
           onAuthorityLost={onAuthorityLost}
         />
       )}
@@ -646,6 +682,21 @@ export function IngredientModal({ ingredient, initialValues, sourceContext, onCl
   const collisionInputValid = !validateIngredientForm(form).name && !validateIngredientForm(form).aliases;
 
   useEffect(() => {
+    if (!dialogRef.current) return;
+    const controls = [...dialogRef.current.querySelectorAll('button, input, select')];
+    const firstInvalid = controls.find((control) => {
+      if (control.getAttribute('aria-invalid') === 'true') return true;
+      let parent = control.parentNode;
+      while (parent && parent !== dialogRef.current) {
+        if (parent.getAttribute?.('role') === 'group' && parent.getAttribute('aria-invalid') === 'true') return true;
+        parent = parent.parentNode;
+      }
+      return false;
+    });
+    firstInvalid?.focus();
+  }, [fieldErrors]);
+
+  useEffect(() => {
     collisionOverrideRef.current = null;
     const generation = ++collisionGenerationRef.current;
     setCollisionState((current) => ({
@@ -677,6 +728,7 @@ export function IngredientModal({ ingredient, initialValues, sourceContext, onCl
 
   const clearFieldError = (field) => {
     setFieldErrors((errors) => clearIngredientFieldError(errors, field));
+    setFormError('');
   };
 
   const toggleAllergen = (tag) => {
@@ -760,7 +812,7 @@ export function IngredientModal({ ingredient, initialValues, sourceContext, onCl
     event.stopPropagation();
     if (event.key === 'Escape') { event.preventDefault(); requestClose(); return; }
     if (event.key !== 'Tab') return;
-    const controls = [...dialogRef.current.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled])')];
+    const controls = [...dialogRef.current.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])')];
     if (!controls.length) return;
     const first = controls[0];
     const last = controls[controls.length - 1];
@@ -770,19 +822,12 @@ export function IngredientModal({ ingredient, initialValues, sourceContext, onCl
 
   return (
     <div className={`wc-modal-overlay${sourceContext ? ' wc-author-ingredient-modal' : ''}`} onMouseDown={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) requestClose(); }} onKeyDown={(event) => event.stopPropagation()}>
-      <style>{`
-        .wc-ing-collision-region { margin-top: 7px; font-size: 12px; line-height: 1.45; }
-        .wc-ing-collision-strong, .wc-ing-collision-unavailable {
-          color: var(--clay); background: #E9D3CB; border-radius: 7px; padding: 7px 9px; margin-top: 5px;
-        }
-        .wc-ing-collision-self {
-          color: var(--stone); background: var(--parchment); border: 1px solid var(--stone-light);
-          border-radius: 7px; padding: 7px 9px; margin-top: 5px;
-        }
-      `}</style>
-      <div ref={dialogRef} className="wc-modal" role="dialog" aria-modal="true" aria-labelledby="ingredient-modal-title" onMouseDown={(event) => event.stopPropagation()} onKeyDown={handleDialogKeyDown}>
+      <div ref={dialogRef} className="wc-modal wc-ingredient-dialog" role="dialog" aria-modal="true" aria-labelledby="ingredient-modal-title" onMouseDown={(event) => event.stopPropagation()} onKeyDown={handleDialogKeyDown}>
         <div className="wc-modal-header">
-          <h2 id="ingredient-modal-title" className="wc-serif">{editing ? 'Edit ingredient' : 'Add ingredient'}</h2>
+          <div>
+            <p className="wc-ing-dialog-eyebrow">Ingredient catalog</p>
+            <h2 id="ingredient-modal-title">{editing ? 'Edit ingredient' : 'Add ingredient'}</h2>
+          </div>
           <button type="button" className="wc-modal-close" disabled={saving} onClick={requestClose} aria-label="Close">
             <X size={18} />
           </button>
@@ -798,6 +843,8 @@ export function IngredientModal({ ingredient, initialValues, sourceContext, onCl
         )}
 
         <form onSubmit={submit}>
+          <section className="wc-ing-form-section" aria-labelledby="ingredient-identity-heading">
+            <h3 id="ingredient-identity-heading">Identity</h3>
           <div className="wc-field">
             <label htmlFor="ingredient-name">Name</label>
             <input
@@ -817,11 +864,8 @@ export function IngredientModal({ ingredient, initialValues, sourceContext, onCl
             <div id="ingredient-name-hint" className="wc-ing-modal-hint">
               {canonicalNameLength}/{INGREDIENT_FORM_LIMITS.name} trimmed characters.
             </div>
-            {fieldErrors.name && (
-              <div id="ingredient-name-error" className="wc-ing-field-error">{fieldErrors.name}</div>
-            )}
+            <div id="ingredient-name-error" className="wc-ing-field-error" role="alert">{fieldErrors.name || ''}</div>
           </div>
-
           <div className="wc-field">
             <label htmlFor="ingredient-aliases">Aliases</label>
             <input
@@ -843,12 +887,13 @@ export function IngredientModal({ ingredient, initialValues, sourceContext, onCl
                 <> {aliasAnalysis.duplicateCount} case-insensitive duplicate{aliasAnalysis.duplicateCount === 1 ? '' : 's'} will be removed, keeping the first spelling.</>
               )}
             </div>
-            {fieldErrors.aliases && (
-              <div id="ingredient-aliases-error" className="wc-ing-field-error">{fieldErrors.aliases}</div>
-            )}
+            <div id="ingredient-aliases-error" className="wc-ing-field-error" role="alert">{fieldErrors.aliases || ''}</div>
             <AliasCollisionWarnings state={collisionState} />
           </div>
+          </section>
 
+          <section className="wc-ing-form-section" aria-labelledby="ingredient-classification-heading">
+            <h3 id="ingredient-classification-heading">Classification</h3>
           <div className="wc-field">
             <label htmlFor="ingredient-category">Category</label>
             {editing && !INGREDIENT_CATEGORY_VALUES.has(ingredient.category) && (
@@ -866,6 +911,7 @@ export function IngredientModal({ ingredient, initialValues, sourceContext, onCl
                 setForm({ ...form, category: e.target.value });
               }}
               aria-invalid={Boolean(fieldErrors.category)}
+              aria-describedby="ingredient-category-error"
               required
             >
               {form.category === '' && (
@@ -875,14 +921,12 @@ export function IngredientModal({ ingredient, initialValues, sourceContext, onCl
                 <option key={c.value} value={c.value}>{c.label}</option>
               ))}
             </select>
-            {fieldErrors.category && (
-              <div className="wc-ing-field-error">{fieldErrors.category}</div>
-            )}
+            <div id="ingredient-category-error" className="wc-ing-field-error" role="alert">{fieldErrors.category || ''}</div>
           </div>
 
           <div className="wc-field">
-            <label>Allergen tags</label>
-            <div className="wc-chip-group">
+            <span id="ingredient-allergens-label" className="wc-ing-field-label">Allergen tags</span>
+            <div className="wc-chip-group" role="group" aria-labelledby="ingredient-allergens-label" aria-describedby="ingredient-allergens-hint ingredient-allergens-error" aria-invalid={Boolean(fieldErrors.allergenTags)}>
               {INGREDIENT_ALLERGEN_TAGS.map((tag) => (
                 <button
                   type="button"
@@ -890,41 +934,46 @@ export function IngredientModal({ ingredient, initialValues, sourceContext, onCl
                   disabled={saving}
                   className={`wc-chip ${form.allergenTags.includes(tag.value) ? 'selected' : ''}`}
                   onClick={() => toggleAllergen(tag.value)}
+                  aria-pressed={form.allergenTags.includes(tag.value)}
                 >
                   {tag.label}
                 </button>
               ))}
             </div>
-            <div className="wc-ing-modal-hint">
+            <div id="ingredient-allergens-hint" className="wc-ing-modal-hint">
               Set explicitly by a Moderator — never inferred automatically.
             </div>
-            {fieldErrors.allergenTags && (
-              <div className="wc-ing-field-error">{fieldErrors.allergenTags}</div>
-            )}
+            <div id="ingredient-allergens-error" className="wc-ing-field-error" role="alert">{fieldErrors.allergenTags || ''}</div>
           </div>
+          </section>
 
           {editing && (
-            <div className="wc-field">
-              <label>Status</label>
-              <div className="wc-status-toggle">
-                <button
-                  type="button"
-                  disabled={saving}
-                  className={form.isActive ? 'selected active-opt' : ''}
-                  onClick={() => setForm({ ...form, isActive: true })}
-                >
-                  Active
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  className={!form.isActive ? 'selected inactive-opt' : ''}
-                  onClick={() => setForm({ ...form, isActive: false })}
-                >
-                  Archived
-                </button>
+            <section className="wc-ing-form-section" aria-labelledby="ingredient-availability-heading">
+              <h3 id="ingredient-availability-heading">Availability</h3>
+              <div className="wc-field">
+                <span id="ingredient-status-label" className="wc-ing-field-label">Status</span>
+                <div className="wc-status-toggle" role="group" aria-labelledby="ingredient-status-label">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    className={form.isActive ? 'selected active-opt' : ''}
+                    onClick={() => setForm({ ...form, isActive: true })}
+                    aria-pressed={form.isActive}
+                  >
+                    Active
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    className={!form.isActive ? 'selected inactive-opt' : ''}
+                    onClick={() => setForm({ ...form, isActive: false })}
+                    aria-pressed={!form.isActive}
+                  >
+                    Archived
+                  </button>
+                </div>
               </div>
-            </div>
+            </section>
           )}
 
           {formError && (

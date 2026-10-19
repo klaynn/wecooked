@@ -14,6 +14,7 @@ import {
   MAX_CONTEXTS, MAX_CONTEXT_LENGTH, MAX_NOTES_LENGTH,
 } from './substitutionOptions.js';
 import ManagementPagination from './ManagementPagination.jsx';
+import { Card } from './components/ui/card.jsx';
 
 export { ApiError };
 
@@ -446,6 +447,7 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
   const [confirmArchiveId, setConfirmArchiveId] = useState(null);
   const [rowError, setRowError] = useState(null); // { id, message }
   const [busyRowId, setBusyRowId] = useState(null); // a row mutation is in flight
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     if (!loading && pagination && filters.page > Math.max(pagination.totalPages, 1)) {
@@ -456,16 +458,29 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
   const hasFilters = Boolean(
     filters.source || filters.substitute || filters.context || filters.status !== 'active',
   );
+  const activeFilters = [
+    filters.source && { key: 'source', label: `Source: ${filters.source.name}`, patch: { source: null } },
+    filters.substitute && { key: 'substitute', label: `Substitute: ${filters.substitute.name}`, patch: { substitute: null } },
+    filters.context.trim() && { key: 'context', label: `Context: ${filters.context.trim()}`, patch: { context: '' } },
+    filters.status !== 'active' && {
+      key: 'status',
+      label: `Status: ${SUBSTITUTION_STATUS_FILTERS.find((status) => status.value === filters.status)?.label || filters.status}`,
+      patch: { status: 'active' },
+    },
+  ].filter(Boolean);
+  const clearFilters = () => patchFilters({ source: null, substitute: null, context: '', status: 'active' });
 
   // Serializes row mutations and blocks a double-submit: a second click while a
   // request is already in flight is ignored rather than firing a duplicate
   // archive/restore.
-  const runRowAction = async (id, action) => {
+  const runRowAction = async (id, action, successMessage) => {
     if (busyRowId) return;
     setRowError(null);
+    setNotice('');
     setBusyRowId(id);
     try {
       await action();
+      setNotice(successMessage);
     } catch (err) {
       if (err instanceof ApiError && err.isForbidden) onAuthorityLost?.();
       setRowError({ id, message: toMessage(err) });
@@ -477,8 +492,10 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
   const handleSubmit = async (payload) => {
     if (modal === 'new') {
       await create(payload);
+      setNotice('Substitution added.');
     } else {
       await update(modal.id, payload);
+      setNotice('Substitution updated.');
     }
   };
 
@@ -494,7 +511,7 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
   };
 
   return (
-    <div className="wc-management-page">
+    <div className="wc-management-page wc-substitutions-page">
       <style>{`
         .wc-sub-filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
         .wc-sub-select {
@@ -644,26 +661,31 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
         .wc-sub-ratio-sep { padding: 0 2px 10px; color: var(--stone); font-weight: 600; }
       `}</style>
 
-      <div className="wc-topbar">
-        <h1>Substitutions</h1>
+      <div className="wc-topbar wc-substitutions-header">
+        <div className="wc-substitutions-title"><h1>Substitutions</h1><p>Manage one-way ingredient replacements and their supported uses.</p></div>
+        <div className="wc-substitutions-header-actions">
+          {!canWrite && <span className="wc-pill">Read-only</span>}
+          {canWrite && <button type="button" className="wc-btn-primary" onClick={() => setModal('new')}><Plus size={16} aria-hidden="true" /> Add substitution</button>}
+        </div>
+        <Card className="wc-substitutions-controls" role="group" aria-label="Substitution filters">
         <div className="wc-topbar-actions wc-sub-filters">
-          {!canWrite && <span className="wc-pill active">Read-only</span>}
-          <IngredientPicker
+          <div className="wc-sub-filter-field"><span>Source ingredient</span><IngredientPicker
             value={filters.source}
             onChange={(v) => patchFilters({ source: v })}
             placeholder="Source ingredient…"
             ariaLabel="Filter by source ingredient"
             searchStatus="all"
             compact
-          />
-          <IngredientPicker
+          /></div>
+          <div className="wc-sub-filter-field"><span>Substitute ingredient</span><IngredientPicker
             value={filters.substitute}
             onChange={(v) => patchFilters({ substitute: v })}
             placeholder="Substitute ingredient…"
             ariaLabel="Filter by substitute ingredient"
             searchStatus="all"
             compact
-          />
+          /></div>
+          <label className="wc-sub-filter-field">Context
           <input
             className="wc-sub-context-input"
             placeholder="Context…"
@@ -671,6 +693,8 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
             onChange={(e) => patchFilters({ context: e.target.value })}
             aria-label="Filter by context"
           />
+          </label>
+          <label className="wc-sub-filter-field">Status
           <select
             className="wc-sub-select"
             value={filters.status}
@@ -681,6 +705,8 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
               <option key={s.value} value={s.value}>{s.label}</option>
             ))}
           </select>
+          </label>
+          <label className="wc-sub-filter-field">Sort
           <select
             className="wc-sub-select"
             value={filters.sort}
@@ -691,20 +717,24 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
               <option key={s.value} value={s.value}>{s.label}</option>
             ))}
           </select>
-          {canWrite && (
-            <button className="wc-btn-primary" onClick={() => setModal('new')}>
-              <Plus size={16} /> Add substitution
-            </button>
-          )}
+          </label>
         </div>
+        {activeFilters.length > 0 && <div className="wc-sub-active-filters" role="group" aria-label="Active substitution filters">
+          <span className="wc-sub-active-label">Showing:</span>
+          {activeFilters.map((filter) => <button key={filter.key} type="button" className="wc-sub-filter-chip" aria-label={`Clear ${filter.key} filter`} onClick={() => patchFilters(filter.patch)}><span>{filter.label}</span><X size={13} aria-hidden="true" /></button>)}
+          <button type="button" className="wc-sub-clear-filters" onClick={clearFilters}>Clear filters</button>
+        </div>}
+        </Card>
       </div>
 
+      {notice && <div className="wc-sub-notice" role="status"><span>{notice}</span><button type="button" aria-label="Dismiss substitution notice" onClick={() => setNotice('')}><X size={14} aria-hidden="true" /></button></div>}
+
       {error && (
-        <div className="wc-sub-error">
-          <AlertCircle size={15} /> {error}
+        <div className="wc-sub-error" role="alert">
+          <AlertCircle size={15} aria-hidden="true" /> <span>{error}</span>
           <button
+            type="button"
             className="wc-btn-secondary"
-            style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: 12 }}
             onClick={reload}
           >
             Retry
@@ -717,31 +747,34 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
       )}
 
       {!error && (
+        <Card className="wc-substitutions-results" aria-busy={loading}>
+        {loading && items.length > 0 && <div className="wc-sub-refresh-status" role="status">Updating substitution results…</div>}
         <div className="wc-table-wrap">
           {loading && items.length === 0 ? (
-            <div className="wc-sub-status-line">Loading substitutions…</div>
+            <div className="wc-sub-status-line" role="status">Loading substitutions…</div>
           ) : items.length === 0 ? (
             <div className="wc-empty">
-              <Replace size={28} />
+              <Replace size={28} aria-hidden="true" />
               <div>
                 {hasFilters
                   ? 'No substitutions match these filters.'
                   : canWrite
                     ? 'No substitutions yet. Add one to describe how an ingredient can be swapped.'
                     : 'No substitutions are currently available.'}
+                {hasFilters && <button type="button" className="wc-sub-empty-reset" onClick={clearFilters}>Clear filters and show active substitutions</button>}
               </div>
             </div>
           ) : (
-            <table className="wc-table">
+            <table className="wc-table" aria-label="Substitutions">
               <thead>
                 <tr>
-                  <th>Source</th>
-                  <th>Substitute</th>
-                  <th>Ratio</th>
-                  <th>Contexts</th>
-                  <th>Notes</th>
-                  <th>Status</th>
-                  <th />
+                  <th scope="col">Source</th>
+                  <th scope="col">Substitute</th>
+                  <th scope="col">Ratio</th>
+                  <th scope="col">Contexts</th>
+                  <th scope="col">Notes</th>
+                  <th scope="col">Status</th>
+                  <th scope="col"><span className="wc-visually-hidden">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -771,9 +804,9 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
                     </td>
                     <td>
                       {!canWrite ? null : rowError && rowError.id === sub.id ? (
-                        <div className="wc-confirm-row">
+                        <div className="wc-confirm-row" role="alert">
                           <span style={{ color: 'var(--clay)' }}>{rowError.message}</span>
-                          <button className="wc-confirm-no" onClick={() => setRowError(null)}>
+                          <button type="button" className="wc-confirm-no" onClick={() => setRowError(null)}>
                             Dismiss
                           </button>
                         </div>
@@ -781,16 +814,18 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
                         <div className="wc-confirm-row">
                           <span>Archive?</span>
                           <button
+                            type="button"
                             className="wc-confirm-yes"
                             disabled={busyRowId === sub.id}
                             onClick={async () => {
-                              await runRowAction(sub.id, () => archive(sub.id));
+                              await runRowAction(sub.id, () => archive(sub.id), 'Substitution archived.');
                               setConfirmArchiveId(null);
                             }}
                           >
                             {busyRowId === sub.id ? 'Archiving…' : 'Yes'}
                           </button>
                           <button
+                            type="button"
                             className="wc-confirm-no"
                             disabled={busyRowId === sub.id}
                             onClick={() => setConfirmArchiveId(null)}
@@ -801,7 +836,9 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
                       ) : (
                         <div className="wc-row-actions">
                           <button
+                            type="button"
                             className="wc-icon-btn"
+                            disabled={Boolean(busyRowId)}
                             onClick={() => setModal(sub)}
                             aria-label="Edit substitution"
                           >
@@ -809,7 +846,9 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
                           </button>
                           {sub.isActive ? (
                             <button
+                              type="button"
                               className="wc-icon-btn danger"
+                              disabled={Boolean(busyRowId)}
                               onClick={() => { setRowError(null); setConfirmArchiveId(sub.id); }}
                               aria-label="Archive substitution"
                             >
@@ -817,9 +856,10 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
                             </button>
                           ) : (
                             <button
+                              type="button"
                               className="wc-icon-btn"
                               disabled={busyRowId === sub.id}
-                              onClick={() => runRowAction(sub.id, () => restore(sub.id))}
+                              onClick={() => runRowAction(sub.id, () => restore(sub.id), 'Substitution restored.')}
                               aria-label="Restore substitution"
                             >
                               <ArchiveRestore size={15} />
@@ -834,6 +874,7 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
             </table>
           )}
         </div>
+        </Card>
       )}
 
       {!error && filters.status === 'active' && items.length > 0 && (
@@ -864,6 +905,8 @@ export function SubstitutionModal({
   substitution, onClose, onSubmit, onShowExisting, onAuthorityLost,
 }) {
   const editing = Boolean(substitution);
+  const dialogRef = useRef(null);
+  const openerRef = useRef(null);
 
   const [form, setForm] = useState(() => ({
     source: substitution?.sourceIngredient
@@ -898,6 +941,41 @@ export function SubstitutionModal({
     || duplicateState.kind === 'duplicate-archived'
     || duplicateState.kind === 'duplicate-unknown'
   );
+
+  useEffect(() => {
+    openerRef.current = document.activeElement;
+    const firstControl = dialogRef.current?.querySelectorAll?.(
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )?.[0];
+    firstControl?.focus();
+    return () => openerRef.current?.focus?.();
+  }, []);
+
+  useEffect(() => {
+    if (!Object.keys(fieldErrors).length) return;
+    dialogRef.current?.querySelector?.('input[aria-invalid="true"], textarea[aria-invalid="true"], select[aria-invalid="true"]')?.focus?.();
+  }, [fieldErrors]);
+
+  const containDialogFocus = (event) => {
+    if (event.key !== 'Tab') return;
+    const controls = [...(dialogRef.current?.querySelectorAll?.(
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ) || [])].filter((control) => control.getAttribute('aria-hidden') !== 'true');
+    if (!controls.length) {
+      event.preventDefault();
+      dialogRef.current?.focus();
+      return;
+    }
+    const first = controls[0];
+    const last = controls.at(-1);
+    if (event.shiftKey && (document.activeElement === first || !dialogRef.current?.contains(document.activeElement))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || !dialogRef.current?.contains(document.activeElement))) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
 
   const setField = (patch, errorFields = []) => {
     if ('source' in patch || 'substitute' in patch) {
@@ -1078,11 +1156,11 @@ export function SubstitutionModal({
   };
 
   return (
-    <div className="wc-modal-overlay" onClick={onClose}>
-      <div className="wc-modal" onClick={(e) => e.stopPropagation()}>
+    <div className="wc-modal-overlay wc-substitution-overlay" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } }}>
+      <section ref={dialogRef} className="wc-modal wc-substitution-dialog" role="dialog" aria-modal="true" aria-labelledby="substitution-dialog-title" tabIndex={-1} onKeyDown={containDialogFocus}>
         <div className="wc-modal-header">
-          <h2 className="wc-serif">{editing ? 'Edit substitution' : 'Add substitution'}</h2>
-          <button className="wc-modal-close" onClick={onClose} aria-label="Close">
+          <h2 id="substitution-dialog-title" className="wc-serif">{editing ? 'Edit substitution' : 'Add substitution'}</h2>
+          <button type="button" className="wc-modal-close" onClick={onClose} aria-label="Close substitution dialog">
             <X size={18} />
           </button>
         </div>
@@ -1095,6 +1173,7 @@ export function SubstitutionModal({
         )}
 
         <form onSubmit={submit}>
+          <div className="wc-sub-pair-fields" role="group" aria-label="Ingredient pair">
           <div className="wc-field">
             <label>Source ingredient</label>
             <IngredientPicker
@@ -1103,14 +1182,12 @@ export function SubstitutionModal({
               placeholder="Search ingredients…"
               ariaLabel="Source ingredient"
               ariaInvalid={Boolean(fieldErrors.source)}
-              ariaDescribedBy="substitution-source-hint substitution-source-error substitution-duplicate-guidance"
+              ariaDescribedBy={`substitution-source-hint substitution-duplicate-guidance${fieldErrors.source ? ' substitution-source-error' : ''}`}
             />
             <div id="substitution-source-hint" className="wc-sub-modal-hint">
               The ingredient a recipe calls for. Only active ingredients can be used.
             </div>
-            {fieldErrors.source && (
-              <div id="substitution-source-error" className="wc-sub-field-error">{fieldErrors.source}</div>
-            )}
+            <div id="substitution-source-error" className="wc-sub-field-error" role={fieldErrors.source ? 'alert' : undefined}>{fieldErrors.source || ''}</div>
           </div>
 
           <div className="wc-field">
@@ -1121,14 +1198,13 @@ export function SubstitutionModal({
               placeholder="Search ingredients…"
               ariaLabel="Substitute ingredient"
               ariaInvalid={Boolean(fieldErrors.substitute)}
-              ariaDescribedBy="substitution-substitute-hint substitution-substitute-error substitution-duplicate-guidance"
+              ariaDescribedBy={`substitution-substitute-hint substitution-duplicate-guidance${fieldErrors.substitute ? ' substitution-substitute-error' : ''}`}
             />
             <div id="substitution-substitute-hint" className="wc-sub-modal-hint">
               What can be used instead. This relationship is one-directional.
             </div>
-            {fieldErrors.substitute && (
-              <div id="substitution-substitute-error" className="wc-sub-field-error">{fieldErrors.substitute}</div>
-            )}
+            <div id="substitution-substitute-error" className="wc-sub-field-error" role={fieldErrors.substitute ? 'alert' : undefined}>{fieldErrors.substitute || ''}</div>
+          </div>
           </div>
 
           <div id="substitution-duplicate-guidance" aria-live="polite" aria-atomic="true">
@@ -1170,7 +1246,7 @@ export function SubstitutionModal({
           </div>
 
           <div className="wc-field">
-            <label>Ratio</label>
+            <label id="substitution-ratio-label">Ratio</label>
             <div className="wc-sub-ratio-row">
               <div className="wc-field">
                 <input
@@ -1180,7 +1256,7 @@ export function SubstitutionModal({
                   onChange={(e) => setField({ sourceAmount: e.target.value }, ['ratio'])}
                   aria-label="Source amount"
                   aria-invalid={Boolean(fieldErrors.ratio)}
-                  aria-describedby="substitution-ratio-hint substitution-ratio-error"
+                  aria-describedby="substitution-ratio-label substitution-ratio-hint substitution-ratio-error"
                   required
                   placeholder="1"
                 />
@@ -1194,7 +1270,7 @@ export function SubstitutionModal({
                   onChange={(e) => setField({ substituteAmount: e.target.value }, ['ratio'])}
                   aria-label="Substitute amount"
                   aria-invalid={Boolean(fieldErrors.ratio)}
-                  aria-describedby="substitution-ratio-hint substitution-ratio-error"
+                  aria-describedby="substitution-ratio-label substitution-ratio-hint substitution-ratio-error"
                   required
                   placeholder="0.75"
                 />
@@ -1205,14 +1281,13 @@ export function SubstitutionModal({
               substitute for every {form.sourceAmount || '1'} part source. Each amount must be a
               finite number greater than 0. No unit conversion is applied.
             </div>
-            {fieldErrors.ratio && (
-              <div id="substitution-ratio-error" className="wc-sub-field-error">{fieldErrors.ratio}</div>
-            )}
+            <div id="substitution-ratio-error" className="wc-sub-field-error" role={fieldErrors.ratio ? 'alert' : undefined}>{fieldErrors.ratio || ''}</div>
           </div>
 
           <div className="wc-field">
-            <label>Contexts</label>
+            <label htmlFor="substitution-contexts">Contexts</label>
             <input
+              id="substitution-contexts"
               value={form.contextsText}
               onChange={(e) => setField({ contextsText: e.target.value }, ['contexts'])}
               placeholder="e.g. baking, frying"
@@ -1223,14 +1298,13 @@ export function SubstitutionModal({
               Separate with commas. Optional — when this swap only applies to certain uses.{' '}
               {contextCount}/{MAX_CONTEXTS} contexts; {MAX_CONTEXT_LENGTH} characters each.
             </div>
-            {fieldErrors.contexts && (
-              <div id="substitution-contexts-error" className="wc-sub-field-error">{fieldErrors.contexts}</div>
-            )}
+            <div id="substitution-contexts-error" className="wc-sub-field-error" role={fieldErrors.contexts ? 'alert' : undefined}>{fieldErrors.contexts || ''}</div>
           </div>
 
           <div className="wc-field">
-            <label>Notes</label>
+            <label htmlFor="substitution-notes">Notes</label>
             <textarea
+              id="substitution-notes"
               className="wc-textarea"
               rows={3}
               value={form.notes}
@@ -1242,18 +1316,17 @@ export function SubstitutionModal({
             <div id="substitution-notes-hint" className="wc-sub-modal-hint">
               Optional. {canonicalNotesLength}/{MAX_NOTES_LENGTH} trimmed characters.
             </div>
-            {fieldErrors.notes && (
-              <div id="substitution-notes-error" className="wc-sub-field-error">{fieldErrors.notes}</div>
-            )}
+            <div id="substitution-notes-error" className="wc-sub-field-error" role={fieldErrors.notes ? 'alert' : undefined}>{fieldErrors.notes || ''}</div>
           </div>
 
           {editing && (
             <div className="wc-field">
               <label>Status</label>
-              <div className="wc-status-toggle">
+              <div className="wc-status-toggle" role="group" aria-label="Substitution status">
                 <button
                   type="button"
                   className={form.isActive ? 'selected active-opt' : ''}
+                  aria-pressed={form.isActive}
                   onClick={() => setField({ isActive: true })}
                 >
                   Active
@@ -1261,6 +1334,7 @@ export function SubstitutionModal({
                 <button
                   type="button"
                   className={!form.isActive ? 'selected inactive-opt' : ''}
+                  aria-pressed={!form.isActive}
                   onClick={() => setField({ isActive: false })}
                 >
                   Archived
@@ -1270,7 +1344,7 @@ export function SubstitutionModal({
           )}
 
           {formError && (
-            <div className="wc-auth-error"><AlertCircle size={14} /> {formError}</div>
+            <div className="wc-auth-error" role="alert"><AlertCircle size={14} aria-hidden="true" /> {formError}</div>
           )}
 
           <div className="wc-modal-actions">
@@ -1283,7 +1357,7 @@ export function SubstitutionModal({
             </button>
           </div>
         </form>
-      </div>
+      </section>
     </div>
   );
 }

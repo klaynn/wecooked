@@ -13,7 +13,6 @@ import {
   listAuditLogs,
   validateAuditLogResponse,
 } from './auditLogApi.js';
-import ManagementPagination from './ManagementPagination.jsx';
 
 const PAGE_LIMIT = 20;
 const OBJECT_ID_PATTERN = /^[a-f\d]{24}$/i;
@@ -111,10 +110,10 @@ export function validateAuditFilters(draft) {
   };
 }
 
-export function nextAuditPage(currentPage, requestedPage, totalPages) {
-  if (!Number.isSafeInteger(requestedPage) || requestedPage < 1) return currentPage;
-  if (!Number.isSafeInteger(totalPages) || totalPages < 1) return currentPage;
-  return Math.min(requestedPage, totalPages);
+export function nextAuditCursorHistory(history, requestedCursor) {
+  if (typeof requestedCursor !== 'string' || requestedCursor.length === 0) return null;
+  if (history.includes(requestedCursor)) return null;
+  return [...history, requestedCursor];
 }
 
 function safeErrorState(error) {
@@ -194,8 +193,8 @@ export function isAuditAuthorityLoss(error) {
 export function applyAuditFiltersState(draft) {
   const validated = validateAuditFilters(draft);
   return validated.filters
-    ? { filterError: '', filters: validated.filters, page: 1 }
-    : { filterError: validated.error, filters: null, page: null };
+    ? { filterError: '', filters: validated.filters }
+    : { filterError: validated.error, filters: null };
 }
 
 export function resetAuditFiltersState() {
@@ -203,11 +202,10 @@ export function resetAuditFiltersState() {
     draft: { ...EMPTY_AUDIT_FILTERS },
     filterError: '',
     filters: {},
-    page: 1,
   };
 }
 
-function useAuditLogs({ filters, page, request, onAuthorityLost }) {
+function useAuditLogs({ filters, cursor, request, onAuthorityLost }) {
   const [nonce, setNonce] = useState(0);
   const [state, setState] = useState(createAuditLogsState);
   const generationRef = useRef(0);
@@ -219,16 +217,19 @@ function useAuditLogs({ filters, page, request, onAuthorityLost }) {
     const generation = generationRef.current + 1;
     generationRef.current = generation;
     // Clear records immediately so old-filter data is never presented as the
-    // result for a newly submitted filter or page.
+    // result for a newly submitted filter or cursor.
     setState((current) => auditLogsStateTransition(current, {
       type: 'request-started',
       generation,
     }));
 
-    request({ ...filters, page, limit: PAGE_LIMIT })
+    request({ ...filters, cursor: cursor || undefined, limit: PAGE_LIMIT })
       .then(validateAuditLogResponse)
       .then((response) => {
         if (cancelled || generation !== generationRef.current) return;
+        if (response.pagination.nextCursor && response.pagination.nextCursor === cursor) {
+          throw new Error('Invalid audit cursor response.');
+        }
         setState((current) => auditLogsStateTransition(current, {
           type: 'request-succeeded',
           generation,
@@ -250,7 +251,7 @@ function useAuditLogs({ filters, page, request, onAuthorityLost }) {
     return () => {
       cancelled = true;
     };
-  }, [filters, nonce, onAuthorityLost, page, request]);
+  }, [cursor, filters, nonce, onAuthorityLost, request]);
 
   return { ...state, reload };
 }
@@ -282,7 +283,9 @@ export function AuditLogsView({
   loading,
   error,
   onRetry,
-  onPageChange,
+  cursorIndex,
+  onPrevious,
+  onNext,
 }) {
   return (
     <div className="wc-audit wc-management-page">
@@ -386,7 +389,11 @@ export function AuditLogsView({
           </div>
         ) : (
           <>
-            <ManagementPagination pagination={pagination} noun="record" onPageChange={onPageChange} />
+            <nav className="wc-audit-pagination" aria-label="Audit log results">
+              <span>{items.length} records in this result{pagination?.hasMore ? '; more results available' : ''}</span>
+              <button type="button" onClick={onPrevious} disabled={loading || cursorIndex === 0}>Previous results</button>
+              <button type="button" onClick={onNext} disabled={loading || !pagination?.hasMore || !pagination?.nextCursor}>More results</button>
+            </nav>
             <div className="wc-audit-table-wrap">
               <table className="wc-audit-table">
                 <caption>Administrative audit records, newest first</caption>
@@ -443,7 +450,7 @@ export default function AuditLogsTab({ onAuthorityLost, request = listAuditLogs 
   const [draft, setDraft] = useState({ ...EMPTY_AUDIT_FILTERS });
   const [filters, setFilters] = useState({});
   const [filterError, setFilterError] = useState('');
-  const [page, setPage] = useState(1);
+  const [cursorState, setCursorState] = useState({ history: [null], index: 0 });
 
   const authorityLostRef = useRef(onAuthorityLost);
   useEffect(() => {
@@ -455,7 +462,7 @@ export default function AuditLogsTab({ onAuthorityLost, request = listAuditLogs 
 
   const { items, pagination, loading, error, reload } = useAuditLogs({
     filters,
-    page,
+    cursor: cursorState.history[cursorState.index],
     request,
     onAuthorityLost: notifyAuthorityLost,
   });
@@ -469,7 +476,7 @@ export default function AuditLogsTab({ onAuthorityLost, request = listAuditLogs 
     const next = applyAuditFiltersState(draft);
     setFilterError(next.filterError);
     if (!next.filters) return;
-    setPage(next.page);
+    setCursorState({ history: [null], index: 0 });
     setFilters(next.filters);
   }, [draft]);
 
@@ -477,13 +484,21 @@ export default function AuditLogsTab({ onAuthorityLost, request = listAuditLogs 
     const next = resetAuditFiltersState();
     setDraft(next.draft);
     setFilterError(next.filterError);
-    setPage(next.page);
+    setCursorState({ history: [null], index: 0 });
     setFilters(next.filters);
   }, []);
 
-  const changePage = useCallback((requestedPage) => {
-    setPage((current) => nextAuditPage(current, requestedPage, pagination?.totalPages));
-  }, [pagination?.totalPages]);
+  const goToPrevious = useCallback(() => {
+    setCursorState((current) => ({ ...current, index: Math.max(0, current.index - 1) }));
+  }, []);
+
+  const goToNext = useCallback(() => {
+    if (!pagination?.hasMore || !pagination.nextCursor) return;
+    setCursorState((current) => {
+      const history = nextAuditCursorHistory(current.history.slice(0, current.index + 1), pagination.nextCursor);
+      return history ? { history, index: current.index + 1 } : current;
+    });
+  }, [pagination]);
 
   return (
     <AuditLogsView
@@ -497,7 +512,9 @@ export default function AuditLogsTab({ onAuthorityLost, request = listAuditLogs 
       loading={loading}
       error={error}
       onRetry={reload}
-      onPageChange={changePage}
+      cursorIndex={cursorState.index}
+      onPrevious={goToPrevious}
+      onNext={goToNext}
     />
   );
 }

@@ -6,6 +6,20 @@ import {
 export const PUBLISH_ACKNOWLEDGEMENT_ERROR = 'Confirm that this recipe belongs to Filipino cuisine before publishing.';
 export const DUPLICATE_REVIEW_REQUIRED_ERROR = 'Check for duplicates and variants before publishing.';
 
+export function ingredientErrorFields(error, form) {
+  const fields = {};
+  for (const detail of Array.isArray(error?.details) ? error.details : []) {
+    const field = String(detail?.field || '');
+    const defaultIngredient = field === 'ingredients' || /^ingredients\.\d+\.(?:ingredient|ingredientId)$/.test(field);
+    const alternativeIngredient = form?.cooking?.defaultSpiceLevel != null
+      && /^cooking\.spiceAlternatives\.\d+\.ingredients(?:\.\d+\.(?:ingredient|ingredientId))?$/.test(field);
+    if (defaultIngredient || alternativeIngredient) fields[field] = detail.message || error.message;
+  }
+  // Current Recipe API eligibility errors carry no field details. Keep their
+  // repair message visible without guessing which authored list failed.
+  return Object.keys(fields).length ? fields : { ingredients: error?.message || 'Review the recipe ingredients.' };
+}
+
 function emptyDuplicateReview() {
   return {
     duplicateReviewStatus: 'idle', duplicateReview: null, duplicateReviewError: '',
@@ -32,8 +46,10 @@ export function initialAuthoringState({ recipe = null, readOnly = false } = {}) 
   return {
     mode: readOnly ? 'view' : recipe ? 'edit' : 'new', recipeId: recipe?.id || null,
     publicationStatus: recipe?.publicationStatus || (recipe ? 'published' : 'draft'), isActive: recipe?.isActive ?? true,
-    saved: form, form, currentStep: recipe ? firstIncompleteStep(form) : 'basics',
+    saved: form, form, currentStep: recipe ? firstIncompleteStep(form) : 'basics', manageCooking: false,
+    spiceGenerateRequested: false,
     updatedAt: recipe?.updatedAt || null, status: recipe ? 'loading' : 'idle',
+    spiceAutomation: recipe?.spiceAutomation || null,
     fieldErrors: {}, formError: '', notice: '', conflict: false, publishAcknowledged: false, publishAcknowledgementError: '',
     closeConfirmation: false, reloadConfirmation: false, retainedUpload: null,
     unresolvedIngredients: [], ingredientResolutionGeneration: 0,
@@ -48,7 +64,8 @@ export function recipeAuthoringReducer(state, action) {
     case 'LOAD_SUCCESS': {
       const form = formFromRecipe(action.recipe);
       return { ...state, recipeId: action.recipe.id, publicationStatus: action.recipe.publicationStatus || 'published', isActive: action.recipe.isActive,
-        saved: form, form, updatedAt: action.recipe.updatedAt, currentStep: action.keepStep ? state.currentStep : firstIncompleteStep(form),
+        saved: form, form, updatedAt: action.recipe.updatedAt, spiceAutomation: action.recipe.spiceAutomation || null,
+        currentStep: action.keepStep ? state.currentStep : firstIncompleteStep(form), spiceGenerateRequested: false,
         status: 'idle', fieldErrors: {}, formError: '', conflict: false, reloadConfirmation: false,
         publishAcknowledged: false, publishAcknowledgementError: '',
         retainedUpload: null, unresolvedIngredients: [], ingredientResolutionStatus: 'idle',
@@ -56,11 +73,17 @@ export function recipeAuthoringReducer(state, action) {
     }
     case 'CHANGE': {
       const form = { ...state.form, [action.field]: action.value };
+      if (['servingTimePolicy','ingredients','instructions','servings','prepTimeMinutes','cookTimeHours','cookTimeMinutePart'].includes(action.field)) {
+        form.servingTimePolicyNeedsReview = form.servingTimePolicy?.mode === 'reviewed_batch';
+        form.servingTimePolicyReviewed = false;
+      }
       const clearedField = /^cookTime(?:Hours|MinutePart)$/.test(action.field) ? 'cookTimeMinutes' : action.field;
-      const next = { ...state, form, notice: '', fieldErrors: { ...state.fieldErrors, [clearedField]: undefined },
+      const fieldErrors = { ...state.fieldErrors, [clearedField]: undefined };
+      if (action.field === 'cooking') Object.keys(fieldErrors).filter((key) => key.startsWith('cooking.')).forEach((key) => { delete fieldErrors[key]; });
+      const next = { ...state, form, notice: '', fieldErrors,
         publishAcknowledged: state.currentStep === 'review' ? false : state.publishAcknowledged,
         publishAcknowledgementError: state.currentStep === 'review' ? '' : state.publishAcknowledgementError };
-      return ['title', 'ingredients', 'instructions'].includes(action.field) ? invalidateDuplicateReview(next) : next;
+      return ['title', 'ingredients', 'instructions', 'cooking'].includes(action.field) ? invalidateDuplicateReview(next) : next;
     }
     case 'SET_UNRESOLVED_INGREDIENTS': {
       const generation = state.ingredientResolutionGeneration + 1;
@@ -114,22 +137,33 @@ export function recipeAuthoringReducer(state, action) {
     case 'DRAFT_CREATED': {
       const serverForm = formFromRecipe(action.recipe);
       return invalidateDuplicateReview({ ...state, recipeId: action.recipe.id, publicationStatus: 'draft', isActive: action.recipe.isActive,
-        saved: serverForm, updatedAt: action.recipe.updatedAt, status: action.status || 'saving' });
+        saved: serverForm, updatedAt: action.recipe.updatedAt, spiceAutomation: action.recipe.spiceAutomation || null,
+        status: action.status || 'saving' });
     }
-    case 'SET_STEP': return { ...state, currentStep: action.step, fieldErrors: {}, formError: '', publishAcknowledged: false, publishAcknowledgementError: '' };
+    case 'SET_STEP': return { ...state, currentStep: action.step, manageCooking: action.step === 'ingredients' ? state.manageCooking : false,
+      spiceGenerateRequested: false, fieldErrors: {}, formError: '', publishAcknowledged: false, publishAcknowledgementError: '' };
+    case 'REQUEST_SPICE_GENERATION': return { ...state, currentStep: 'review', manageCooking: false,
+      spiceGenerateRequested: true, fieldErrors: {}, formError: '' };
+    case 'SPICE_GENERATION_STARTED': return { ...state, spiceGenerateRequested: false };
+    case 'OPEN_COOKING_MAINTENANCE': return { ...state, currentStep: 'ingredients', manageCooking: true, fieldErrors: {}, formError: '', publishAcknowledged: false, publishAcknowledgementError: '' };
     case 'MUTATION_START': return { ...state, status: action.status || 'saving', fieldErrors: {}, formError: '', notice: '' };
     case 'SAVE_SUCCESS': {
       const serverForm = action.recipe ? formFromRecipe(action.recipe) : state.saved;
       const form = action.preserveWorking ? { ...state.form } : serverForm;
-      if (action.preserveWorking && action.step) copySection(form, serverForm, action.step);
+      if (action.preserveWorking && action.step) copySection(form, serverForm, action.step, action.cookingSaved, action.savedFields);
       const next = { ...state, recipeId: action.recipe?.id || state.recipeId, publicationStatus: action.recipe?.publicationStatus || state.publicationStatus,
         isActive: action.recipe?.isActive ?? state.isActive, saved: serverForm, form, updatedAt: action.recipe?.updatedAt || state.updatedAt,
-        status: 'idle', notice: action.notice || 'Saved.', fieldErrors: {}, formError: '', retainedUpload: action.clearUpload ? null : state.retainedUpload };
+        spiceAutomation: action.recipe ? action.recipe.spiceAutomation || null : state.spiceAutomation,
+        status: 'idle', notice: action.notice || (state.spiceAutomation?.heatUsages?.length && action.recipe && !action.recipe.spiceAutomation
+          ? 'Recipe saved. Heat selections were cleared because ingredient rows changed. Review the current usages and save them again.' : 'Saved.'),
+        fieldErrors: {}, formError: '', retainedUpload: action.clearUpload ? null : state.retainedUpload };
       return action.recipe && duplicateInputs(state.saved) !== duplicateInputs(serverForm)
         ? invalidateDuplicateReview(next)
         : next;
     }
     case 'SAVE_FAILURE': return { ...state, status: 'idle', fieldErrors: action.fieldErrors || {}, formError: action.message || 'The recipe could not be saved.' };
+    case 'SPICE_AUTOMATION_SUCCESS': return { ...state, updatedAt: action.recipe.updatedAt,
+      spiceAutomation: action.recipe.spiceAutomation || null, notice: 'Heat-adjustable ingredient settings saved.', status: 'idle' };
     case 'SET_ERRORS': return { ...state, fieldErrors: action.fieldErrors || {}, formError: action.message || '', status: 'idle' };
     case 'PUBLISH_ACKNOWLEDGEMENT_REQUIRED':
       return shouldShowPublishAcknowledgement(state) && !state.publishAcknowledged
@@ -167,12 +201,25 @@ export function recipeAuthoringReducer(state, action) {
   }
 }
 
-function copySection(target, source, step) {
+function copySection(target, source, step, cookingSaved = false, savedFields = []) {
   const fields = {
     basics: ['title', 'description', 'imageUrl'], ingredients: ['ingredients'], instructions: ['instructions'],
-    details: ['difficulty', 'prepTimeMinutes', 'cookTimeHours', 'cookTimeMinutePart', 'servings', 'region', 'category', 'dietaryTags', 'nutrition', 'nutritionSource'],
+    details: ['difficulty', 'prepTimeMinutes', 'cookTimeHours', 'cookTimeMinutePart', 'servings', 'region', 'category', 'dietaryTags', 'nutrition', 'nutritionSource', 'servingTimePolicy', 'servingTimePolicyNeedsReview', 'servingTimePolicyReviewed'],
   }[step] || [];
   fields.forEach((field) => { target[field] = source[field]; });
+  if (cookingSaved) target.cooking = source.cooking;
+  if (savedFields.includes('servingTimePolicy')) {
+    target.servingTimePolicy = source.servingTimePolicy;
+    target.servingTimePolicyNeedsReview = false;
+    target.servingTimePolicyReviewed = false;
+  }
+  for (const field of ['ingredients', 'instructions', 'servings', 'prepTimeMinutes', 'cookTimeHours', 'cookTimeMinutePart']) {
+    if (savedFields.includes(field)) target[field] = source[field];
+  }
+  if (savedFields.includes('cookTimeMinutes')) {
+    target.cookTimeHours = source.cookTimeHours;
+    target.cookTimeMinutePart = source.cookTimeMinutePart;
+  }
 }
 
 export function hasUnsavedChanges(state) {

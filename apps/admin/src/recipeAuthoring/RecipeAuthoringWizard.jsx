@@ -17,15 +17,51 @@ export default function RecipeAuthoringWizard({ recipe, onClose, onSaved, onPubl
     if (Object.keys(state.fieldErrors).length) dialogRef.current?.querySelector('[aria-invalid="true"]')?.focus();
   }, [state.fieldErrors]);
   useEffect(() => {
+    const firstControl = dialogRef.current?.querySelectorAll?.(
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )[0];
+    firstControl?.focus();
+  }, []);
+  useEffect(() => {
     if (state.publishAcknowledgementError) acknowledgementRef.current?.focus();
   }, [state.publishAcknowledgementError]);
 
-  return <div className="wc-author-overlay" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }} onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
-    <div ref={dialogRef} className="wc-author-dialog" role="dialog" aria-modal="true" aria-labelledby="recipe-author-title">
-      <header><div><span className="wc-author-kicker">{state.recipeId ? (state.publicationStatus === 'draft' ? 'Recipe Draft' : 'Published recipe') : 'New recipe'}</span><h1 id="recipe-author-title">{state.recipeId ? state.form.title || 'Untitled recipe' : 'Add recipe'}</h1></div><button type="button" className="wc-modal-close" aria-label="Close recipe authoring" disabled={busy} onClick={close}><X size={19} /></button></header>
-      <nav className="wc-author-stepper" aria-label="Recipe authoring progress">{AUTHORING_STEPS.map((step, index) => <button type="button" key={step} className={state.currentStep === step ? 'current' : index < stepIndex ? 'visited' : ''} aria-current={state.currentStep === step ? 'step' : undefined} disabled={busy || index >= stepIndex} onClick={() => authoring.setStep(step)}><span>{index + 1}</span>{STEP_LABELS[step]}</button>)}</nav>
+  const keepFocusInsideDialog = (event) => {
+    if (event.key !== 'Tab') return;
+    const focusScope = dialogRef.current?.querySelector('[role="alertdialog"][aria-modal="true"]') || dialogRef.current;
+    const controls = [...(focusScope?.querySelectorAll?.(
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ) || [])].filter((control) => control.getAttribute('aria-hidden') !== 'true');
+    if (!controls.length) {
+      event.preventDefault();
+      focusScope?.focus();
+      return;
+    }
+    const first = controls[0];
+    const last = controls[controls.length - 1];
+    if (event.shiftKey && (document.activeElement === first || !focusScope?.contains(document.activeElement))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || !focusScope?.contains(document.activeElement))) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
 
-      {state.publicationStatus === 'published' && <div className="wc-author-banner">Changes to a Published recipe are visible to users immediately.</div>}
+  return <div className="wc-author-overlay" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }} onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
+    <div ref={dialogRef} className="wc-author-dialog" role="dialog" aria-modal="true" aria-labelledby="recipe-author-title" tabIndex={-1} onKeyDown={keepFocusInsideDialog}>
+      <header><div><span className="wc-author-kicker">{state.recipeId ? (state.publicationStatus === 'draft' ? 'Recipe Draft' : 'Published recipe') : 'New recipe'}</span><h1 id="recipe-author-title">{state.recipeId ? state.form.title || 'Untitled recipe' : 'Add recipe'}</h1></div><button type="button" className="wc-modal-close" aria-label="Close recipe authoring" disabled={busy} onClick={close}><X size={19} /></button></header>
+      <nav className="wc-author-stepper" aria-label="Recipe authoring progress">{AUTHORING_STEPS.map((step, index) => {
+        const current = state.currentStep === step;
+        const complete = Boolean(authoring.readiness.sections[step]?.complete);
+        const stateLabel = current ? 'Current step' : complete ? 'Complete' : 'Needs attention';
+        return <button type="button" key={step} className={current ? 'current' : `${index < stepIndex ? 'visited ' : ''}${complete ? 'complete' : 'incomplete'}`} data-state={current ? 'current' : complete ? 'complete' : 'incomplete'} aria-label={`${STEP_LABELS[step]}: ${stateLabel}`} aria-current={current ? 'step' : undefined} disabled={busy || index >= stepIndex} onClick={() => authoring.setStep(step)}><span>{index + 1}</span>{STEP_LABELS[step]}<small>{stateLabel}</small></button>;
+      })}</nav>
+
+      {state.publicationStatus === 'published' && <aside className="wc-author-published-warning" aria-label="Published Recipe edit warning">
+        <strong>Recipe changes go live when you save.</strong>
+        <span>Save Recipe Changes updates the published Recipe. Private Spice Drafts stay hidden until you explicitly confirm Publish Spice Changes.</span>
+      </aside>}
       {!state.isActive && <div className="wc-author-banner archived">This recipe is archived. Saved changes will become visible when it is restored.</div>}
       {state.formError && <div className="wc-author-error" role="alert"><AlertTriangle size={17} /><span>{state.formError}</span></div>}
       {state.notice && <div className="wc-author-notice" role="status">{state.notice}</div>}
@@ -35,7 +71,7 @@ export default function RecipeAuthoringWizard({ recipe, onClose, onSaved, onPubl
 
       {shouldShowPublishAcknowledgement(state) && <div className={`wc-author-ack${state.publishAcknowledgementError ? ' error' : ''}`}><label><input ref={acknowledgementRef} type="checkbox" checked={state.publishAcknowledged} disabled={busy || state.conflict || state.status === 'uncertain'} aria-invalid={state.publishAcknowledgementError ? 'true' : undefined} aria-errormessage={state.publishAcknowledgementError ? 'publish-acknowledgement-error' : undefined} aria-describedby={state.publishAcknowledgementError ? 'publish-acknowledgement-error' : undefined} onChange={(e) => dispatch({ type: 'ACKNOWLEDGE', value: e.target.checked })} /> I confirm that this recipe belongs to Filipino cuisine.</label>{state.publishAcknowledgementError && <div id="publish-acknowledgement-error" className="wc-author-ack-error" role="alert">{state.publishAcknowledgementError}</div>}</div>}
       <footer><div><button type="button" className="wc-btn-secondary" disabled={busy} onClick={close}>Cancel</button>{stepIndex > 0 && <button type="button" className="wc-btn-secondary" disabled={busy || state.conflict} onClick={back}><ChevronLeft size={16} /> Back</button>}</div><div>
-        <button type="button" className="wc-btn-secondary" disabled={busy || state.conflict || state.status === 'uncertain'} onClick={() => saveCurrent()}>{state.status === 'saving' || state.status === 'uploading' ? 'Saving…' : state.publicationStatus === 'published' ? 'Save changes' : 'Save Draft'}</button>
+        <button type="button" className="wc-btn-secondary" disabled={busy || state.conflict || state.status === 'uncertain'} onClick={() => saveCurrent()}>{state.status === 'saving' || state.status === 'uploading' ? 'Saving…' : state.publicationStatus === 'published' ? 'Save Recipe Changes' : 'Save Recipe'}</button>
         {state.currentStep !== 'review' ? <button type="button" className="wc-btn-primary" disabled={busy || state.conflict || state.status === 'uncertain'} onClick={next}>Next <ChevronRight size={16} /></button> : state.publicationStatus === 'draft' && <button type="button" className="wc-btn-primary" disabled={busy || state.conflict || state.status === 'uncertain'} onClick={publish}>{state.status === 'publishing' || state.status === 'recovering' ? 'Checking publication…' : 'Publish'}</button>}
       </div></footer>
     </div>

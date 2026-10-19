@@ -25,6 +25,11 @@ const RECORD_KEYS = Object.freeze([
   'targetId',
   'targetType',
 ]);
+const V2_RECORD_KEYS = Object.freeze([
+  'actorKind', 'actorRole', 'actorSessionId', 'actorUserId', 'createdAt', 'eventType',
+  'id', 'integrityStatus', 'metadata', 'outcome', 'reasonCode', 'schemaVersion',
+  'targetId', 'targetType',
+]);
 
 function isPlainObject(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -77,29 +82,45 @@ function validMetadata(eventType, metadata) {
 }
 
 function validAuditRecord(record) {
-  if (!hasExactKeys(record, RECORD_KEYS)) return false;
+  const legacy = hasExactKeys(record, RECORD_KEYS);
+  if (!legacy && !hasExactKeys(record, V2_RECORD_KEYS)) return false;
   if (!isObjectId(record.id) || !isSerializedTimestamp(record.createdAt)) return false;
-  if (!AUDIT_EVENT_TYPES.includes(record.eventType)) return false;
-  if (!isObjectId(record.actorUserId) || !AUDIT_ACTOR_ROLES.includes(record.actorRole)) return false;
-  if (!AUDIT_TARGET_TYPES.includes(record.targetType) || !isObjectId(record.targetId)) return false;
-  if (!AUDIT_OUTCOMES.includes(record.outcome)) return false;
-  if (record.reasonCode !== null && record.reasonCode !== 'SESSION_REVOCATION_FAILED') return false;
-  if ((record.outcome === 'partial_failure') !== (record.reasonCode === 'SESSION_REVOCATION_FAILED')) {
-    return false;
+  if (typeof record.eventType !== 'string' || !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(record.eventType)) return false;
+  if (legacy) {
+    if (!isObjectId(record.actorUserId) || !AUDIT_ACTOR_ROLES.includes(record.actorRole)) return false;
+    if (!AUDIT_TARGET_TYPES.includes(record.targetType) || !isObjectId(record.targetId)) return false;
+    if (!AUDIT_OUTCOMES.includes(record.outcome)) return false;
+    if (record.reasonCode !== null && record.reasonCode !== 'SESSION_REVOCATION_FAILED') return false;
+    if ((record.outcome === 'partial_failure') !== (record.reasonCode === 'SESSION_REVOCATION_FAILED')) return false;
+    return validMetadata(record.eventType, record.metadata);
   }
-  return validMetadata(record.eventType, record.metadata);
+  if (![1, 2].includes(record.schemaVersion)
+    || (record.schemaVersion === 1) !== (record.integrityStatus === 'legacy_unverified')
+    || (record.schemaVersion === 2 && record.integrityStatus !== 'verified')) return false;
+  if (!['verified_user', 'anonymous'].includes(record.actorKind)) return false;
+  if (record.actorKind === 'verified_user') {
+    if (!isObjectId(record.actorUserId) || !AUDIT_ACTOR_ROLES.includes(record.actorRole)) return false;
+  } else if (record.actorUserId !== null || record.actorRole !== null) return false;
+  if (record.actorSessionId !== null && !isObjectId(record.actorSessionId)) return false;
+  if (record.targetType !== null && (typeof record.targetType !== 'string'
+    || !/^[a-z][a-z0-9_]*$/.test(record.targetType))) return false;
+  if (record.targetId !== null && !isObjectId(record.targetId)) return false;
+  if (!['success', 'failure', 'denied', 'partial_failure'].includes(record.outcome)) return false;
+  if (record.reasonCode !== null && typeof record.reasonCode !== 'string') return false;
+  return isPlainObject(record.metadata);
 }
 
 function validPagination(pagination, auditLogs) {
-  if (!hasExactKeys(pagination, ['limit', 'page', 'total', 'totalPages'])) return false;
-  if (!Number.isSafeInteger(pagination.page) || pagination.page < 1) return false;
+  if (!hasExactKeys(pagination, ['hasMore', 'limit', 'nextCursor'])) return false;
   if (!Number.isSafeInteger(pagination.limit) || pagination.limit < 1 || pagination.limit > 100) {
     return false;
   }
-  if (!Number.isSafeInteger(pagination.total) || pagination.total < 0) return false;
-  if (!Number.isSafeInteger(pagination.totalPages) || pagination.totalPages < 0) return false;
-  if (pagination.totalPages !== Math.ceil(pagination.total / pagination.limit)) return false;
-  return auditLogs.length <= pagination.limit && auditLogs.length <= pagination.total;
+  if (typeof pagination.hasMore !== 'boolean') return false;
+  if (pagination.nextCursor !== null
+    && (typeof pagination.nextCursor !== 'string' || pagination.nextCursor.length > 2048
+      || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(pagination.nextCursor))) return false;
+  return pagination.hasMore === (pagination.nextCursor !== null)
+    && auditLogs.length <= pagination.limit;
 }
 
 export function validateAuditLogResponse(data) {
@@ -129,8 +150,8 @@ export function buildAuditLogQuery(params = {}) {
     outcome,
     from,
     to,
-    page,
     limit,
+    cursor,
   } = params;
 
   return {
@@ -141,8 +162,8 @@ export function buildAuditLogQuery(params = {}) {
     outcome: outcome || undefined,
     from: from || undefined,
     to: to || undefined,
-    page: positiveInteger(page),
     limit: positiveInteger(limit),
+    cursor: typeof cursor === 'string' && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(cursor) ? cursor : undefined,
   };
 }
 

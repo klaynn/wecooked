@@ -3,6 +3,8 @@ import {
   Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart,
   ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
+import { Card } from './components/ui/card.jsx';
+import { Button } from './components/ui/button.jsx';
 import { getAnalyticsOverview } from './analyticsApi.js';
 
 const PERIODS = [7, 30, 90];
@@ -236,7 +238,7 @@ function DistributionPanel({ title, rows, kind, empty }) {
   );
 }
 
-export default function AnalyticsOverview({ state }) {
+export default function AnalyticsOverview({ state, catalogSummary }) {
   const [selectedDays, setSelectedDays] = useState(30);
   const displayStatus = state.status === 'ready' && !validOverview(state.data)
     ? 'error' : state.status;
@@ -248,7 +250,12 @@ export default function AnalyticsOverview({ state }) {
       unsupported: 'Analytics is unavailable because source data coverage is unsupported.',
       error: 'Analytics could not be loaded.',
     }[displayStatus] || 'Analytics could not be loaded.';
-    return <section className="wc-dashboard-analytics" aria-label="Analytics overview"><p role="status">{message}</p></section>;
+    return <section className="wc-dashboard-analytics" aria-label="Analytics overview">
+      {catalogSummary && <div className="wc-dashboard-summary">{catalogSummary}
+        {['Accounts', 'Active-status accounts', 'Retained community posts'].map((label) => <Card className="wc-dashboard-metric" key={label}><span>{label}</span><strong>—</strong><small>{displayStatus === 'idle' || displayStatus === 'loading' ? 'Awaiting analytics' : 'Unavailable'}</small></Card>)}
+      </div>}
+      <Card className="wc-analytics-unavailable"><p role="status">{message}</p></Card>
+    </section>;
   }
 
   const { accounts, communityPosts, periods, generatedAtUtc } = state.data;
@@ -266,16 +273,38 @@ export default function AnalyticsOverview({ state }) {
 
   return (
     <section className="wc-dashboard-analytics" aria-label="Analytics overview">
-      <h2>Current retained records</h2>
-      <p>As of {displayInstant(generatedAtUtc)} (Asia/Manila). Counts across collections can differ during concurrent changes.</p>
-      <div className="wc-dashboard-analytics-grid">
-        <div><span>Accounts</span><strong>{accounts.total}</strong><small>All roles and statuses, including deactivated accounts</small></div>
-        <div><span>Active-status accounts</span><strong>{accounts.byStatus.active}</strong><small>Current status; this does not measure usage</small></div>
-        <div><span>Suspended accounts</span><strong>{accounts.byStatus.suspended}</strong><small>Current status</small></div>
-        <div><span>Eligible active accounts</span><strong>{accounts.eligibleActive}</strong><small>Active status and not deactivated; this does not measure usage</small></div>
-        <div><span>Retained community posts</span><strong>{communityPosts.retainedTotal}</strong><small>Deleted posts are excluded</small></div>
+      <div className="wc-dashboard-summary" aria-label="Current totals">
+        {catalogSummary}
+        <Card className="wc-dashboard-metric"><span>Accounts</span><strong>{accounts.total}</strong><small>All roles and statuses, including deactivated accounts</small></Card>
+        <Card className="wc-dashboard-metric"><span>Active-status accounts</span><strong>{accounts.byStatus.active}</strong><small>Current status; this does not measure usage</small></Card>
+        <Card className="wc-dashboard-metric"><span>Retained community posts</span><strong>{communityPosts.retainedTotal}</strong><small>Deleted posts are excluded</small></Card>
       </div>
-      <p>Current account roles: {accounts.byRole.user} user, {accounts.byRole.moderator} moderator, {accounts.byRole.admin} admin.</p>
+      <div className="wc-analytics-meta"><h2>Current retained records</h2><p>As of {displayInstant(generatedAtUtc)} (Asia/Manila). Counts across collections can differ during concurrent changes.</p></div>
+      <div className="wc-dashboard-chart-heading">
+        <div><h3>Daily retained records</h3><p>Created from {displayInstant(selectedPeriod.fromUtc)} to {displayInstant(selectedPeriod.toUtc)} (Asia/Manila). The current day is partial; at midnight it is empty.</p></div>
+        <div className="wc-dashboard-chart-period-control" role="group" aria-label="Daily chart reporting period">
+          {PERIODS.map((days) => (
+            <Button variant="ghost" size="sm" key={days} aria-pressed={selectedDays === days}
+              onClick={() => setSelectedDays(days)}>{days} days</Button>
+          ))}
+        </div>
+      </div>
+      <div className="wc-dashboard-chart-grid">
+        <DailyPanel title="Retained accounts registered per Manila calendar day" dataKey="accountsRegistered"
+          total={selectedPeriod.accountsRegistered} buckets={buckets} days={selectedDays}
+          kind="line" color="var(--viz-registration)" seriesLabel="Retained accounts registered" />
+        <DistributionPanel title="Current retained accounts by role" rows={roles} kind="pie"
+          empty={accounts.total === 0} />
+      </div>
+      <div className="wc-dashboard-chart-grid">
+        <DailyPanel title="Retained posts created per Manila calendar day" dataKey="postsCreated"
+          total={selectedPeriod.postsCreated} buckets={buckets} days={selectedDays}
+          kind="bar" color="var(--viz-posts)" seriesLabel="Retained posts created" />
+        <DistributionPanel title="Current retained accounts by status" rows={statuses} kind="bar"
+          empty={accounts.total === 0} />
+      </div>
+      <Card className="wc-account-status"><span>Eligible active accounts <strong>{accounts.eligibleActive}</strong></span><span>Suspended accounts <strong>{accounts.byStatus.suspended}</strong></span><p>Eligible means active status and not deactivated; this does not measure usage.</p><p>Current account roles: {accounts.byRole.user} user, {accounts.byRole.moderator} moderator, {accounts.byRole.admin} admin.</p></Card>
+      <details className="wc-period-details"><summary>7 / 30 / 90-day retained record summaries</summary>
       <h3>Retained records created</h3>
       <p>Each window includes the current partial Manila day. Deleted records leave earlier counts; these are not lifetime events or usage activity.</p>
       <div className="wc-dashboard-periods">
@@ -291,29 +320,7 @@ export default function AnalyticsOverview({ state }) {
           );
         })}
       </div>
-      <div className="wc-dashboard-chart-heading">
-        <div><h3>Daily retained records</h3><p>Created from {displayInstant(selectedPeriod.fromUtc)} to {displayInstant(selectedPeriod.toUtc)} (Asia/Manila). The current day is partial; at midnight it is empty.</p></div>
-        <div className="wc-dashboard-chart-period-control" role="group" aria-label="Daily chart reporting period">
-          {PERIODS.map((days) => (
-            <button key={days} type="button" aria-pressed={selectedDays === days}
-              onClick={() => setSelectedDays(days)}>{days} days</button>
-          ))}
-        </div>
-      </div>
-      <div className="wc-dashboard-chart-grid">
-        <DailyPanel title="Retained accounts registered per Manila calendar day" dataKey="accountsRegistered"
-          total={selectedPeriod.accountsRegistered} buckets={buckets} days={selectedDays}
-          kind="line" color="var(--viz-registration)" seriesLabel="Retained accounts registered" />
-        <DailyPanel title="Retained posts created per Manila calendar day" dataKey="postsCreated"
-          total={selectedPeriod.postsCreated} buckets={buckets} days={selectedDays}
-          kind="bar" color="var(--viz-posts)" seriesLabel="Retained posts created" />
-      </div>
-      <div className="wc-dashboard-chart-grid">
-        <DistributionPanel title="Current retained accounts by role" rows={roles} kind="pie"
-          empty={accounts.total === 0} />
-        <DistributionPanel title="Current retained accounts by status" rows={statuses} kind="bar"
-          empty={accounts.total === 0} />
-      </div>
+      </details>
     </section>
   );
 }

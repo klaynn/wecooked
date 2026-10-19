@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, Archive, ArchiveRestore, ChefHat, Plus, Search } from 'lucide-react';
+import { AlertCircle, Archive, ArchiveRestore, ChefHat, Plus, Search, X } from 'lucide-react';
 import { ApiError } from './apiClient.js';
 import { archiveRecipe, listRecipes, restoreRecipe } from './recipeApi.js';
 import { archiveRecipeAndRefresh, restoreRecipeAndRefresh } from './recipeCatalogMutations.js';
@@ -14,6 +14,7 @@ import RecipeDetailsModal from './recipeAuthoring/RecipeDetailsModal.jsx';
 import { formatDuration, statusLabel } from './recipeAuthoring/recipeAuthoringModel.js';
 import ManagementPagination from './ManagementPagination.jsx';
 import RecipeDraftReview from './RecipeDraftReview.jsx';
+import { Card } from './components/ui/card.jsx';
 
 const PAGE_LIMIT = 20;
 function message(error) {
@@ -93,11 +94,14 @@ export default function RecipesTab({ canWrite = false, canUploadRecipeImage = fa
   }, [filters.page, loading, pagination, patchFilters]);
 
   if (view === 'draftReview' && canWrite) {
-    return <div className="wc-management-page">
-      <div className="wc-topbar"><h1>Recipes</h1><div className="wc-topbar-actions" role="group" aria-label="Recipe view">
-        <button className="wc-btn-secondary" aria-pressed="false" onClick={() => setView('catalog')}>Catalog</button>
-        <button className="wc-btn-primary" aria-pressed="true">Draft review</button>
-      </div></div>
+    return <div className="wc-management-page wc-recipes-page wc-draft-page">
+      <header className="wc-page-heading">
+        <div><p className="wc-page-eyebrow">Recipe management</p><h1>Draft review</h1><p>Review saved Drafts against current server readiness before publishing.</p></div>
+        <div className="wc-view-tabs" role="group" aria-label="Recipe view">
+          <button className="wc-btn-secondary" aria-pressed="false" onClick={() => setView('catalog')}>Catalog</button>
+          <button className="wc-btn-secondary active" aria-pressed="true">Draft review</button>
+        </div>
+      </header>
       <RecipeDraftReview onOpenDraft={open} onAuthorityLost={onAuthorityLost} refreshToken={draftRefreshToken} />
       {modal && <RecipeAuthoringWizard
         recipe={modal}
@@ -115,15 +119,46 @@ export default function RecipesTab({ canWrite = false, canUploadRecipeImage = fa
   }
 
   const emDash = <span className="wc-rcp-muted">—</span>;
-  return <div className="wc-management-page">
-    <style>{`
-      .wc-rcp-filters{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.wc-rcp-select,.wc-rcp-num{padding:9px 10px;border-radius:8px;border:1px solid var(--stone-light);background:var(--parchment);color:var(--ink);font-size:13px}.wc-rcp-num{width:130px}.wc-rcp-muted{color:var(--stone);font-size:12.5px}.wc-rcp-status{padding:40px 20px;text-align:center;color:var(--stone)}.wc-rcp-error,.wc-rcp-notice{display:flex;gap:8px;align-items:center;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:13px}.wc-rcp-error{background:#E9D3CB;color:var(--clay)}.wc-rcp-notice{background:var(--sage-light);color:var(--sage-deep)}.wc-rcp-count-note{font-size:12.5px;color:var(--stone);line-height:1.5;margin-bottom:14px}.wc-rcp-pagination{display:flex;justify-content:flex-end;align-items:center;gap:12px;padding-top:14px}.wc-rcp-pagination button{display:flex;padding:6px;border:1px solid var(--stone-light);border-radius:7px;background:var(--parchment)}.wc-rcp-actions{display:flex;gap:6px;align-items:center}.wc-rcp-confirm{max-width:360px;display:flex;gap:7px;align-items:center;flex-wrap:wrap;font-size:12px}.wc-rcp-confirm>span{flex-basis:100%}.wc-rcp-tags{max-width:190px}
-      .wc-ipick{position:relative}.wc-ipick.compact{width:170px}.wc-ipick-input,.wc-ipick-selected{display:flex;align-items:center;gap:7px;padding:0 10px;border-radius:8px;border:1px solid var(--stone-light);background:var(--parchment)}.wc-ipick-input input{border:0;background:transparent;outline:0;padding:9px 0;min-width:0;width:100%}.wc-ipick-selected{padding:8px 10px;justify-content:space-between}.wc-ipick-clear{border:0;background:none}.wc-ipick-menu{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:30;background:var(--cream);border:1px solid var(--stone-light);border-radius:8px;box-shadow:0 12px 28px rgba(42,47,40,.18);padding:4px;max-height:220px;overflow:auto}.wc-ipick-option{display:flex;justify-content:space-between;width:100%;border:0;background:none;padding:8px}.wc-ipick-note{padding:9px;font-size:12px}.wc-ipick-opt-tag{font-size:10px;color:var(--clay)}
-    `}</style>
-    <div className="wc-topbar"><h1>Recipes</h1><div className="wc-topbar-actions wc-rcp-filters">
-      {canWrite && <div role="group" aria-label="Recipe view"><button className="wc-btn-primary" aria-pressed="true">Catalog</button><button className="wc-btn-secondary" aria-pressed="false" onClick={() => setView('draftReview')}>Draft review</button></div>}
+  const clearFilters = () => patchFilters({
+    search: '', region: '', category: '', difficulty: '', dietaryTag: '',
+    maxPrepTimeMinutes: '', ingredient: null, status: 'active', sort: 'titleAsc',
+  });
+  const hasActiveCriteria = Boolean(
+    filters.search.trim() || filters.region || filters.category || filters.difficulty
+      || filters.dietaryTag || filters.maxPrepTimeMinutes !== '' || filters.ingredient
+      || filters.status !== 'active',
+  );
+  const activeFilters = [
+    ...(filters.search.trim() ? [{ key: 'search', label: `Search: ${filters.search.trim()}`, patch: { search: '' } }] : []),
+    ...(filters.region ? [{ key: 'region', label: `Region: ${regionLabel(filters.region) || filters.region}`, patch: { region: '' } }] : []),
+    ...(filters.category ? [{ key: 'category', label: `Category: ${categoryLabel(filters.category) || filters.category}`, patch: { category: '' } }] : []),
+    ...(filters.difficulty ? [{ key: 'difficulty', label: `Difficulty: ${DIFFICULTY_LABELS[filters.difficulty] || filters.difficulty}`, patch: { difficulty: '' } }] : []),
+    ...(filters.dietaryTag ? [{ key: 'dietaryTag', label: `Dietary: ${DIETARY_TAG_LABELS[filters.dietaryTag] || filters.dietaryTag}`, patch: { dietaryTag: '' } }] : []),
+    ...(filters.maxPrepTimeMinutes !== '' ? [{ key: 'maxPrepTimeMinutes', label: `Max prep: ${filters.maxPrepTimeMinutes} min`, patch: { maxPrepTimeMinutes: '' } }] : []),
+    ...(filters.ingredient ? [{ key: 'ingredient', label: `Ingredient: ${filters.ingredient.name || 'Selected'}`, patch: { ingredient: null } }] : []),
+    ...(filters.status !== 'active' ? [{
+      key: 'status',
+      label: `Lifecycle: ${RECIPE_STATUS_FILTERS.find((item) => item.value === filters.status)?.label || filters.status}`,
+      patch: { status: 'active' },
+    }] : []),
+    ...(filters.sort !== 'titleAsc' ? [{
+      key: 'sort',
+      label: `Sort: ${RECIPE_SORTS.find((item) => item.value === filters.sort)?.label || filters.sort}`,
+      patch: { sort: 'titleAsc' },
+    }] : []),
+  ];
+  return <div className="wc-management-page wc-recipes-page">
+    <header className="wc-page-heading">
+      <div><p className="wc-page-eyebrow">Recipe management</p><h1>Recipes</h1><p>Browse, filter, and maintain the staff recipe catalog.</p></div>
+      {canWrite && <div className="wc-view-tabs" role="group" aria-label="Recipe view"><button className="wc-btn-secondary active" aria-pressed="true">Catalog</button><button className="wc-btn-secondary" aria-pressed="false" onClick={() => setView('draftReview')}>Draft review</button></div>}
+    </header>
+    <Card className="wc-catalog-controls">
+      <div className="wc-catalog-filter-row">
       {!canWrite && <span className="wc-pill active">Read-only</span>}
-      <div className="wc-search"><Search size={15} /><input placeholder="Search title or description…" value={filters.search} onChange={(e) => patchFilters({ search: e.target.value })} /></div>
+      <div className="wc-search"><Search size={15} aria-hidden="true" /><input aria-label="Search recipe titles and descriptions" placeholder="Search title or description…" value={filters.search} onChange={(e) => patchFilters({ search: e.target.value })} /></div>
+      {canWrite && <button type="button" className="wc-btn-primary wc-add-recipe" onClick={() => open('new')}><Plus size={16} /> Add recipe</button>}
+      </div>
+      <div className="wc-catalog-filters">
       <select className="wc-rcp-select" aria-label="Filter by region" value={filters.region} onChange={(e) => patchFilters({ region: e.target.value })}><option value="">Any region</option>{RECIPE_REGIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
       <select className="wc-rcp-select" aria-label="Filter by category" value={filters.category} onChange={(e) => patchFilters({ category: e.target.value })}><option value="">Any category</option>{RECIPE_CATEGORIES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
       <select className="wc-rcp-select" aria-label="Filter by difficulty" value={filters.difficulty} onChange={(e) => patchFilters({ difficulty: e.target.value })}><option value="">Any difficulty</option>{RECIPE_DIFFICULTIES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
@@ -132,20 +167,31 @@ export default function RecipesTab({ canWrite = false, canUploadRecipeImage = fa
       <IngredientPicker value={filters.ingredient} onChange={(ingredient) => patchFilters({ ingredient })} placeholder="Uses ingredient…" ariaLabel="Filter by ingredient used" searchStatus="all" compact />
       <select className="wc-rcp-select" aria-label="Lifecycle" value={filters.status} onChange={(e) => patchFilters({ status: e.target.value })}>{RECIPE_STATUS_FILTERS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
       <select className="wc-rcp-select" aria-label="Sort recipes" value={filters.sort} onChange={(e) => patchFilters({ sort: e.target.value })}>{RECIPE_SORTS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
-      {canWrite && <button className="wc-btn-primary" onClick={() => open('new')}><Plus size={16} /> Add recipe</button>}
-    </div></div>
+      </div>
+      {activeFilters.length > 0 && <div className="wc-recipe-active-filters" role="group" aria-label="Active recipe filters">
+        <span className="wc-recipe-active-label">Showing:</span>
+        {activeFilters.map((filter) => <button
+          key={filter.key}
+          type="button"
+          className="wc-recipe-filter-chip"
+          aria-label={`Clear ${filter.key === 'maxPrepTimeMinutes' ? 'maximum prep time' : filter.key === 'dietaryTag' ? 'dietary' : filter.key} filter`}
+          onClick={() => patchFilters(filter.patch)}
+        >{filter.label}<X size={13} aria-hidden="true" /></button>)}
+        <button type="button" className="wc-recipe-clear-filters" onClick={clearFilters}>Clear filters</button>
+      </div>}
+    </Card>
 
     {notice && <div className="wc-rcp-notice" role="status">{notice}</div>}
     {error && <div className="wc-rcp-error"><AlertCircle size={15} />{error}<button className="wc-btn-secondary" onClick={reload}>Retry</button></div>}
     {!error && !loading && <ManagementPagination pagination={pagination} noun="recipe" onPageChange={(page) => patchFilters({ page })} />}
     {!error && filters.status === 'active' && items.length > 0 && <div className="wc-rcp-count-note">The active view hides any recipe whose required ingredient has since been archived, so a page can show fewer than {PAGE_LIMIT} rows and the total can be a slight overcount. Switch status to “All” to see and fix those.</div>}
-    {!error && <div className="wc-table-wrap">{loading && !items.length ? <div className="wc-rcp-status">Loading recipes…</div> : !items.length ? <div className="wc-empty"><ChefHat size={28} /><div>No recipes match this view.</div></div> : <table className="wc-table"><thead><tr><th>Title</th><th>Category</th><th>Region</th><th>Difficulty</th><th>Prep</th><th>Cook</th><th>Servings</th><th>Dietary</th><th>Status</th><th>Actions</th></tr></thead><tbody>{items.map((recipe) => <tr key={recipe.id}>
+    {!error && <Card className="wc-catalog-table-card"><div className="wc-table-wrap">{loading && !items.length ? <div className="wc-rcp-status">Loading recipes…</div> : !items.length ? <div className="wc-empty"><ChefHat size={28} /><div>{hasActiveCriteria ? 'No recipes match these filters.' : 'No recipes are available in this view.'}{hasActiveCriteria && <button type='button' className='wc-recipe-empty-reset' onClick={clearFilters}>Clear filters and show active recipes</button>}</div></div> : <table className="wc-table"><thead><tr><th>Title</th><th>Category</th><th>Region</th><th>Difficulty</th><th>Prep</th><th>Cook</th><th>Servings</th><th>Dietary</th><th>Status</th><th>Actions</th></tr></thead><tbody>{items.map((recipe) => <tr key={recipe.id}>
       <td>{recipe.title}</td><td>{categoryLabel(recipe.category) || emDash}</td><td>{regionLabel(recipe.region) || emDash}</td><td>{recipe.difficulty ? <span className={`wc-pill ${recipe.difficulty}`}>{DIFFICULTY_LABELS[recipe.difficulty] || recipe.difficulty}</span> : emDash}</td><td>{recipe.prepTimeMinutes == null ? emDash : `${recipe.prepTimeMinutes}m`}</td><td>{recipe.cookTimeMinutes == null ? emDash : formatDuration(recipe.cookTimeMinutes)}</td><td>{recipe.servings ?? emDash}</td>
       <td className="wc-rcp-tags">{recipe.dietaryTags?.length ? recipe.dietaryTags.map((tag) => <span className="wc-tag" key={tag}>{DIETARY_TAG_LABELS[tag] || tag}</span>) : emDash}</td><td><span className={`wc-pill ${recipe.isActive ? 'active' : 'inactive'}`}>{statusLabel(recipe)}</span></td>
       <td>{rowState.id === recipe.id && rowState.error ? <div className="wc-rcp-confirm"><span className="wc-rcp-error">{rowState.error}</span><button className="wc-btn-secondary" onClick={reload}>Reload table</button><button className="wc-btn-secondary" onClick={() => setRowState({ id: null, error: '' })}>Dismiss</button></div> : confirmArchive?.id === recipe.id ? <div className="wc-rcp-confirm"><span>{recipe.publicationStatus === 'draft' ? 'Archive this Draft? Its publication state will be preserved.' : 'Archive this Published recipe? It will be hidden from users, but remain Published.'}</span><button className="wc-btn-primary" onClick={() => lifecycle(recipe, 'archive')}>Archive</button><button className="wc-btn-secondary" onClick={() => setConfirmArchive(null)}>Cancel</button></div> : <div className="wc-rcp-actions">
         <button className="wc-btn-secondary" onClick={() => open(recipe)}>{canWrite ? (recipe.publicationStatus === 'draft' ? (recipe.isActive ? 'Resume' : 'Edit draft') : 'Edit') : 'View'}</button>
         {canWrite && (recipe.isActive ? <button className="wc-icon-btn danger" aria-label={`Archive ${recipe.title}`} onClick={() => setConfirmArchive(recipe)}><Archive size={15} /></button> : <button className="wc-btn-secondary" onClick={() => lifecycle(recipe, 'restore')}><ArchiveRestore size={15} />{recipe.publicationStatus === 'draft' ? 'Restore Draft' : 'Restore Published recipe'}</button>)}
-      </div>}</td></tr>)}</tbody></table>}</div>}
+      </div>}</td></tr>)}</tbody></table>}</div></Card>}
     {modal && canWrite && <RecipeAuthoringWizard recipe={modal === 'new' ? null : modal} canUploadRecipeImage={canUploadRecipeImage} onAuthorityLost={onAuthorityLost} onClose={close} onSaved={reload} onPublished={(recipe) => { setNotice(`${recipe.title} was published.`); reload(); close(); }} />}
     {modal && !canWrite && <RecipeDetailsModal recipeId={modal.id} onClose={close} />}
   </div>;

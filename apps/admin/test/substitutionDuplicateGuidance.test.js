@@ -77,9 +77,17 @@ class TestNode {
   getAttribute(name) { return this.attributes.get(String(name).toLowerCase()) ?? null; }
   hasAttribute(name) { return this.attributes.has(String(name).toLowerCase()); }
   focus() { this.ownerDocument.activeElement = this; }
+  contains(node) {
+    for (let current = node; current; current = current.parentNode) if (current === this) return true;
+    return false;
+  }
   querySelectorAll(selector) {
-    const tags = [...selector.matchAll(/(?:^|,\s*)(button|input|select)/g)].map((match) => match[1].toUpperCase());
+    const tags = [...selector.matchAll(/(?:^|,\s*)(a|button|input|select|textarea)/g)].map((match) => match[1].toUpperCase());
     return findAll(this, (node) => tags.includes(node.tagName) && (!selector.includes(':not([disabled])') || !node.disabled));
+  }
+  querySelector(selector) {
+    const tags = [...selector.matchAll(/(?:^|,\s*)(input|select|textarea)/g)].map((match) => match[1].toUpperCase());
+    return findAll(this, (node) => tags.includes(node.tagName) && node.getAttribute('aria-invalid') === 'true')[0] || null;
   }
 }
 
@@ -271,6 +279,108 @@ async function changeInput(root, label, value) {
   const input = byAriaLabel(root, label);
   await act(async () => reactProps(input).onChange({ target: { value } }));
 }
+
+test('substitution dialog names itself, traps keyboard focus, closes on Escape, and restores its opener', async () => {
+  const opener = document.createElement('button');
+  document.body.appendChild(opener);
+  opener.focus();
+  let closeCount = 0;
+  const mounted = await mountModal({ substitution: null, onClose() { closeCount += 1; } });
+  try {
+    const dialog = findAll(mounted.container, (node) => node.getAttribute?.('role') === 'dialog')[0];
+    assert.ok(dialog, 'modal has a dialog role');
+    assert.equal(dialog.getAttribute('aria-modal'), 'true');
+    assert.ok(dialog.getAttribute('aria-labelledby'));
+    const controls = dialog.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    assert.ok(controls.length > 2);
+    assert.equal(document.activeElement, controls[0], 'opening focuses the first dialog control');
+
+    const form = findAll(dialog, (node) => node.tagName === 'FORM')[0];
+    await act(async () => reactProps(form).onSubmit({ preventDefault() {} }));
+    const sourceInput = byAriaLabel(dialog, 'Source ingredient');
+    assert.equal(sourceInput.getAttribute('aria-invalid'), 'true');
+    assert.match(sourceInput.getAttribute('aria-describedby'), /substitution-source-error/u);
+    assert.equal(document.activeElement, sourceInput, 'validation focuses the first invalid field');
+    assert.ok(findAll(dialog, (node) => node.getAttribute?.('role') === 'alert').length > 0, 'field validation is announced');
+
+    const dialogKeyDown = reactProps(dialog).onKeyDown;
+    controls.at(-1).focus();
+    dialogKeyDown({ key: 'Tab', shiftKey: false, preventDefault() {} });
+    assert.equal(document.activeElement, controls[0], 'Tab wraps to the first control');
+    controls[0].focus();
+    dialogKeyDown({ key: 'Tab', shiftKey: true, preventDefault() {} });
+    assert.equal(document.activeElement, controls.at(-1), 'Shift+Tab wraps to the last control');
+
+    const overlay = findAll(mounted.container, (node) => node.getAttribute?.('role') === 'presentation')[0];
+    reactProps(overlay).onKeyDown({ key: 'Escape', preventDefault() {} });
+    assert.equal(closeCount, 1, 'Escape uses the existing close action');
+  } finally {
+    await mounted.unmount();
+    assert.equal(document.activeElement, opener, 'closing restores focus to the opener');
+    opener.parentNode?.removeChild(opener);
+  }
+});
+
+test('catalog exposes active filters and gives empty results a direct recovery action', async (t) => {
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const value = String(url);
+    if (value.includes('/ingredients')) return response({ ingredients: [A, B], pagination: null });
+    urls.push(new URL(value));
+    return response({ substitutions: [], pagination: { page: 1, limit: 20, total: 0, totalPages: 1 } });
+  });
+  const mounted = await mountTab();
+  try {
+    assert.ok(findAll(mounted.container, (node) => node.getAttribute?.('role') === 'status').length > 0, 'loading is announced');
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+    await changeInput(mounted.container, 'Filter by context', 'baking');
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+    const filters = findAll(mounted.container, (node) => node.getAttribute?.('aria-label') === 'Active substitution filters')[0];
+    assert.ok(filters);
+    assert.match(filters.textContent, /Context: baking/u);
+    assert.ok(buttonByText(mounted.container, 'Clear filters and show active substitutions'));
+
+    await act(async () => reactProps(buttonByText(mounted.container, 'Clear filters and show active substitutions')).onClick());
+    assert.equal(byAriaLabel(mounted.container, 'Filter by context').value, '');
+    assert.equal(findAll(mounted.container, (node) => node.getAttribute?.('aria-label') === 'Active substitution filters').length, 0);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+    assert.equal(urls.at(-1).searchParams.get('context'), null);
+    assert.equal(urls.at(-1).searchParams.get('status'), 'active');
+  } finally { await mounted.unmount(); }
+});
+
+test('read-only staff can inspect substitutions without mutation controls', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => listResponse([substitution()]));
+  const mounted = await mountTab({ canWrite: false });
+  try {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+    assert.match(mounted.container.textContent, /Read-only/u);
+    assert.equal(findAll(mounted.container, (node) => node.tagName === 'BUTTON' && /Add substitution|Edit substitution|Archive substitution|Restore substitution/u.test(node.getAttribute('aria-label') || node.textContent)).length, 0);
+    assert.match(mounted.container.textContent, /Butter/u);
+  } finally { await mounted.unmount(); }
+});
+
+test('catalog separates request errors from empty states and Retry recovers the list', async (t) => {
+  let attempts = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    attempts += 1;
+    if (attempts === 1) return response({ error: { code: 'SERVER_ERROR', message: 'Substitutions unavailable', details: [] } }, 500);
+    return listResponse([]);
+  });
+  const mounted = await mountTab();
+  try {
+    assert.match(mounted.container.textContent, /Loading substitutions/u);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+    const alert = findAll(mounted.container, (node) => node.getAttribute?.('role') === 'alert')[0];
+    assert.ok(alert);
+    assert.match(alert.textContent, /request could not be completed/u);
+    await act(async () => reactProps(buttonByText(alert, 'Retry')).onClick());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+    assert.equal(findAll(mounted.container, (node) => node.getAttribute?.('role') === 'alert').length, 0);
+    assert.match(mounted.container.textContent, /No substitutions yet/u);
+    assert.equal(attempts, 2);
+  } finally { await mounted.unmount(); }
+});
 
 test('active exact duplicate shows the directed pair, is accessible, blocks mutation, and exposes navigation', async (t) => {
   const calls = [];

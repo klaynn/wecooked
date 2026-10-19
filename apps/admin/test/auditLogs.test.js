@@ -22,7 +22,7 @@ let ModeratorWorkspace;
 let AuditLogsView;
 let EMPTY_AUDIT_FILTERS;
 let validateAuditFilters;
-let nextAuditPage;
+let nextAuditCursorHistory;
 let localDateTimeToIso;
 let createAuditLogsState;
 let auditLogsStateTransition;
@@ -41,7 +41,7 @@ try {
     AuditLogsView,
     EMPTY_AUDIT_FILTERS,
     validateAuditFilters,
-    nextAuditPage,
+    nextAuditCursorHistory,
     localDateTimeToIso,
     createAuditLogsState,
     auditLogsStateTransition,
@@ -76,7 +76,9 @@ const baseViewProps = {
   loading: false,
   error: null,
   onRetry: noop,
-  onPageChange: noop,
+  cursorIndex: 0,
+  onPrevious: noop,
+  onNext: noop,
 };
 
 function renderView(overrides = {}) {
@@ -102,7 +104,7 @@ const validRecord = Object.freeze({
 function auditResponse(overrides = {}) {
   return {
     auditLogs: [validRecord],
-    pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
+    pagination: { limit: 20, hasMore: false, nextCursor: null },
     ...overrides,
   };
 }
@@ -132,7 +134,7 @@ test('audit API uses the shared authenticated client and only approved query key
   api.get = async (...args) => {
     calls.push(args);
     return auditResponse({
-      pagination: { page: 2, limit: 20, total: 25, totalPages: 2 },
+      pagination: { limit: 20, hasMore: true, nextCursor: 'next.payload' },
     });
   };
 
@@ -145,7 +147,7 @@ test('audit API uses the shared authenticated client and only approved query key
       outcome: 'success',
       from: '2026-09-01T00:00:00.000Z',
       to: '2026-09-24T00:00:00.000Z',
-      page: 2,
+      cursor: 'first.payload',
       limit: 20,
       search: 'unsupported',
       actorRole: 'admin',
@@ -153,7 +155,7 @@ test('audit API uses the shared authenticated client and only approved query key
 
     assert.deepEqual(result, {
       auditLogs: [validRecord],
-      pagination: { page: 2, limit: 20, total: 25, totalPages: 2 },
+      pagination: { limit: 20, hasMore: true, nextCursor: 'next.payload' },
     });
     assert.deepEqual(calls, [[
       '/admin/audit-logs',
@@ -166,7 +168,7 @@ test('audit API uses the shared authenticated client and only approved query key
           outcome: 'success',
           from: '2026-09-01T00:00:00.000Z',
           to: '2026-09-24T00:00:00.000Z',
-          page: 2,
+          cursor: 'first.payload',
           limit: 20,
         },
       },
@@ -182,15 +184,31 @@ test('audit response validation accepts complete records and legitimate empty re
 
   const empty = {
     auditLogs: [],
-    pagination: { page: 1, limit: 20, total: 0, totalPages: 0 },
+    pagination: { limit: 20, hasMore: false, nextCursor: null },
   };
   assert.equal(validateAuditLogResponse(empty), empty);
   assert.equal(validateAuditLogResponse(populated).auditLogs[0].reasonCode, null);
 });
 
+test('audit response accepts the S1 v2 session fields while retaining strict cursor pagination', () => {
+  const row = {
+    ...validRecord,
+    schemaVersion: 2,
+    integrityStatus: 'verified',
+    actorKind: 'verified_user',
+    actorSessionId: '507f1f77bcf86cd799439403',
+  };
+  const response = auditResponse({ auditLogs: [row] });
+  assert.equal(validateAuditLogResponse(response), response);
+  assert.throws(() => validateAuditLogResponse({
+    ...response,
+    pagination: { limit: 20, hasMore: true, nextCursor: null },
+  }), /Invalid audit log response/);
+});
+
 test('audit response validation rejects missing, null, and non-array auditLogs', () => {
   for (const malformed of [
-    { pagination: { page: 1, limit: 20, total: 0, totalPages: 0 } },
+    { pagination: { limit: 20, hasMore: false, nextCursor: null } },
     auditResponse({ auditLogs: null }),
     auditResponse({ auditLogs: {} }),
   ]) {
@@ -201,12 +219,11 @@ test('audit response validation rejects missing, null, and non-array auditLogs',
 test('audit response validation rejects malformed authoritative pagination', () => {
   for (const pagination of [
     null,
-    { page: 0, limit: 20, total: 1, totalPages: 1 },
-    { page: 1, limit: 0, total: 1, totalPages: 1 },
-    { page: 1, limit: 101, total: 1, totalPages: 1 },
-    { page: 1, limit: 20, total: -1, totalPages: 0 },
-    { page: 1, limit: 20, total: 21, totalPages: 1 },
-    { page: 1, limit: 20, total: 0, totalPages: 0 },
+    { limit: 0, hasMore: false, nextCursor: null },
+    { limit: 101, hasMore: false, nextCursor: null },
+    { limit: 20, hasMore: true, nextCursor: null },
+    { limit: 20, hasMore: false, nextCursor: 'invalid cursor' },
+    { limit: 20, hasMore: false, nextCursor: null, total: 1 },
   ]) {
     assert.throws(
       () => validateAuditLogResponse(auditResponse({ pagination })),
@@ -231,7 +248,7 @@ test('audit response validation rejects malformed individual records', () => {
 });
 
 test('query construction omits empty and invalid pagination values', () => {
-  assert.deepEqual(buildAuditLogQuery({ page: 0, limit: 'bad', eventType: '' }), {
+  assert.deepEqual(buildAuditLogQuery({ page: 1, cursor: 'bad cursor', limit: 'bad', eventType: '' }), {
     eventType: undefined,
     actorUserId: undefined,
     targetType: undefined,
@@ -239,7 +256,7 @@ test('query construction omits empty and invalid pagination values', () => {
     outcome: undefined,
     from: undefined,
     to: undefined,
-    page: undefined,
+    cursor: undefined,
     limit: undefined,
   });
 });
@@ -291,7 +308,6 @@ test('filter state transitions reset submitted and cleared filters to page one',
     outcome: 'success',
   });
   assert.equal(applied.filterError, '');
-  assert.equal(applied.page, 1);
   assert.deepEqual(applied.filters, {
     eventType: undefined,
     actorUserId: undefined,
@@ -303,7 +319,6 @@ test('filter state transitions reset submitted and cleared filters to page one',
   });
 
   const reset = resetAuditFiltersState();
-  assert.equal(reset.page, 1);
   assert.deepEqual(reset.filters, {});
   assert.deepEqual(reset.draft, EMPTY_AUDIT_FILTERS);
 });
@@ -382,11 +397,10 @@ test('malformed successful responses produce unavailable state, never an empty-h
   assert.doesNotMatch(markup, /No audit records found/);
 });
 
-test('pagination accepts only real server-bounded page moves', () => {
-  assert.equal(nextAuditPage(2, 3, 4), 3);
-  assert.equal(nextAuditPage(2, 99, 4), 4);
-  assert.equal(nextAuditPage(2, 0, 4), 2);
-  assert.equal(nextAuditPage(2, 3, 0), 2);
+test('cursor history rejects missing and repeated cursors and exposes no fabricated totals', () => {
+  assert.deepEqual(nextAuditCursorHistory([null], 'first.payload'), [null, 'first.payload']);
+  assert.equal(nextAuditCursorHistory([null, 'first.payload'], 'first.payload'), null);
+  assert.equal(nextAuditCursorHistory([null], ''), null);
 
   const markup = renderView({
     items: [{
@@ -400,12 +414,11 @@ test('pagination accepts only real server-bounded page moves', () => {
       outcome: 'success',
       reasonCode: null,
     }],
-    pagination: { page: 1, limit: 20, total: 21, totalPages: 2 },
+    pagination: { limit: 20, hasMore: true, nextCursor: 'next.payload' },
   });
-  assert.match(markup, /Page 1 of 2/);
-  assert.match(markup, /21 total records/);
-  assert.match(markup, /disabled=""[^>]*>.*Previous/s);
-  assert.doesNotMatch(markup, /disabled=""[^>]*>Next/);
+  assert.match(markup, /More results/);
+  assert.match(markup, /Previous results/);
+  assert.doesNotMatch(markup, /Page 1 of|total records/);
 });
 
 test('loading, empty, error, and access-denied states remain distinct', () => {
@@ -444,7 +457,7 @@ test('record rendering uses approved fields and never renders raw metadata', () 
   };
   const markup = renderView({
     items: [record],
-    pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
+    pagination: { limit: 20, hasMore: false, nextCursor: null },
   });
 
   for (const expected of [

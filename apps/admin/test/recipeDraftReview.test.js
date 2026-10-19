@@ -75,6 +75,11 @@ class TestNode {
   }
   getAttribute(name) { return this.attributes.get(String(name).toLowerCase()) ?? null; }
   focus() { this.ownerDocument.activeElement = this; }
+  contains(node) {
+    for (let current = node; current; current = current.parentNode) if (current === this) return true;
+    return false;
+  }
+  querySelectorAll() { return []; }
   querySelector() { return null; }
 }
 
@@ -180,7 +185,65 @@ test('Moderator alone sees the production Draft review entry', () => {
   const admin = renderToStaticMarkup(createElement(RecipesTab, { canWrite: false }));
   assert.match(moderator, />Draft review<\/button>/u);
   assert.doesNotMatch(admin, />Draft review<\/button>/u);
+  assert.match(moderator, /class="[^"]*wc-recipes-page/u);
+  assert.match(moderator, /data-slot="card"[^>]*class="[^"]*wc-catalog-controls/u);
+  assert.match(moderator, /aria-label="Filter by region"/u);
+  assert.match(moderator, /aria-label="Recipe view"/u);
+  assert.doesNotMatch(admin, />Add recipe<\/button>/u);
 });
+
+test('Recipe catalog exposes an accessible search, active filters, and a real clear-filter recovery action', async () => {
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    requests.push(new URL(String(url)));
+    return response({ recipes: [], pagination: { page: 1, limit: 20, total: 0, totalPages: 0 } });
+  };
+  const mounted = await mount(createElement(RecipesTab, { canWrite: false }));
+  try {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    const search = findOne(mounted.container, (node) => node.nodeName === 'INPUT' && reactProps(node)['aria-label'] === 'Search recipe titles and descriptions', 'accessible recipe search');
+    await act(async () => { reactProps(search).onChange({ target: { value: 'adobo' } }); });
+    assert.match(mounted.container.textContent, /Search: adobo/u);
+    assert.match(mounted.container.textContent, /No recipes match these filters\./u);
+    const clear = findOne(mounted.container, (node) => node.nodeName === 'BUTTON' && node.textContent === 'Clear filters', 'catalog filter recovery');
+    await act(async () => { reactProps(clear).onClick(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    const finalRequest = requests.at(-1);
+    assert.equal(finalRequest.searchParams.has('search'), false);
+    assert.equal(finalRequest.searchParams.get('status'), 'active');
+    assert.equal(finalRequest.searchParams.get('sort'), 'titleAsc');
+    assert.equal(findAll(mounted.container, (node) => node.getAttribute?.('aria-label') === 'Active recipe filters').length, 0);
+    assert.match(mounted.container.textContent, /No recipes are available in this view\./u);
+  } finally {
+    await mounted.unmount();
+  }
+});
+
+test('Draft search has visible filter feedback and empty-result recovery', async () => {
+  const listUrls = [];
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(String(url));
+    listUrls.push(parsed);
+    return response(parsed.searchParams.get('search') === 'missing' ? listData([], 1, 1) : listData());
+  };
+  const mounted = await enterDraftReview(globalThis.fetch);
+  try {
+    const search = findOne(mounted.container, (node) => node.nodeName === 'INPUT' && reactProps(node)['aria-label'] === 'Search Draft titles', 'Draft search');
+    await act(async () => { reactProps(search).onChange({ target: { value: 'missing' } }); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    assert.match(mounted.container.textContent, /Title contains: missing/u);
+    assert.match(mounted.container.textContent, /No active Drafts match this search\./u);
+    const clear = findOne(mounted.container, (node) => node.nodeName === 'BUTTON' && node.textContent === 'Clear search and show active Drafts', 'Draft empty-search recovery');
+    await act(async () => { reactProps(clear).onClick(); });
+    assert.equal(document.activeElement, search, 'clearing the query should return focus to search');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    assert.equal(listUrls.at(-1).searchParams.has('search'), false);
+    assert.match(mounted.container.textContent, /Newest Draft.*Older Draft/u);
+  } finally {
+    await mounted.unmount();
+  }
+});
+
 test('initial Draft review performs one exact list request and selection performs one exact READY1 request', async () => {
   const calls = [];
   globalThis.fetch = async (url, options = {}) => {
@@ -296,7 +359,7 @@ test('empty state and list error retry preserve explicit loading, alert, and emp
   const busyList = findOne(mounted.container, (node) => node.getAttribute?.('aria-busy') === 'true', 'busy Draft list');
   assert.match(busyList.textContent, /Loading Drafts/u);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
-  assert.match(mounted.container.textContent, /No active Drafts match this view/u);
+  assert.match(mounted.container.textContent, /No active Drafts currently need review/u);
   assert.equal(findAll(mounted.container, (node) => node.getAttribute?.('role') === 'alert').length, 0);
   await mounted.unmount();
 });
@@ -451,6 +514,7 @@ test('conflict/error/identity states fail closed, retry is explicit, and Open Dr
   assert.match(mounted.container.textContent, /Draft changed - refresh the list and review it again/u);
   const open = findOne(mounted.container, (node) => node.nodeName === 'BUTTON' && node.textContent === 'Open Draft', 'Open Draft action');
   await act(async () => { reactProps(open).onClick(); });
-  assert.ok(findOne(mounted.container, (node) => node.getAttribute?.('role') === 'dialog' && node.getAttribute('aria-labelledby') === 'recipe-author-title', 'existing authoring wizard'));
+  const dialog = findOne(mounted.container, (node) => node.getAttribute?.('role') === 'dialog' && node.getAttribute('aria-labelledby') === 'recipe-author-title', 'existing authoring wizard');
+  assert.equal(typeof reactProps(dialog).onKeyDown, 'function', 'wizard keeps its keyboard focus handler');
   await mounted.unmount();
 });

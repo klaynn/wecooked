@@ -101,13 +101,14 @@ function DuplicateReviewPanel({
 }
 
 export default function RecipeReview({
-  form, readiness, onNavigate, recipeMeta, readOnly = false,
+  form, readiness, onNavigate, onManageExistingCooking, recipeMeta, readOnly = false,
   duplicateReview, duplicateReviewStatus, duplicateReviewError, duplicateAcknowledgedDigest,
   duplicateReviewFocusRequest, duplicateCheckNeedsSave, unresolvedIngredientCount,
   busy, onCheckDuplicates, onAcknowledgeDuplicateReview,
 }) {
   const ingredients = (form.ingredients || []).filter((row) => row.ingredient?.id);
   const instructions = (form.instructions || []).map((text) => text.trim()).filter(Boolean);
+  const hasExistingCooking = Boolean(form.cooking || form.servingTimePolicy);
   return (
     <div className="wc-author-review">
       <div className="wc-author-review-head">
@@ -116,7 +117,8 @@ export default function RecipeReview({
       </div>
 
       <section aria-labelledby="readiness-heading">
-        <h3 id="readiness-heading">Publication readiness</h3>
+        <h3 id="readiness-heading">Section completion</h3>
+        <p className="wc-author-muted">These form checks guide editing. Draft Review provides the server-checked publication readiness for saved Drafts.</p>
         <div className="wc-author-readiness">
           {Object.entries(readiness.sections).map(([step, item]) => {
             const content = <><span>{item.complete ? <CheckCircle2 size={17} /> : <CircleAlert size={17} />}{STEP_LABELS[step]}</span><small>{item.complete ? 'Complete' : item.messages.join(' ')}</small></>;
@@ -146,6 +148,14 @@ export default function RecipeReview({
         <section><h3>Ingredients</h3>{ingredients.length ? <ul>{ingredients.map((row, index) => <li key={row.key || index}><strong>{row.ingredient.name}</strong> — {row.unit === 'toTaste' ? 'to taste' : `${row.quantity} ${UNIT_LABELS[row.unit] || row.unit}`}{row.optional ? ' (optional)' : ''}{row.note ? `, ${row.note}` : ''}</li>)}</ul> : <p className="wc-author-muted">None yet.</p>}</section>
       </div>
       <section><h3>Instructions</h3>{instructions.length ? <ol>{instructions.map((text, index) => <li key={`${index}-${text}`}>{text}</li>)}</ol> : <p className="wc-author-muted">None yet.</p>}</section>
+      {hasExistingCooking && <details className="wc-cooking-review wc-legacy-cooking-review">
+        <summary>Legacy cooking data and maintenance</summary>
+        {form.servingTimePolicy && <p><strong>Serving-time policy:</strong> {form.servingTimePolicy.mode?.replaceAll('_', ' ') || 'heuristic'}{form.servingTimePolicy.mode === 'reviewed_batch' ? ` · ${form.servingTimePolicy.servingsPerBatch} servings per batch · ${form.servingTimePolicy.minutesPerBatch} minutes per batch` : ''}</p>}
+        {form.servingTimePolicyNeedsReview && <p className="wc-author-hint">The working batch rule needs explicit review and save for this recipe context.</p>}
+        {form.cooking && <p>Base level: {form.cooking.defaultSpiceLevel?.replace('_', ' ') || 'None (timers only)'} · {form.cooking.spiceAlternatives.length} authored alternatives · {form.cooking.stepTimers.length} Cook Mode timer presets.</p>}
+        <p>Saved alternatives and step timers remain protected. Private generated spice drafts are reviewed separately and never replace this data automatically.</p>
+        {!readOnly && form.cooking && <button type="button" className="wc-btn-secondary" onClick={onManageExistingCooking}>Open legacy cooking maintenance</button>}
+      </details>}
       <section className="wc-author-nutrition-review"><h3>Nutrition</h3>
         {form.nutrition == null
           ? <p className="wc-author-muted">Authoritative nutrition is unavailable.</p>

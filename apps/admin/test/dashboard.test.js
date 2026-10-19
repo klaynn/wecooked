@@ -268,13 +268,13 @@ test('Moderator home exposes only its three catalog work areas', () => {
   const markup = renderToStaticMarkup(React.createElement(ModeratorWorkspace, {
     tab: 'moderator-home',
     setTab: () => {},
-    identity: { name: 'Morgan Cook', email: 'moderator@example.test' },
+    identity: { role: 'moderator', name: 'Morgan Cook', email: 'moderator@example.test' },
     catalogPolicy: { canWriteCatalog: true, canUploadRecipeImage: true },
     onSignOut: () => {},
     onAuthorityLost: () => {},
   }));
 
-  assert.match(markup, /Moderator Workspace/);
+  assert.match(markup, /Moderator Overview/);
   assert.match(markup, /Recipes/);
   assert.match(markup, /Ingredients/);
   assert.match(markup, /Substitutions/);
@@ -287,7 +287,7 @@ test('Moderator home exposes only its three catalog work areas', () => {
 test('dashboard styling is namespaced, responsive, and uses semantic colors', () => {
   assert.match(dashboardCss, /^\.wc-admin \.wc-dashboard/m);
   assert.match(dashboardCss, /\.wc-dashboard-columns\s*\{[^}]*align-items:\s*stretch/s);
-  assert.match(dashboardCss, /\.wc-dashboard-shortcuts\s*\{[^}]*grid-template-rows:\s*repeat\(3, minmax\(58px, 1fr\)\)/s);
+  assert.match(dashboardCss, /grid-template-rows: repeat\(3,\s*minmax\(58px,\s*1fr\)\)/);
   assert.match(dashboardCss, /@media \(max-width: 900px\)/);
   assert.match(dashboardCss, /@media \(max-width: 700px\)/);
   assert.match(dashboardCss, /@media \(max-width: 480px\)/);

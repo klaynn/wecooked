@@ -1,5 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -207,6 +208,33 @@ test('Add/Edit category dropdowns and the category filter expose the approved ta
     assert.match(markup, /<option value="soy">Soy<\/option>/);
     assert.doesNotMatch(markup, /<option value="other">/);
   }
+});
+
+test('ingredient catalog groups controls accessibly and keeps Add capability-gated', () => {
+  const readOnlyMarkup = renderToStaticMarkup(createElement(IngredientsTab));
+  const writableMarkup = renderToStaticMarkup(createElement(IngredientsTab, { canWrite: true }));
+  const modalMarkup = renderIngredientModal('Butter');
+
+  assert.match(readOnlyMarkup, /class="wc-management-page wc-ingredients-page"/);
+  assert.match(readOnlyMarkup, /aria-label="Search ingredients by name or alias"/);
+  assert.match(readOnlyMarkup, /role="group" aria-label="Ingredient catalog filters"/);
+  assert.match(readOnlyMarkup, /<summary>More filters<\/summary>/);
+  assert.match(readOnlyMarkup, /Read-only/);
+  assert.doesNotMatch(readOnlyMarkup, /Add ingredient/);
+  assert.match(writableMarkup, /data-slot="button"[^>]*class="[^"]*wc-ing-add/);
+  assert.match(modalMarkup, /aria-labelledby="ingredient-identity-heading"/);
+  assert.match(modalMarkup, /aria-labelledby="ingredient-classification-heading"/);
+  assert.match(modalMarkup, /role="group" aria-labelledby="ingredient-allergens-label"/);
+  assert.match(modalMarkup, /aria-pressed="true"/);
+
+  const managementCss = readFileSync(new URL('../src/styles/management.css', import.meta.url), 'utf8');
+  assert.match(managementCss, /\.wc-admin \.wc-ingredients-page \.wc-ing-controls/);
+  assert.match(managementCss, /\.wc-admin\.wc-dark \.wc-ingredients-page \.wc-ing-error/);
+  assert.match(managementCss, /\.wc-ing-active-filters/);
+  assert.match(managementCss, /\.wc-ing-notice/);
+  assert.match(managementCss, /@media \(max-width: 620px\)[\s\S]*\.wc-ingredients-page/);
+  assert.match(managementCss, /\.wc-admin \.wc-ingredient-dialog :is\(button, input, select\):focus-visible/);
+  assert.doesNotMatch(managementCss, /\.wc-admin \.wc-ingredients-page[^}]*\.wc-sub-/s);
 });
 
 test('standalone Add keeps its default while imported creation starts with only the explicit safe values', () => {

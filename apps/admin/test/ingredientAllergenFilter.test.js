@@ -315,6 +315,12 @@ test('mounted allergen filter preserves canonical options, composition, paginati
     assert.equal(milkQuery.get('limit'), '20');
     assert.equal(milkQuery.get('page'), '1', 'allergen selection must reset pagination');
     assert.match(mounted.container.textContent, /No ingredients match these filters\./u);
+    assert.match(mounted.container.textContent, /Showing:Search: butterCategory: DairyAllergen: MilkStatus: Archived/u);
+    assert.ok(
+      findOne(mounted.container, (node) => node.getAttribute?.('aria-label') === 'Clear category filter (Dairy)', 'category filter clear control'),
+      'the selected category must have a visible, named reset action',
+    );
+    assert.ok(button(mounted.container, 'Clear filters'), 'the no-match state must offer recovery');
 
     await changeMany([[allergen, 'treeNut']]);
     await settleDebouncedRequest();
@@ -351,6 +357,21 @@ test('mounted allergen filter preserves canonical options, composition, paginati
     assert.equal(clearedQuery.get('limit'), '20');
     assert.equal(clearedQuery.get('page'), '1', 'clearing allergen from a later page must reset pagination');
 
+    await click(button(mounted.container, 'Clear filters'));
+    await settleDebouncedRequest();
+    const resetQuery = queryOf(requests.at(-1));
+    assert.equal(resetQuery.has('search'), false);
+    assert.equal(resetQuery.has('category'), false);
+    assert.equal(resetQuery.has('allergen'), false);
+    assert.equal(resetQuery.get('status'), 'active');
+    assert.equal(resetQuery.get('sort'), 'nameAsc');
+    assert.equal(resetQuery.get('page'), '1');
+    assert.equal(
+      findAll(mounted.container, (node) => node.getAttribute?.('aria-label') === 'Active ingredient filters').length,
+      0,
+    );
+    assert.match(mounted.container.textContent, /Milk/u, 'reset returns to the unfiltered server list');
+
     assert.ok(requests.length >= 5);
     assert.ok(
       requests.every(({ url, options }) => (
@@ -359,6 +380,97 @@ test('mounted allergen filter preserves canonical options, composition, paginati
       )),
       'filter interactions must only issue Ingredient list GET requests',
     );
+  } finally {
+    globalThis.fetch = originalFetch;
+    await mounted.unmount();
+  }
+});
+
+test('Add dialog uses keyboard close and restores focus to its opener', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const query = new URL(String(url)).searchParams;
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return { success: true, data: { ingredients: [], pagination: {
+          page: Number(query.get('page') || 1), limit: 20, total: 0, totalPages: 0,
+        } } };
+      },
+    };
+  });
+
+  const mounted = await mount(createElement(IngredientsTab, { canWrite: true }));
+  try {
+    const opener = button(mounted.container, 'Add ingredient');
+    await click(opener);
+    const dialog = findOne(
+      mounted.container,
+      (node) => node.getAttribute?.('role') === 'dialog',
+      'Add ingredient dialog',
+    );
+    assert.equal(dialog.getAttribute('aria-modal'), 'true');
+
+    let prevented = false;
+    await act(async () => reactProps(dialog).onKeyDown({
+      key: 'Escape',
+      preventDefault() { prevented = true; },
+      stopPropagation() {},
+    }));
+
+    assert.equal(prevented, true);
+    assert.equal(document.activeElement, opener, 'closing should return keyboard focus to Add ingredient');
+  } finally {
+    await mounted.unmount();
+  }
+});
+
+test('ingredient form focuses the first validation error and confirms only a completed save', async () => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const request = { url: String(url), method: options.method || 'GET' };
+    requests.push(request);
+    const pathname = new URL(request.url).pathname;
+    let data;
+    if (pathname.endsWith('/ingredients/alias-collisions')) {
+      data = { warnings: [] };
+    } else if (pathname.endsWith('/ingredients') && request.method === 'POST') {
+      data = { ingredient: {
+        id: 'ingredient-butter', name: 'Butter', aliases: [], category: 'dairy', allergenTags: [], isActive: true,
+      } };
+    } else {
+      const query = new URL(request.url).searchParams;
+      data = { ingredients: [], pagination: {
+        page: Number(query.get('page') || 1), limit: 20, total: 0, totalPages: 0,
+      } };
+    }
+    return { ok: true, status: 200, async json() { return { success: true, data }; } };
+  };
+
+  const mounted = await mount(createElement(IngredientsTab, { canWrite: true }));
+  try {
+    await settleDebouncedRequest();
+    await click(button(mounted.container, 'Add ingredient'));
+    const dialog = findOne(mounted.container, (node) => node.getAttribute?.('role') === 'dialog', 'ingredient editor');
+    const form = findOne(dialog, (node) => node.tagName === 'FORM', 'ingredient form');
+    const submit = async () => act(async () => {
+      await reactProps(form).onSubmit({ preventDefault() {} });
+    });
+
+    await submit();
+    const name = findOne(dialog, (node) => node.tagName === 'INPUT' && node.getAttribute('id') === 'ingredient-name', 'ingredient name');
+    assert.equal(document.activeElement, name, 'validation should move focus to the first invalid field');
+    assert.match(dialog.textContent, /Ingredient name is required\./u);
+
+    await changeMany([[name, 'Butter']]);
+    await settleDebouncedRequest();
+    await submit();
+    await settleDebouncedRequest();
+
+    assert.match(mounted.container.textContent, /Butter added\./u, 'success is announced only after the API confirms creation');
+    assert.equal(findAll(mounted.container, (node) => node.getAttribute?.('role') === 'dialog').length, 0);
+    assert.equal(requests.filter(({ method, url }) => method === 'POST' && new URL(url).pathname.endsWith('/ingredients')).length, 1);
   } finally {
     globalThis.fetch = originalFetch;
     await mounted.unmount();

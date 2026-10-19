@@ -250,8 +250,8 @@ test('renders unchanged KPIs and all four truthful chart/table mappings', async 
     'Current retained accounts by role', 'Current retained accounts by status',
     'Manila date', 'Retained count',
   ]) assert.match(html, new RegExp(label));
-  assert.match(html, /aria-pressed="true">30 days/);
-  assert.match(html, /aria-pressed="false">7 days/);
+  assert.match(html, /aria-pressed="true"[^>]*>30 days/);
+  assert.match(html, /aria-pressed="false"[^>]*>7 days/);
   assert.match(html, /<th scope="row">Moderator<\/th><td>1<\/td>/);
   assert.match(html, /<th scope="row">Active-status accounts<\/th><td>3<\/td>/);
   assert.match(html, /<summary>View daily data table \(30 days\)<\/summary>/);
@@ -533,4 +533,13 @@ test('mounted zero series stay valid and a missing daily response clears prior K
   } finally {
     await mounted.unmount();
   }
+});
+
+test('compact Overview preserves native table disclosures and independent snapshots', () => {
+  const html = markup({ status: 'ready', data: data() });
+  assert.equal((html.match(/class="wc-dashboard-chart-panel"/g) || []).length, 4);
+  assert.match(html, /7 \/ 30 \/ 90-day retained record summaries/);
+  assert.match(html, /wc-account-status/);
+  assert.match(html, /Eligible active accounts/);
+  assert.doesNotMatch(html, /gradient|Revenue|Projects/);
 });
