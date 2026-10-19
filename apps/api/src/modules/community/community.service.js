@@ -11,6 +11,7 @@ const deliveryService = require('../notifications/notification-delivery.service'
 const { markFollowCommitted } = require('../notifications/notification-delivery.pump');
 const recipeService = require('../recipes/recipe.service');
 const userService = require('../users/user.service');
+const auditService = require('../audit/audit.service');
 const { AppError } = require('../../shared/errors/app-error');
 
 const DUPLICATE_KEY_ERROR_CODE = 11000;
@@ -143,7 +144,7 @@ async function listSavedPosts({ viewerId, page, limit }) {
   return { items: await resolvePage(posts, viewerId), total, page, limit };
 }
 
-async function createPost(authorId, { caption, recipeId }) {
+async function createPost(authorId, { caption, recipeId }, actor = {}) {
   let recipe = null;
   if (recipeId) {
     recipe = await recipeService.findUsableRecipeById(recipeId);
@@ -154,6 +155,12 @@ async function createPost(authorId, { caption, recipeId }) {
     authorId,
     caption,
     ...(recipeId ? { recipeId } : {}),
+  });
+  await auditService.insertV2({
+    eventType: 'community.post.created', actorKind: 'verified_user',
+    actorUserId: authorId, actorRole: actor.role, actorSessionId: actor.sessionId,
+    targetType: 'community_post', targetId: post._id, outcome: 'success',
+    reasonCode: null, metadata: {},
   });
   const [author] = await userService.getPublicUsersByIds([authorId]);
 
@@ -304,9 +311,15 @@ async function unfollowUser(followerId, followedUserId) {
   return { following: false };
 }
 
-async function deletePost(authorId, postId) {
+async function deletePost(authorId, postId, actor = {}) {
   const deleted = await communityRepository.deleteOwnedById(postId, authorId);
   if (!deleted) throw postNotFoundError();
+  await auditService.insertV2({
+    eventType: 'community.post.deleted', actorKind: 'verified_user',
+    actorUserId: authorId, actorRole: actor.role, actorSessionId: actor.sessionId,
+    targetType: 'community_post', targetId: deleted._id, outcome: 'success',
+    reasonCode: null, metadata: {},
+  });
   await Promise.all([
     communityLikeRepository.deleteByPostId(deleted._id),
     communityCommentRepository.deleteByPostId(deleted._id),
@@ -388,7 +401,7 @@ async function listComments({ viewerId, postId, page, limit }) {
   return { items: await resolveComments(comments, viewerId), total, page, limit };
 }
 
-async function createComment(authorId, postId, { body }) {
+async function createComment(authorId, postId, { body }, actor = {}) {
   await assertPostExists(postId);
   const comment = await communityCommentRepository.createComment({ postId, authorId, body });
   const stillExists = await communityRepository.findById(postId);
@@ -396,6 +409,12 @@ async function createComment(authorId, postId, { body }) {
     await communityCommentRepository.deleteById(comment._id);
     throw postNotFoundError();
   }
+  await auditService.insertV2({
+    eventType: 'community.comment.created', actorKind: 'verified_user',
+    actorUserId: authorId, actorRole: actor.role, actorSessionId: actor.sessionId,
+    targetType: 'community_comment', targetId: comment._id, outcome: 'success',
+    reasonCode: null, metadata: { postId: comment.postId },
+  });
   const [author, commentCount] = await Promise.all([
     userService.getPublicUsersByIds([authorId]).then((authors) => authors[0] || null),
     communityCommentRepository.countByPostId(postId),
@@ -406,9 +425,15 @@ async function createComment(authorId, postId, { body }) {
   };
 }
 
-async function deleteComment(authorId, commentId) {
+async function deleteComment(authorId, commentId, actor = {}) {
   const deleted = await communityCommentRepository.deleteOwnedById(commentId, authorId);
   if (!deleted) throw commentNotFoundError();
+  await auditService.insertV2({
+    eventType: 'community.comment.deleted', actorKind: 'verified_user',
+    actorUserId: authorId, actorRole: actor.role, actorSessionId: actor.sessionId,
+    targetType: 'community_comment', targetId: deleted._id, outcome: 'success',
+    reasonCode: null, metadata: { postId: deleted.postId },
+  });
   return {
     deleted: true,
     commentCount: await communityCommentRepository.countByPostId(deleted.postId),

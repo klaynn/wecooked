@@ -51,12 +51,16 @@ const unfollowUser = asyncHandler(async (req, res) => {
 });
 
 const createPost = asyncHandler(async (req, res) => {
-  const result = await communityService.createPost(req.auth.userId, req.validated.body);
+  const result = await communityService.createPost(req.auth.userId, req.validated.body, {
+    role: req.auth.role, sessionId: req.auth.sessionId,
+  });
   sendSuccess(res, { post: toPublicCommunityPost(result) }, 201);
 });
 
 const deletePost = asyncHandler(async (req, res) => {
-  await communityService.deletePost(req.auth.userId, req.params.postId);
+  await communityService.deletePost(req.auth.userId, req.params.postId, {
+    role: req.auth.role, sessionId: req.auth.sessionId,
+  });
   sendSuccess(res, { deleted: true });
 });
 
@@ -97,7 +101,8 @@ const createComment = asyncHandler(async (req, res) => {
   const result = await communityService.createComment(
     req.auth.userId,
     req.params.postId,
-    req.validated.body
+    req.validated.body,
+    { role: req.auth.role, sessionId: req.auth.sessionId }
   );
   sendSuccess(res, {
     comment: toPublicCommunityComment(result.item),
@@ -106,7 +111,9 @@ const createComment = asyncHandler(async (req, res) => {
 });
 
 const deleteComment = asyncHandler(async (req, res) => {
-  const result = await communityService.deleteComment(req.auth.userId, req.params.commentId);
+  const result = await communityService.deleteComment(req.auth.userId, req.params.commentId, {
+    role: req.auth.role, sessionId: req.auth.sessionId,
+  });
   sendSuccess(res, result);
 });
 

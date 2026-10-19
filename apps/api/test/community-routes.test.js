@@ -21,9 +21,19 @@ const communityFollowRepository = require('../src/modules/community/community-fo
 const communityService = require('../src/modules/community/community.service');
 const User = require('../src/modules/users/user.model');
 const communityBookmarkRepository = require('../src/modules/community/community-bookmark.repository');
+const auditService = require('../src/modules/audit/audit.service');
 const { signAccessToken } = require('../src/shared/security/access-token');
 
 const app = createApp();
+let recordedAuditEvents;
+
+test.beforeEach((t) => {
+  recordedAuditEvents = [];
+  t.mock.method(auditService, 'insertV2', async (event) => {
+    recordedAuditEvents.push(event);
+    return null;
+  });
+});
 
 const USER_A = '507f1f77bcf86cd799439001';
 const SESSION_A = '507f1f77bcf86cd799439002';
@@ -122,6 +132,38 @@ function mockEmptyLikeMetadata(t) {
   t.mock.method(communityFollowRepository, 'findFollowedUserIdsAmong', async () => []);
   t.mock.method(communityBookmarkRepository, 'findBookmarkedPostIdsAmong', async () => []);
 }
+
+test('Community owner writes emit only the four frozen events with persisted targets and comment post metadata', async (t) => {
+  const actor = { role: 'moderator', sessionId: SESSION_A };
+  t.mock.method(userRepository, 'findPublicByIds', async () => []);
+  t.mock.method(communityRepository, 'createPost', async (doc) => fakePost(doc));
+  t.mock.method(communityRepository, 'deleteOwnedById', async () => fakePost());
+  t.mock.method(communityLikeRepository, 'deleteByPostId', async () => ({}));
+  t.mock.method(communityCommentRepository, 'deleteByPostId', async () => ({}));
+  t.mock.method(communityBookmarkRepository, 'deleteByPostId', async () => ({}));
+  t.mock.method(communityRepository, 'findById', async () => fakePost());
+  t.mock.method(communityCommentRepository, 'createComment', async (doc) => fakeComment(doc));
+  t.mock.method(communityCommentRepository, 'countByPostId', async () => 1);
+  t.mock.method(communityCommentRepository, 'deleteOwnedById', async () => fakeComment());
+
+  await communityService.createPost(USER_A, { caption: 'A post' }, actor);
+  await communityService.deletePost(USER_A, POST_A, actor);
+  await communityService.createComment(USER_A, POST_A, { body: 'A comment' }, actor);
+  await communityService.deleteComment(USER_A, COMMENT_A, actor);
+
+  assert.deepEqual(recordedAuditEvents.map(({ eventType }) => eventType), [
+    'community.post.created', 'community.post.deleted',
+    'community.comment.created', 'community.comment.deleted',
+  ]);
+  assert.deepEqual(recordedAuditEvents.map(({ targetType, targetId, metadata, actorRole, actorSessionId }) => ({
+    targetType, targetId: String(targetId), metadata, actorRole, actorSessionId,
+  })), [
+    { targetType: 'community_post', targetId: POST_A, metadata: {}, actorRole: 'moderator', actorSessionId: SESSION_A },
+    { targetType: 'community_post', targetId: POST_A, metadata: {}, actorRole: 'moderator', actorSessionId: SESSION_A },
+    { targetType: 'community_comment', targetId: COMMENT_A, metadata: { postId: POST_A }, actorRole: 'moderator', actorSessionId: SESSION_A },
+    { targetType: 'community_comment', targetId: COMMENT_A, metadata: { postId: POST_A }, actorRole: 'moderator', actorSessionId: SESSION_A },
+  ]);
+});
 
 function mockNoFollowMetadata(t) {
   t.mock.method(communityFollowRepository, 'findFollowedUserIdsAmong', async () => []);
