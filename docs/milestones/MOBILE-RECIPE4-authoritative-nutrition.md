@@ -344,3 +344,26 @@ If implementation needs any production or test path outside sections 8 and 9,
 stop and amend this contract before editing it.
 
 **MOBILE-RECIPE4 IMPLEMENTATION COMPLETE — INDEPENDENT REVIEW COMPLETE — CLOSURE REVIEW PASS — READY FOR FINALIZATION**
+
+## 14. Owner-approved COOKING-AUTO1 Slice 3 amendment — 2026-10-17 (Asia/Singapore)
+
+The owner's explicit Slice 3 request authorizes this narrow dated exception to the serving-multiplication prohibition in section 5 and the client-scaling exclusion in section 10. Historical contract text and acceptance evidence above remain intact. This amendment changes only Recipe Detail presentation for the unchanged default ingredient composition:
+
+`totalRecipeNutrient = sourcedPerServingNutrient * selectedServings`
+
+The exact public v1 schema, authoritative per-serving basis and source meaning, complete-or-null validation, and fail-closed service parsing remain unchanged. The Per Serving view remains numerically stable as servings change. The Total Recipe view is a separately labeled calculated display derived directly from the unrounded sourced values, never from previously rounded displays or already-total nutrition. Do not divide by the recipe's base servings. Use the existing integer serving bounds (1–100); unknown/invalid selected servings make totals unavailable while valid sourced per-serving nutrition remains available.
+
+Round only for display: calories to the nearest whole kcal, all five macro fields to one decimal gram. Preserve legitimate sourced zero values. Missing/null nutrition remains unavailable; malformed present data continues to fail closed at the existing service boundary, with no partial display, coercion, or zero filling. Defensively withhold unsupported basis/schema or malformed values if presented to the view. Withhold unsafe/overflowing results instead of showing Infinity, scientific notation or misleading precision. Do not mutate sourced nutrition or store calculated totals in Recipe, shopping, navigation, or persistence payloads.
+
+Both views apply only to the default authored ingredient list. Nondefault spice selections or changed ingredient compositions must show an explicit default-list-only limitation, with no claim of accurate modified-recipe nutrition. No ingredient-level nutrition, backend calculator, serving-time estimator, source/schema/API/Admin/authentication change, migration, or database write is authorized.
+
+Exact Slice 3 writes:
+- `apps/mobile/src/screens/RecipeDetailScreen.js`
+- `apps/mobile/__tests__/recipeDetailInteraction.test.js`
+- `apps/mobile/__tests__/recipeDetailStaticAudit.test.js`
+- `docs/milestones/MOBILE-RECIPE4-authoritative-nutrition.md` (this appendix only)
+- `docs/milestones/COOKING-AUTO1-automation-and-sessions-amendment.md` (section 6 cross-reference only)
+
+The owner confirmed exclusive ownership of the three Recipe Detail source/test paths for this slice. Preserve existing dirty work, authenticated fetching and stale/revision guards, serving controls, typography/layout, ratings, favorites, shopping actions and Cook Mode handoff. Do not edit CookModeScreen, SubstitutionsSheet, the shared recipe utility, Carousel, Meal Plan, Security, API or Moderator Portal. The October 14 cooking contract remains unchanged. AUTO1's remaining proposals remain DRAFT.
+
+Automated acceptance covers default/increased/decreased servings, stable sourced per-serving values, calculated totals, final-only rounding, zeros, missing/malformed/unsupported data, composition exclusions, supported serving bounds, loading/revision changes, and existing Recipe Detail actions. Section 11's mobile serving check is amended only to expect stable Per Serving values and proportional calculated Total Recipe values. Physical iPhone layout, selector taps, text scaling, both themes and VoiceOver remain owner acceptance gates; automated tests do not satisfy them.
