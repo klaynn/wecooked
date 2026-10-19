@@ -493,3 +493,22 @@ test('audit log styling is scoped, responsive, dark-mode compatible, and token b
   assert.doesNotMatch(auditCss, /#[0-9a-f]{3,8}/i);
   assert.doesNotMatch(auditCss, /^button\s*\{/m);
 });
+
+test('rows for events with no target or an anonymous actor render instead of crashing the viewer', () => {
+  const base = { schemaVersion: 2, integrityStatus: 'verified', actorSessionId: null, metadata: {} };
+  const markup = renderView({ items: [
+    { ...base, id: '507f1f77bcf86cd799439501', createdAt: '2026-10-19T01:00:00.000Z', eventType: 'auth.login.failed',
+      actorKind: 'anonymous', actorUserId: null, actorRole: null, targetType: null, targetId: null,
+      outcome: 'denied', reasonCode: 'AUTH_REJECTED' },
+    { ...base, id: '507f1f77bcf86cd799439502', createdAt: '2026-10-19T01:01:00.000Z', eventType: 'catalog.recipe.created',
+      actorKind: 'verified_user', actorUserId: '507f1f77bcf86cd799439401', actorRole: 'moderator', targetType: 'recipe',
+      targetId: '507f1f77bcf86cd799439403', outcome: 'success', reasonCode: null },
+    { ...base, id: '507f1f77bcf86cd799439503', createdAt: '2026-10-19T01:02:00.000Z', eventType: 'security.authorization.denied',
+      actorKind: 'verified_user', actorUserId: '507f1f77bcf86cd799439401', actorRole: 'user', targetType: null, targetId: null,
+      outcome: 'denied', reasonCode: 'CAPABILITY_REQUIRED' },
+  ], pagination: { limit: 20, hasMore: false, nextCursor: null } });
+  assert.match(markup, /auth.login.failed/);
+  assert.match(markup, /catalog.recipe.created/);
+  assert.match(markup, /security.authorization.denied/);
+  assert.match(markup, />Recipe</);
+});
