@@ -654,3 +654,71 @@ No other S1 path is transferred. S3, S4, and S5 production and test allowlists r
 S2, S3, S4, and S5 source development may run independently after the worktree verification gate. Their integration and acceptance order remains strictly **S2 → S3 → S4 → S5**. Accept each slice's tests and independent review before integrating it into a separate designated integration worktree; validate the next slice against the newly accepted revision. S5 remains the final viewer/API integration gate. Parallel source completion does not imply integrated acceptance.
 
 All event names and semantics, audit security and privacy contracts, transaction behavior, failure handling, viewer rules, and production restrictions in this milestone remain unchanged. This authorization grants no staging or production activation, deployment, credential or role changes, database operations, Atlas access, commits, pushes, or merges. Those actions require separate approval where applicable.
+
+## Owner decision - 2026-10-18
+
+For the STAFF-AUDIT1 S1 integration only, the owner authorized a compatibility exception in pps/admin/src/auditLogApi.js, pps/admin/src/AuditLogsTab.jsx, and pps/admin/test/auditLogs.test.js: preserve the existing viewer and legacy row support while consuming S1's limit / hasMore / 
+extCursor contract. This does not authorize the rest of S5 or its event catalog, presentation, or filter-policy changes.
+
+## 21. S3 caller-owned transaction audit implementation (2026-10-18)
+
+**Authority and preflight.** Implemented under the owner-approved conditional S3 brief, against the canonical `integration/wecooked-v1` checkout at `630f797a733bef0d6766176e7e2305068bda7941`. The checkout already contained extensive tracked and untracked V1 work, including the Cooking persistence amendment, Recipe authoring changes, S1/S2 service changes, and untracked spice-draft source/tests. Those files were read in place and edited surgically; no worktree was created or switched, no protected file was replaced, and no unrelated path was edited. The index was empty before implementation. The listed pre-edit SHA-256 values were captured twice during preflight and matched. Files not listed as changed below retained their pre-edit hashes through the final scan.
+
+| Approved path | Pre-edit SHA-256 |
+| --- | --- |
+| `apps/api/src/modules/users/user.service.js` | `80CA2B9D601A9980A974355210872ED9CAE9F116568874AD3FBCA1B66FCDBA39` |
+| `apps/api/src/modules/recipes/recipe-spice-draft.service.js` | `95A9761A947FD522DB4CDD7ADE955417D71274F9BC62B7AAC7F41DA66E674D57` |
+| `apps/api/src/modules/recipes/recipe.service.js` | `6A33F680A2139434A7ED52F0160D5E2370990B2DD4136D4A0A7EF294CDF949DE` |
+| `apps/api/src/modules/recipes/recipe.controller.js` | `3CE055C839A848FA099B86B8197688107DDC016B5369C65B7C2C1523328A1CD0` |
+| `apps/api/test/user-service.test.js` | `EA0992DB6ABA39C65D6FC6B3D43349256E202AF05E37D2A3D4A20DA34C31D5F7` |
+| `apps/api/test/recipe-spice-draft.test.js` | `4A4F225DF24451F0B65DE48580944A30582A68DFF84A6D2769878E0F1C429366` |
+| `apps/api/test/staff-audit1-s3-routes-mongo.test.js` | `7E06E1D86A747CEC224ADF802A4CCC18462DBD443402B0B9472ED13E23653185` |
+| `apps/api/test/recipe-service.test.js` | `1F0BBBC7E67035C0D26CE3C5B0ABC97DE014E3A0E66ED5FD1B7B452BE7A8A835` |
+| `apps/api/test/recipe-routes.test.js` | `389DEE2FAF838B4C0FBF51A62F28442E9BE2F3CD2FC5159A4F3DB3FA0AA93DA5` |
+| `apps/api/test/recipe-authoring.test.js` | `A0B51323E9AC7CD3A76B8F9D6BEC447234EF61D689B7557E32B5B47B483E8445` |
+| `docs/milestones/STAFF-AUDIT1-system-activity-security-audit-logs.md` | `55C9384C5AE70A54EFFBAF961651CF5395C162604922B882DA987942E97B5C04` |
+
+Final SHA-256 comparison for code/test paths (changed paths have expected new hashes; unchanged allowlisted paths match their pre-edit hashes):
+
+| Approved path | Final SHA-256 |
+| --- | --- |
+| `apps/api/src/modules/users/user.service.js` | `1370788BE9EE3910930DE361A010F9DBE1B438387EB64D841689BC469C481CC7` |
+| `apps/api/src/modules/recipes/recipe-spice-draft.service.js` | `B9CD079F951A5E6378EFD0218C610287C3D297E7BF37D36F424BBC25937B7E6C` |
+| `apps/api/src/modules/recipes/recipe.service.js` | `6F4C55EC906C50AB2D0C1AF6A89BB469A0A44BC917AC0853385D8E6594C91254` |
+| `apps/api/src/modules/recipes/recipe.controller.js` | `5A9011F95361EF212168BDC4561C8FE0BB683FDF2C32BF657CBDDD7272DBC687` |
+| `apps/api/test/user-service.test.js` | `C92EB302F9F1F9E00576A025F970BBA35F72BF21078811ECF7ADA9821069B70F` |
+| `apps/api/test/recipe-spice-draft.test.js` | `83B4F3EA41EC9AC737BF747109AF09B2EFC0EEF74EEC031C7AC5ED566986FB8B` |
+| `apps/api/test/staff-audit1-s3-routes-mongo.test.js` | `7E06E1D86A747CEC224ADF802A4CCC18462DBD443402B0B9472ED13E23653185` |
+| `apps/api/test/recipe-service.test.js` | `C2CE1033105791580D4BE68D1D9AFC2AB6DE4164013842E7BEA963C935926F00` |
+| `apps/api/test/recipe-routes.test.js` | `389DEE2FAF838B4C0FBF51A62F28442E9BE2F3CD2FC5159A4F3DB3FA0AA93DA5` |
+| `apps/api/test/recipe-authoring.test.js` | `A0B51323E9AC7CD3A76B8F9D6BEC447234EF61D689B7557E32B5B47B483E8445` |
+
+**Source changes.** `user.service.js` now exposes a caller-session audit operation that revalidates the active DB User/Session and capability, appends the already signed v2 row using the supplied session, and never starts, commits, aborts, or ends that session. The spice-draft service preallocates one `catalog.recipe.updated` row before the driver callback, then performs the Recipe CAS write, draft publication receipt, and signed audit insert in the same transaction. The route supplies the authenticated Session ID from `req.auth`; no client audit fields are accepted. The existing identical-retry receipt remains the reconciliation path after an unknown commit result. The private `spiceAutomation.heatUsages` write now uses the existing S1-owned transaction helper, Recipe CAS, and the same frozen `catalog.recipe.updated` event. S1 revalidation, signing, and fail-closed behavior remain in force.
+
+**Focused source verification.** Both serial Node commands exited 0:
+
+```text
+node --test --test-isolation=none test/user-service.test.js test/recipe-spice-draft.test.js test/recipe-service.test.js test/recipe-routes.test.js test/recipe-authoring.test.js
+tests 349, pass 348, fail 0, skipped 1
+
+node --test --test-isolation=none test/user-service.test.js test/recipe-spice-draft.test.js test/recipe-service.test.js
+tests 231, pass 231, fail 0, skipped 0
+```
+
+The suites cover caller-session identity and ownership, failed audit insertion, signed event semantics, receipt idempotence, callback retry row reuse, Recipe CAS, and existing user/S1/S2 and Cooking regressions. These are source/driver tests, not physical Mongo acceptance. The isolated target helper requires loopback port `27181`, database `wc_staff_audit1_s3_test`, replica set `wc_acceptance`, and explicit `STAFF_AUDIT1_S3_MONGO_QA=1`; the configured target was not inspected or verified in this phase, so Mongo QA is **NOT RUN**. No database write, migration, provider send, notification pump activation, commit, push, merge, deployment, or S4 work occurred.
+
+**Changed paths and status.** Production: `apps/api/src/modules/users/user.service.js`, `apps/api/src/modules/recipes/recipe-spice-draft.service.js`, `apps/api/src/modules/recipes/recipe.service.js`, and `apps/api/src/modules/recipes/recipe.controller.js`. Tests: `apps/api/test/user-service.test.js`, `apps/api/test/recipe-spice-draft.test.js`, and `apps/api/test/recipe-service.test.js`. This milestone is the only documentation path changed. The other four allowlisted tests were read-only. Final Git status remains the pre-existing protected V1 dirty state; the index remains empty. Source whitespace and preservation checks are recorded with the implementation handoff. **S3 status: READY FOR INDEPENDENT REVIEW; S3 acceptance and completion are not claimed.** Independent review must cover exactly the seven source/test paths above. Physical disposable-Mongo verification and existing runtime/operational acceptance gates remain open.
+
+## 22. S3 physical QA test-only allowlist amendment (2026-10-18, Asia/Singapore)
+
+**Authority and scope.** The owner requests closure of S3's physical Mongo acceptance gap and explicitly directs that a narrow test allowlist amendment be obtained before extending the S3 Mongo route suite. Reopen only `apps/api/test/staff-audit1-s3-routes-mongo.test.js` for test-only additions covering the two S3 Recipe paths: spice-draft publication and private heat-usage updates. The existing `apps/api/test/helpers/staff-audit1-s3-mongo-target.js` remains read-only. No production source, other test, helper, dependency, runtime configuration, or schema path is reopened. This amendment does not accept any S3 gate or authorize S4.
+
+**Physical target and operation boundary.** Any physical execution must use only the guarded URI for loopback `127.0.0.1:27181`, database `wc_staff_audit1_s3_test`, replica set `wc_acceptance`, with `STAFF_AUDIT1_S3_MONGO_QA=1`. Verify listener ownership, MongoDB identity/topology/database, test guard, and exact cleanup behavior immediately before execution; do not start a server or use a different target under this amendment. Tests may create/delete only their unique fixture User, Session, Ingredients, Recipes, spice drafts, and associated AuditLog rows. Mongo failpoint scenarios may run only when the target explicitly supports the needed failpoint and cleanup is guaranteed; otherwise mark each such assertion **NOT RUN**. Mocked or synthetic outcomes cannot be recorded as physical proof.
+
+**Mandatory physical assertions for S3 integration acceptance.** The guarded physical suite must verify persisted Recipe, draft receipt, and signed audit records for successful publication; rollback after audit insertion failure; no receipt/event after Recipe or draft CAS loss; concurrent publication idempotence; real driver callback retry where reproducible; and private heat-usage persistence with one signed `catalog.recipe.updated` event. It must also verify no partial write for stale revision, authorization/session-generation denial, or audit insertion failure. Verify HMAC, actor/session, target, metadata, and exact event counts from persisted rows. Preserve the existing transaction atomicity, audit integrity, authorization, failure rollback, CAS and concurrency assertions.
+
+**Mandatory identical-retry receipt assertion.** After a successful publication, repeat the identical request and assert that the retry response's `spiceDraft.publication` equals the actual persisted publication receipt, including actor identity, publication time, input version, review digest, Recipe version, and Recipe update time. Also assert one Recipe revision and exactly one signed audit row. This establishes persisted-receipt idempotence and the returned-receipt contract for an ordinary retry.
+
+**Separate release fault-injection gate: true post-commit acknowledgement loss.** A genuinely lost MongoDB post-commit acknowledgement remains **NOT VERIFIED** and is a release acceptance requirement. It must not be recorded as passed, simulated, or silently waived by S3 integration acceptance. Proof requires evidence that MongoDB committed successfully, the application client did not receive that successful commit acknowledgement, and an identical request returned the existing persisted receipt without a second Recipe mutation or audit row. A synthetic client-boundary failure, callback retry, commit retry, or `UnknownTransactionCommitResult` failpoint without a successful commit does not prove real post-commit acknowledgement loss. Test this only where the fault can be physically and safely injected on an approved isolated target; otherwise keep this release gate **NOT VERIFIED**. Mocked or synthetic outcomes cannot be recorded as physical proof.
+
+**Acceptance boundary.** This amendment changes test edit authority and separates S3 integration acceptance from full release fault-injection acceptance. It does not relax section 7's event, authorization, transaction, retry, or privacy contract, and does not change accepted production behavior. S3 integration acceptance requires the mandatory physical assertions above, cleanup evidence, protected-path hash checks, and independent test/contract review. The true post-commit acknowledgement-loss scenario remains a separate open release gate and is not an S3 integration acceptance prerequisite. No Mongo write is authorized until target preflight passes. S4 becomes eligible for a separate owner GO/NO-GO only after independent PASS and all amended S3 integration requirements pass; this amendment does not authorize starting S4. Full S3 runtime or release acceptance is not claimed here.
