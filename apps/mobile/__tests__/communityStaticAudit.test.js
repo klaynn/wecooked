@@ -128,7 +128,8 @@ const API_BINDINGS = importedApiBindings(SCREEN);
 describe('Community M10A real integration', () => {
   it('keeps the teammate shell and unchanged tab navigation contract', () => {
     expect(SCREEN).toMatch(/<TopBar mode="title" title="Community"/);
-    expect(SCREEN).toMatch(/See what other home cooks are making/);
+    expect(SCREEN).not.toMatch(/See what other home cooks are making/);
+    expect(SCREEN).toMatch(/modePill: \{ minHeight: 42/);
     expect(SCREEN).toMatch(/styles\.composeCard/);
     expect(SCREEN).toMatch(/placeholder="Share what you're cooking\.\.\."/);
     expect(SCREEN).toMatch(/Tag a recipe \(optional\)/);

@@ -38,7 +38,7 @@ describe('production-reachable deferred features remain honest', () => {
     const studio = read('screens/IngredientStudioScreen.js');
     expect(studio).toMatch(/searchIngredients/);
     expect(studio).toMatch(/getSubstitutesFor/);
-    expect(studio).toMatch(/Catalog Swaps/);
+    expect(studio).toMatch(/Ingredient Swaps/);
     expect(studio).toMatch(/styles\.heroCircleWrap/);
     expect(studio).toMatch(/styles\.swapCard/);
     expect(studio).toMatch(/navigation\.navigate\('SwapDetail'/);
@@ -47,10 +47,9 @@ describe('production-reachable deferred features remain honest', () => {
 
   it('preserves SwapDetail composition while marking unsupported data and actions honestly', () => {
     const detail = read('screens/SwapDetailScreen.js');
-    expect(detail).toMatch(/Molecular/);
-    expect(detail).toMatch(/COOKING SCIENCE/);
     expect(detail).toMatch(/Add Substitute to Shopping/);
-    expect(detail).toMatch(/Not provided/);
+    expect(detail).toMatch(/unavailableText/);
+    expect(detail).not.toMatch(/COOKING SCIENCE|pH Level|Moisture|Coagulation Temp/);
     expect(detail).not.toMatch(/Apply Substitute to Formula|No recipe was changed/);
     expect(detail).toMatch(/lockedIngredient=\{hasCatalogResult \? \{ id: substituteId, name: substituteName \} : null\}/);
     expect(detail).toMatch(/onAdd=\{addItem\}/);

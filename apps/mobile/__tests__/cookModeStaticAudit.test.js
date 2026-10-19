@@ -1,5 +1,4 @@
-// M4 CookMode final-frontend reconciliation: source-level invariants are used
-// because this workspace intentionally has no React Native renderer.
+// Source-level invariants complement the Cook Mode interaction suites.
 
 const fs = require('fs');
 const path = require('path');
@@ -35,7 +34,7 @@ const mainTabs = stripComments(read('navigation/MainTabs.js'));
 describe('CookMode uses only real route recipe data', () => {
   it('uses structured public steps with the real-instructions fallback adapter', () => {
     expect(raw).toMatch(/cookModeSteps\(recipe\)/);
-    expect(raw).toMatch(/cookModeIngredientChecklist\(recipe, cookServings, params\.ingredients, selectedIngredients\)/);
+    expect(raw).toMatch(/cookModeIngredientUsages\(recipe, cookServings, params\.ingredients, selectedIngredients, cookSpiceLevel\)/);
   });
 
   it('has no mock recipe source or retired classifiers', () => {
@@ -58,6 +57,9 @@ describe('CookMode preserves the teammate guided structure', () => {
     expect(code).toMatch(/styles\.checkRow/);
     expect(code).toMatch(/Check all/);
     expect(code).toMatch(/Start cooking/);
+    expect(code).toMatch(/spiceLevels\.map\(\(level\) => \{/);
+    expect(code).toMatch(/setCookSpiceLevel\(level\)/);
+    expect(code).toMatch(/accessibilityLabel=\{`Spice level \$\{level\.replace/);
   });
 
   it('shows one current real step, numbered progress, and teammate navigation copy', () => {
@@ -80,12 +82,37 @@ describe('CookMode preserves the teammate guided structure', () => {
   });
 
   it('keeps long step text scrollable above fixed previous/next controls', () => {
-    const scrollPosition = code.indexOf('contentContainerStyle={styles.stepScroll}');
+    const scrollPosition = code.indexOf('contentContainerStyle={immersive ? styles.immersive : styles.stepScroll}');
     const instructionPosition = code.indexOf('{step.text}');
     const controlsPosition = code.indexOf('styles.btnRow');
     expect(scrollPosition).toBeGreaterThan(-1);
     expect(instructionPosition).toBeGreaterThan(scrollPosition);
     expect(controlsPosition).toBeGreaterThan(instructionPosition);
+  });
+
+  it('positions the timer after the real instruction and provides the reference circular view', () => {
+    const progressPosition = code.indexOf('<View style={styles.dotsRow}>');
+    const stepContentPosition = code.indexOf('<View style={styles.normal}>');
+    const timerPosition = code.lastIndexOf('{timerPanel}');
+    const instructionPosition = code.indexOf('{step.text}', stepContentPosition);
+    expect(progressPosition).toBeGreaterThan(-1);
+    expect(stepContentPosition).toBeGreaterThan(progressPosition);
+    expect(instructionPosition).toBeGreaterThan(stepContentPosition);
+    expect(timerPosition).toBeGreaterThan(instructionPosition);
+    expect(raw).toMatch(/ringWrap: \{ width: 220, height: 220/);
+    expect(raw).toMatch(/ringTime: \{ fontFamily: typography\.display\.fontFamily, fontSize: 40/);
+    expect(raw).toMatch(/timerReadout: \{\s*fontFamily: typography\.display\.fontFamily,\s*fontSize: 22/);
+    expect(code).toMatch(/timer\.remainingMs \/ timer\.durationMs/);
+    expect(code).toMatch(/transform="rotate\(-90 110 110\)"/);
+    expect(raw).toMatch(/stepPhoto: \{\s*width: '100%',\s*height: 220/);
+  });
+
+  it('uses a paper flame card with wrapping choices and no mock spice calculations', () => {
+    expect(raw).toMatch(/spiceCard: \{[\s\S]*?padding: spacing\.md,[\s\S]*?backgroundColor: colors\.paper/);
+    expect(raw).toMatch(/flamePicker: \{[^}]*flexWrap: 'wrap'/);
+    expect(raw).toMatch(/flameBtn: \{[^}]*minWidth: 48, minHeight: 48/);
+    expect(code).toMatch(/name=\{lit \? 'flame' : 'flame-outline'\}/);
+    expect(code).not.toMatch(/applySpice|cookTimeFactor|scaleQty|SPICE_LEVELS/);
   });
 });
 
@@ -147,7 +174,10 @@ describe('CookMode Finish is real, M5C Cook History backend', () => {
     expect(code).toMatch(/\['minutes', 'Minutes', 2\]/);
     expect(code).toMatch(/\['seconds', 'Seconds', 2\]/);
     expect(code).toMatch(/accessibilityLabel=\{label\}/);
-    expect(code).not.toMatch(/parseInstructionDuration|step\.seconds|recipe\.cookTimeMinutes/);
+    expect(code).not.toMatch(/parseInstructionDuration|step\.seconds/);
+    // Total-time context is allowed; timer input and start paths must stay independent.
+    const timerStart = raw.slice(raw.indexOf('  const beginTimer ='), raw.indexOf('  const pauseTimer ='));
+    expect(timerStart).not.toMatch(/recipe\.cookTimeMinutes|timeEstimate|estimatedTime|totalTimeMinutes/);
     expect(code).not.toMatch(/Vibration|scheduleNotification|AsyncStorage/);
   });
 

@@ -9,6 +9,7 @@ jest.mock('react-native', () => {
   };
 });
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
 jest.mock('react-native-svg', () => ({
   __esModule: true,
   default: 'Svg',
@@ -32,6 +33,10 @@ jest.mock('../src/context/SearchHistoryContext', () => ({ useSearchHistory: () =
 jest.mock('../src/components/TopBar', () => 'TopBar');
 jest.mock('../src/components/RecipeImage', () => 'RecipeImage');
 jest.mock('../src/components/FavoriteHeart', () => 'FavoriteHeart');
+jest.mock('../src/assets/categories/breakfast.jpg', () => 'breakfast-asset');
+jest.mock('../src/assets/categories/lunch.jpg', () => 'lunch-asset');
+jest.mock('../src/assets/categories/dinner.jpg', () => 'dinner-asset');
+jest.mock('../src/assets/categories/snack.jpg', () => 'snack-asset');
 jest.mock('../src/api/recipeService', () => ({ listRecipes: jest.fn() }));
 jest.mock('../src/api/recipeErrors', () => ({ getRecipeErrorMessage: () => 'Recipe request failed.' }));
 jest.mock('../src/utils/recipeFreshnessState', () => ({ shouldBlockRecipeFailure: (error, rows) => !!error && rows.length === 0 }));
@@ -99,6 +104,10 @@ it('requests exactly the six-item Top Rated prefix and preserves server order an
   expect(openLabels).toEqual(['Open Server First', 'Open Server Second']);
   expect(view.getByText('★ 4.1 · 2')).toBeOnTheScreen();
   expect(view.getByText('★ 5.0 · 99')).toBeOnTheScreen();
+  expect(view.UNSAFE_getAllByType('RecipeImage').filter((node) =>
+    ['breakfast-asset', 'lunch-asset', 'dinner-asset', 'snack-asset'].includes(node.props.source)
+  )).toHaveLength(4);
+  expect(view.UNSAFE_queryAllByType('FavoriteHeart')).toHaveLength(0);
 
   fireEvent.press(view.getByLabelText('Open Trending Meals'));
   expect(navigation.navigate).toHaveBeenCalledWith('Trending');

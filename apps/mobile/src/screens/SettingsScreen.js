@@ -79,7 +79,7 @@ export default function SettingsScreen({ navigation }) {
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <Text style={styles.title} accessibilityRole="header">Settings</Text>
         <Text style={styles.subtitle}>
-          Manage appearance, account details, and supported preferences.
+          Manage your account preferences and culinary profile.
         </Text>
 
         <View style={styles.group}>
@@ -90,20 +90,22 @@ export default function SettingsScreen({ navigation }) {
               return (
                 <Pressable
                   key={opt.id}
-                  style={[styles.segment, active && styles.segmentActive]}
+                  style={styles.segment}
                   onPress={() => setMode(opt.id)}
                   accessibilityRole="button"
                   accessibilityLabel={`${opt.label} appearance`}
                   accessibilityState={{ selected: active }}
                 >
-                  <Ionicons
-                    name={opt.icon}
-                    size={16}
-                    color={active ? colors.onAccent : colors.inkSoft}
-                  />
-                  <Text style={[styles.segmentLabel, active && styles.segmentLabelActive]}>
-                    {opt.label}
-                  </Text>
+                  <View style={[styles.segmentFace, active && styles.segmentActive]}>
+                    <Ionicons
+                      name={opt.icon}
+                      size={16}
+                      color={active ? colors.onAccent : colors.inkSoft}
+                    />
+                    <Text style={[styles.segmentLabel, active && styles.segmentLabelActive]}>
+                      {opt.label}
+                    </Text>
+                  </View>
                 </Pressable>
               );
             })}
@@ -132,7 +134,7 @@ export default function SettingsScreen({ navigation }) {
                     <Text style={styles.rowLabel}>{item.label}</Text>
                     {item.sub && <Text style={styles.rowSub}>{item.sub}</Text>}
                   </View>
-                  <Ionicons name="chevron-forward" size={17} color={colors.inkSoft} />
+                  <Ionicons name="chevron-forward" size={17} color={colors.inkFaint} />
                 </Pressable>
               ))}
             </View>
@@ -173,7 +175,7 @@ function makeStyles(colors) {
     groupTitle: {
       fontFamily: typography.body.semibold,
       fontSize: 10,
-      color: colors.inkSoft,
+      color: colors.inkFaint,
       letterSpacing: 1,
       marginBottom: spacing.sm,
     },
@@ -190,13 +192,18 @@ function makeStyles(colors) {
       borderRadius: radius.lg,
       borderWidth: 1,
       borderColor: colors.hairline,
-      padding: 4,
+      paddingHorizontal: 4,
       gap: 4,
     },
     segment: {
       flex: 1,
       minWidth: 48,
       minHeight: 48,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    segmentFace: {
+      width: '100%',
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
@@ -234,7 +241,7 @@ function makeStyles(colors) {
     rowSub: {
       fontFamily: typography.body.fontFamily,
       fontSize: typography.sizes.xs,
-      color: colors.inkSoft,
+      color: colors.inkFaint,
       marginTop: 1,
     },
     logoutBtn: { minHeight: 52, alignItems: 'center', justifyContent: 'center' },

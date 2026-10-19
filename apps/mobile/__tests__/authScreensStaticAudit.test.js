@@ -369,18 +369,21 @@ describe('MOBILE-M27 Register auth visual consistency', () => {
     expect(code.Register).toMatch(/accessibilityState=\{\{ checked: legalAcknowledged, disabled: busy \}\}/);
     expect(code.Register).toMatch(/\{ name: trimmedName, email: trimmedEmail, password \}/);
     expect(code.Register).not.toMatch(/await signUp\(\{[^}]*legalAcknowledged/);
-    expect(code.Register).toMatch(/legalCheckboxTarget:\s*\{\s*width:\s*48,\s*height:\s*48/);
-    expect(code.Register).toMatch(/legalLinkTarget:\s*\{\s*minHeight:\s*48/);
+    expect(code.Register).toMatch(/legalCheckboxTarget:\s*\{\s*width:\s*24,\s*minHeight:\s*24/);
+    expect(code.Register).toMatch(/legalAcknowledgement:\s*\{[^}]*fontSize:\s*typography\.sizes\.sm/);
   });
 
-  it('has two separate accessible legal links on the guest stack', () => {
-    const links = pressablesContaining(code.Register, 'accessibilityRole="link"');
+  it('has two inline legal links opening existing policy content in a sheet', () => {
+    const links = [...code.Register.matchAll(/<Text\s+onPress=\{\(\) => openLegal\('(?:Terms|Privacy)'\)\}[\s\S]*?<\/Text>/g)].map((match) => match[0]);
     expect(links).toHaveLength(2);
     expect(links[0]).toMatch(/openLegal\('Terms'\)/);
     expect(links[0]).toMatch(/accessibilityLabel="Terms & Conditions"/);
     expect(links[1]).toMatch(/openLegal\('Privacy'\)/);
     expect(links[1]).toMatch(/accessibilityLabel="Privacy Policy"/);
-    expect(code.Register).toMatch(/navigation\.navigate\(route\)/);
+    expect(code.Register).toMatch(/setLegalDocument\(route\)/);
+    expect(code.Register).toMatch(/presentationStyle="pageSheet"/);
+    expect(code.Register).toMatch(/require\('\.\/TermsScreen'\)/);
+    expect(code.Register).toMatch(/require\('\.\/PrivacyScreen'\)/);
   });
 
   it('blocks password submission without acknowledgement and shows an inline error', () => {

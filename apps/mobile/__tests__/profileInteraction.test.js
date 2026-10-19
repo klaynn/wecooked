@@ -36,6 +36,22 @@ const AccountDetails = require('../src/screens/AccountDetailScreen').default;
 
 const user = (overrides = {}) => ({ id: 'u1', name: 'Ada', email: 'ada@example.com', avatarUrl: null, bio: '', cookingLevel: 'beginner', preferences: { dietaryPreferences: [], allergies: [] }, ...overrides });
 function deferred() { let resolve; let reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
+const latestAlertActions = () => mockAlert.mock.calls[mockAlert.mock.calls.length - 1][2];
+async function runPhotoAction(view, label) {
+  fireEvent.press(view.getByLabelText('Edit profile photo'));
+  const action = latestAlertActions().find((candidate) => candidate.text === label);
+  expect(action).toBeDefined();
+  await act(async () => {
+    action.onPress?.();
+    await Promise.resolve();
+  });
+}
+async function openResetConfirmation(view) {
+  await runPhotoAction(view, 'Reset Photo');
+  const resetAction = latestAlertActions().find((action) => action.text === 'Reset');
+  expect(resetAction).toBeDefined();
+  return resetAction;
+}
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -46,7 +62,7 @@ afterEach(() => cleanup());
 it('picker cancellation is a no-op and releases the shared single-flight guard', async () => {
   ImagePicker.launchImageLibraryAsync.mockResolvedValue({ canceled: true, assets: [] });
   const view = render(<AccountDetails navigation={{ goBack: jest.fn(), navigate: jest.fn() }} />);
-  fireEvent.press(view.getByLabelText('Upload profile photo'));
+  await runPhotoAction(view, 'Choose Photo');
   await waitFor(() => expect(ImagePicker.launchImageLibraryAsync).toHaveBeenCalledTimes(1));
   expect(service.uploadAvatar).not.toHaveBeenCalled();
   await waitFor(() => expect(view.getByLabelText('Save Changes').props.disabled).toBe(false));
@@ -58,7 +74,7 @@ it('upload stays pessimistic, is single-flight, and reconciles only the server u
   ImagePicker.launchImageLibraryAsync.mockResolvedValue({ canceled: false, assets: [asset] });
   service.uploadAvatar.mockReturnValue(pending.promise);
   const view = render(<AccountDetails navigation={{ goBack: jest.fn(), navigate: jest.fn() }} />);
-  fireEvent.press(view.getByLabelText('Upload profile photo'));
+  await runPhotoAction(view, 'Choose Photo');
   fireEvent.press(view.getByLabelText('Save Changes'));
   await waitFor(() => expect(service.uploadAvatar).toHaveBeenCalledWith(asset));
   expect(service.updateProfile).not.toHaveBeenCalled();
@@ -72,7 +88,7 @@ it('failed upload preserves the authoritative avatar and offers retry guidance',
   ImagePicker.launchImageLibraryAsync.mockResolvedValue({ canceled: false, assets: [{ uri: 'file://x.png', mimeType: 'image/png' }] });
   service.uploadAvatar.mockRejectedValue(new Error('Upload failed.'));
   const view = render(<AccountDetails navigation={{ goBack: jest.fn(), navigate: jest.fn() }} />);
-  fireEvent.press(view.getByLabelText('Replace profile photo'));
+  await runPhotoAction(view, 'Replace Photo');
   await waitFor(() => expect(view.getByText('Upload failed. You can retry.')).toBeOnTheScreen());
   expect(view.getByLabelText('Ada avatar').props.source.uri).toBe('https://cdn/old.webp');
   expect(mockAuth.syncUser).not.toHaveBeenCalled();
@@ -97,7 +113,7 @@ it('account switch invalidates a late upload continuation and finalizer', async 
   service.uploadAvatar.mockReturnValue(pending.promise);
   const view = render(<AccountDetails navigation={{ goBack: jest.fn(), navigate: jest.fn() }} />);
   const oldSync = mockAuth.syncUser;
-  fireEvent.press(view.getByLabelText('Upload profile photo'));
+  await runPhotoAction(view, 'Choose Photo');
   await waitFor(() => expect(service.uploadAvatar).toHaveBeenCalled());
   mockAuth = { user: user({ id: 'u2', name: 'Grace' }), syncUser: jest.fn() };
   view.rerender(<AccountDetails navigation={{ goBack: jest.fn(), navigate: jest.fn() }} />);
@@ -113,8 +129,7 @@ it('confirmed reset succeeds and reconciles the authoritative server user', asyn
   service.resetAvatar.mockResolvedValue(updated);
   const view = render(<AccountDetails navigation={{ goBack: jest.fn(), navigate: jest.fn() }} />);
 
-  fireEvent.press(view.getByLabelText('Reset profile photo'));
-  const resetAction = mockAlert.mock.calls[0][2].find((action) => action.text === 'Reset');
+  const resetAction = await openResetConfirmation(view);
   await act(async () => resetAction.onPress());
 
   expect(service.resetAvatar).toHaveBeenCalledTimes(1);
@@ -126,8 +141,7 @@ it('reset failure preserves the authoritative avatar and offers retry guidance',
   service.resetAvatar.mockRejectedValue(new Error('Reset failed.'));
   const view = render(<AccountDetails navigation={{ goBack: jest.fn(), navigate: jest.fn() }} />);
 
-  fireEvent.press(view.getByLabelText('Reset profile photo'));
-  const resetAction = mockAlert.mock.calls[0][2].find((action) => action.text === 'Reset');
+  const resetAction = await openResetConfirmation(view);
   await act(async () => resetAction.onPress());
 
   expect(view.getByText('Reset failed. You can retry.')).toBeOnTheScreen();
@@ -138,8 +152,7 @@ it('reset failure preserves the authoritative avatar and offers retry guidance',
 it('account switch while reset confirmation is open cannot start the old mutation', async () => {
   mockAuth = { user: user({ avatarUrl: 'https://cdn/old.webp' }), syncUser: jest.fn() };
   const view = render(<AccountDetails navigation={{ goBack: jest.fn(), navigate: jest.fn() }} />);
-  fireEvent.press(view.getByLabelText('Reset profile photo'));
-  const resetAction = mockAlert.mock.calls[0][2].find((action) => action.text === 'Reset');
+  const resetAction = await openResetConfirmation(view);
 
   mockAuth = { user: user({ id: 'u2', name: 'Grace', avatarUrl: 'https://cdn/grace.webp' }), syncUser: jest.fn() };
   view.rerender(<AccountDetails navigation={{ goBack: jest.fn(), navigate: jest.fn() }} />);
@@ -151,8 +164,7 @@ it('account switch while reset confirmation is open cannot start the old mutatio
 it('unmount while reset confirmation is open cannot start the mutation', async () => {
   mockAuth = { user: user({ avatarUrl: 'https://cdn/old.webp' }), syncUser: jest.fn() };
   const view = render(<AccountDetails navigation={{ goBack: jest.fn(), navigate: jest.fn() }} />);
-  fireEvent.press(view.getByLabelText('Reset profile photo'));
-  const resetAction = mockAlert.mock.calls[0][2].find((action) => action.text === 'Reset');
+  const resetAction = await openResetConfirmation(view);
 
   view.unmount();
   await act(async () => resetAction.onPress());

@@ -22,7 +22,7 @@ import CollectionPickerSheet from '../components/CollectionPickerSheet';
 import MealPlanSheet from '../components/MealPlanSheet';
 import { useShoppingList } from '../context/ShoppingListContext';
 import { useAuth } from '../context/AuthContext';
-import { getRecipe } from '../api/recipeService';
+import { getRecipe, getRecipeTimeEstimate, parseRecipeNutrition } from '../api/recipeService';
 import { getRecipeErrorMessage } from '../api/recipeErrors';
 import { getRecipeReviews, createRecipeReview, updateReview } from '../api/reviewService';
 import { getReviewErrorMessage } from '../api/reviewErrors';
@@ -52,6 +52,42 @@ const NUTRITION_ROWS = Object.freeze([
   ['sugarGrams', 'Sugar', 'g'],
   ['fiberGrams', 'Fiber', 'g'],
 ]);
+
+// Display-only RECIPE4 section 14 exception. Never modify the sourced object.
+export function recipeNutritionPresentation(recipe, selectedIngredients, spiceLevel, servings, view) {
+  const defaultSpice = authoredSpiceLevels(recipe)[0] || null;
+  if (selectedIngredients !== recipe.ingredients || spiceLevel !== defaultSpice) {
+    return { message: 'Nutrition is available for the unchanged default ingredient list and spice level only.' };
+  }
+  let nutrition;
+  try {
+    nutrition = parseRecipeNutrition(recipe.nutrition);
+  } catch {
+    // The service normally rejects this before rendering; also guard initial snapshots.
+    return { message: 'Nutrition information cannot be displayed for this recipe.' };
+  }
+  if (nutrition === null) return { message: "Nutrition information isn't available for this recipe yet." };
+  const isTotal = view === 'totalRecipe';
+  if (isTotal && (!Number.isSafeInteger(servings) || servings < MIN_SERVINGS || servings > MAX_SERVINGS)) {
+    return { message: 'Choose a supported serving count to view calculated totals.' };
+  }
+  const multiplier = isTotal ? servings : 1;
+  const values = NUTRITION_ROWS.map(([field]) => nutrition[field] * multiplier);
+  if (values.some((value) => !Number.isFinite(value) || value > Number.MAX_SAFE_INTEGER)) {
+    return { message: 'Nutrition values are unavailable for this selection.' };
+  }
+  return {
+    caption: isTotal
+      ? `Calculated total for ${servings} ${servings === 1 ? 'serving' : 'servings'} from sourced per-serving nutrition`
+      : 'Sourced nutrition per serving',
+    rows: NUTRITION_ROWS.map(([field, label, unit], index) => ({
+      field,
+      label,
+      unit,
+      value: field === 'caloriesKcal' ? Math.round(values[index]).toFixed(0) : values[index].toFixed(1),
+    })),
+  };
+}
 
 // -------------------------------------------------------------------------
 // Recipe Detail accepts only the real API route contract. Every current caller
@@ -245,12 +281,61 @@ function ingredientDisplayRow(entry, opts) {
     qtyText = 'To taste';
   } else {
     const quantity = scaleQuantity(entry.quantity, opts.selectedServings, opts.baseServings);
-    const qty = formatQuantity(quantity);
+    const qty = formatRecipeDetailQuantity(quantity);
     const unit = entry.unit ? unitLabel(entry.unit) : '';
     qtyText = [qty, unit].filter(Boolean).join(' ') || null;
   }
 
   return { id, name, note: entry.note || null, optional: !!entry.optional, qtyText };
+}
+
+// Render familiar fractions only when the scaled value is within 0.0001 of
+// the fraction. Otherwise keep the shared formatter's decimal display.
+// This is presentation-only: scaling and shopping payloads keep numeric values.
+function formatRecipeDetailQuantity(value) {
+  const formatted = formatQuantity(value);
+  if (!formatted) return formatted;
+  const whole = Math.floor(value);
+  const fraction = value - whole;
+  const tolerance = 0.0001;
+  if (fraction <= tolerance || 1 - fraction <= tolerance) return formatted;
+
+  const supportedDenominators = [2, 3, 4, 5, 8, 10];
+  let closest = null;
+  for (const denominator of supportedDenominators) {
+    for (let numerator = 1; numerator < denominator; numerator += 1) {
+      const difference = Math.abs(fraction - numerator / denominator);
+      if (!closest || difference < closest.difference) {
+        closest = { numerator, denominator, difference };
+      }
+    }
+  }
+
+  if (!closest || closest.difference > tolerance) return formatted;
+  const fractionText = `${closest.numerator}/${closest.denominator}`;
+  return whole > 0 ? `${whole} ${fractionText}` : fractionText;
+}
+
+function useServingTimeEstimate(recipe, servings, enabled) {
+  const [state, setState] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const requested = enabled && Number.isSafeInteger(recipe.servings) && servings > recipe.servings
+    && /^[a-f\d]{24}$/i.test(recipe.id || '') && Number.isFinite(Date.parse(recipe.updatedAt));
+  const key = JSON.stringify([recipe.id, recipe.updatedAt, servings, requested, attempt]);
+  const identity = useRef({ key });
+  if (identity.current.key !== key) identity.current = { key };
+  useEffect(() => {
+    if (!requested) return undefined;
+    const owner = identity.current;
+    let cancelled = false;
+    setState({ owner, phase: 'loading' });
+    getRecipeTimeEstimate(recipe.id, { servings, expectedUpdatedAt: recipe.updatedAt, baseServings: recipe.servings })
+      .then((result) => { if (!cancelled && identity.current === owner) setState({ owner, phase: 'ready', result }); })
+      .catch((error) => { if (!cancelled && identity.current === owner) setState({ owner, phase: 'error', error }); });
+    return () => { cancelled = true; };
+  }, [key]);
+  const current = requested && state?.owner === identity.current ? state : { phase: requested ? 'loading' : 'idle' };
+  return { ...current, retry: () => setAttempt((value) => value + 1) };
 }
 
 function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSelection, recipeBlocked, onRecipeStale, onRecipeUnavailable, refreshError, onRetryRefresh }) {
@@ -268,12 +353,23 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
   const [spiceSelection, setSpiceLevel] = useState(null);
   const spiceLevel = spiceSelection === null ? spiceLevels[0] || null : spiceSelection;
   const selectedIngredients = selectedCookingIngredients(recipe, spiceLevel);
+  const defaultTimeComposition = selectedIngredients === recipe.ingredients
+    && spiceLevel === (recipe.cooking?.defaultSpiceLevel ?? null);
+  const timeEstimate = useServingTimeEstimate(recipe, servings, !recipeBlocked && defaultTimeComposition);
+  useEffect(() => {
+    if (timeEstimate.error?.code === 'RECIPE_STALE') onRecipeStale();
+    if (timeEstimate.error?.code === 'RECIPE_NOT_FOUND') onRecipeUnavailable();
+  }, [timeEstimate.error]);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
   const [nutritionOpen, setNutritionOpen] = useState(false);
+  const [nutritionView, setNutritionView] = useState('perServing');
+  const nutritionPresentation = recipeBlocked
+    ? { message: 'Refresh this recipe to view current nutrition.' }
+    : recipeNutritionPresentation(recipe, selectedIngredients, spiceLevel, servings, nutritionView);
   const [collectionsOpen, setCollectionsOpen] = useState(false);
   const [mealPlanOpen, setMealPlanOpen] = useState(false);
 
@@ -486,8 +582,11 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
 
   const hasPrep = recipe.prepTimeMinutes != null;
   const hasCook = recipe.cookTimeMinutes != null;
+  const estimatedTime = !recipeBlocked && defaultTimeComposition && timeEstimate.result?.isEstimated
+    ? timeEstimate.result : null;
   const meta = [
-    { value: hasPrep || hasCook ? formatMinutes(totalMins) : '—', label: 'Time' },
+    { value: estimatedTime ? formatMinutes(estimatedTime.totalTimeMinutes) : hasPrep || hasCook ? formatMinutes(totalMins) : '—',
+      label: estimatedTime ? 'ESTIMATED' : servings > baseServings || !defaultTimeComposition ? 'Base time' : 'Time' },
     { value: recipe.difficulty ? difficultyLabel(recipe.difficulty) : '—', label: 'Difficulty' },
     { value: hasBaseServings ? String(servings) : '—', label: 'Servings' },
   ];
@@ -562,8 +661,13 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
               <Ionicons name="chevron-back" size={18} color="#FAF9F6" />
             </Pressable>
             <View style={styles.ddRightIcons}>
-              {/* Real Favorites API control via the shared FavoritesProvider. */}
-              <FavoriteHeart recipe={recipe} size={16} variant="overlay" style={styles.ddCircleBtn} hitSlop={0} />
+              <FavoriteHeart
+                recipe={recipe}
+                size={18}
+                variant="overlay"
+                style={styles.ddCircleBtn}
+                hitSlop={0}
+              />
               <Pressable
                 style={styles.ddCircleBtn}
                 onPress={openCollections}
@@ -571,20 +675,6 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
                 accessibilityLabel="Add to a collection"
               >
                 <Ionicons name="albums-outline" size={15} color="#FAF9F6" />
-              </Pressable>
-              <Pressable
-                style={styles.ddCircleBtn}
-                onPress={addToShoppingList}
-                disabled={isMutating || !importReady}
-                accessibilityRole="button"
-                accessibilityLabel="Add ingredients to grocery list"
-                accessibilityState={{ disabled: isMutating || !importReady }}
-              >
-                {addingToShoppingList ? (
-                  <ActivityIndicator size="small" color="#FAF9F6" />
-                ) : (
-                  <Ionicons name="cart-outline" size={16} color="#FAF9F6" />
-                )}
               </Pressable>
               <Pressable
                 style={styles.ddCircleBtn}
@@ -618,7 +708,14 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
               exactly like the teammate's `{cooked && <View>...}` guard. */}
           <View style={styles.ddRatingRow}>
             <Ionicons name={hasRatings ? 'star' : 'star-outline'} size={13} color={hasRatings ? colors.stone : colors.inkFaint} />
-            <Text style={styles.ddRatingText}>{ratingSummaryText}</Text>
+            {reviewState.status === 'ready' && reviewState.summary.ratingCount > 0 ? (
+              <>
+                <Text style={styles.ddRatingValue}>{reviewState.summary.averageRating}</Text>
+                <Text style={styles.ddRatingText}>({reviewState.summary.ratingCount} reviews)</Text>
+              </>
+            ) : (
+              <Text style={styles.ddRatingText}>{ratingSummaryText}</Text>
+            )}
             {cooked && (
               <View style={styles.ddCookedPill}>
                 <Ionicons name="checkmark" size={11} color={colors.success} />
@@ -645,12 +742,20 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
           </Pressable>
 
           <View style={styles.ddRateRow}>
+            <View
+              pointerEvents="none"
+              accessible={false}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={styles.ddRateSurface}
+            />
             <Text style={styles.ddRateLabel}>{myRating ? 'Your rating' : 'Rate this recipe'}</Text>
             <View style={styles.ddStarRow}>
               {[1, 2, 3, 4, 5].map((n) => (
                 <Pressable
                   key={n}
                   style={styles.ddStarBtn}
+                  hitSlop={4}
                   onPress={() => submitRating(n)}
                   disabled={ratingMutationDisabled}
                   accessibilityRole="button"
@@ -680,8 +785,23 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
               </View>
             ))}
           </View>
-          {timeParts.length > 0 ? <Text style={styles.ddSubStat}>{timeParts.join(' · ')}</Text> : null}
-
+          {(!defaultTimeComposition || servings > baseServings) && (
+            <View accessibilityLiveRegion="polite">
+              <Text style={styles.ddTimeNote}>
+                {!defaultTimeComposition ? 'Time for the modified ingredients is unavailable. Base time describes the default recipe.'
+                  : estimatedTime ? `ESTIMATED for ${servings} servings. Prep ${formatMinutes(estimatedTime.prepTimeMinutes)} · Cook ${formatMinutes(estimatedTime.cookTimeMinutes)}. ${estimatedTime.capacityCaveat || ''}`
+                    : timeEstimate.phase === 'loading' ? 'Loading selected-serving time estimate…'
+                      : recipeBlocked ? 'Refresh the recipe to view current time estimates.'
+                        : 'Selected-serving estimate unavailable. Base time describes the authored recipe.'}
+              </Text>
+              {defaultTimeComposition && timeEstimate.phase === 'error' && !recipeBlocked
+                && timeEstimate.error?.code !== 'SERVING_TIME_ESTIMATES_DISABLED' && (
+                <Pressable onPress={timeEstimate.retry} accessibilityRole="button" accessibilityLabel="Retry time estimate" style={styles.ddTimeRetry}>
+                  <Text style={styles.ddTimeNote}>Retry time estimate</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
           {/* APPROVED WeCooked extension (not in teammate source): real M3
               category/region + dietary badges. Kept — see final report. */}
           {badges.length > 0 && (
@@ -696,60 +816,59 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
 
           <View style={styles.ddSectionHeader}>
             <Text style={styles.ddEyebrow}>Ingredients</Text>
-            <View style={styles.ddStepper}>
+            <View style={styles.ddIngredientControls}>
               <Pressable
-                onPress={decrementServings}
-                style={styles.ddStepperBtn}
-                disabled={!hasBaseServings || servings <= MIN_SERVINGS}
+                style={styles.ddShoppingButton}
+                hitSlop={2}
+                onPress={addToShoppingList}
+                disabled={isMutating || !importReady}
                 accessibilityRole="button"
-                accessibilityLabel="Decrease servings"
-                accessibilityState={{ disabled: !hasBaseServings || servings <= MIN_SERVINGS }}
+                accessibilityLabel="Add ingredients to grocery list"
+                accessibilityState={{ disabled: isMutating || !importReady, busy: addingToShoppingList }}
               >
-                <Ionicons
-                  name="remove"
-                  size={15}
-                  color={!hasBaseServings || servings <= MIN_SERVINGS ? colors.inkFaint : colors.inkSoft}
-                />
+                {addingToShoppingList ? (
+                  <ActivityIndicator size="small" color={colors.onAccent} />
+                ) : (
+                  <Ionicons name="cart-outline" size={15} color={colors.onAccent} />
+                )}
+                <Text style={styles.ddShoppingButtonText}>Add to list</Text>
               </Pressable>
-              <Text style={styles.ddStepperValue}>{hasBaseServings ? servings : '—'}</Text>
-              <Pressable
-                onPress={incrementServings}
-                style={styles.ddStepperBtn}
-                disabled={!hasBaseServings || servings >= maxServings}
-                accessibilityRole="button"
-                accessibilityLabel="Increase servings"
-                accessibilityState={{ disabled: !hasBaseServings || servings >= maxServings }}
-              >
-                <Ionicons
-                  name="add"
-                  size={15}
-                  color={!hasBaseServings || servings >= maxServings ? colors.inkFaint : colors.inkSoft}
-                />
-              </Pressable>
+              <View style={styles.ddStepper}>
+                <Pressable
+                  onPress={decrementServings}
+                  style={styles.ddStepperBtn}
+                  hitSlop={2}
+                  disabled={!hasBaseServings || servings <= MIN_SERVINGS}
+                  accessibilityRole="button"
+                  accessibilityLabel="Decrease servings"
+                  accessibilityState={{ disabled: !hasBaseServings || servings <= MIN_SERVINGS }}
+                >
+                  <Ionicons
+                    name="remove"
+                    size={15}
+                    color={!hasBaseServings || servings <= MIN_SERVINGS ? colors.inkFaint : colors.inkSoft}
+                  />
+                </Pressable>
+                <Text style={styles.ddStepperValue}>{hasBaseServings ? servings : '—'}</Text>
+                <Pressable
+                  onPress={incrementServings}
+                  style={styles.ddStepperBtn}
+                  hitSlop={2}
+                  disabled={!hasBaseServings || servings >= maxServings}
+                  accessibilityRole="button"
+                  accessibilityLabel="Increase servings"
+                  accessibilityState={{ disabled: !hasBaseServings || servings >= maxServings }}
+                >
+                  <Ionicons
+                    name="add"
+                    size={15}
+                    color={!hasBaseServings || servings >= maxServings ? colors.inkFaint : colors.inkSoft}
+                  />
+                </Pressable>
+              </View>
             </View>
           </View>
 
-          {spiceLevels.length > 0 && (
-            <View style={styles.spiceSection}>
-              <Text style={styles.ddEyebrow}>Spice level</Text>
-              <View style={styles.spiceChoices}>
-                {spiceLevels.map((level) => (
-                  <Pressable
-                    key={level}
-                    style={[styles.spiceChoice, spiceLevel === level && styles.spiceChoiceSelected]}
-                    onPress={() => setSpiceLevel(level)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Spice level ${level.replace('_', ' ')}`}
-                    accessibilityState={{ selected: spiceLevel === level }}
-                  >
-                    <Text style={[styles.spiceChoiceText, spiceLevel === level && styles.spiceChoiceTextSelected]}>
-                      {level.replace('_', ' ')}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
-          )}
           {selectedIngredients === null && (
             <Text style={styles.ddNutritionUnavailable}>That spice level is no longer available. Choose an available level.</Text>
           )}
@@ -761,7 +880,7 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
               {ingredientRows.map((row, i) => (
                 <View key={`${row.id || 'unlinked'}-${i}`} style={styles.ddIngredientRow}>
                   <View style={styles.ddIngredientLeft}>
-                    <Text style={styles.ddPlus}>−</Text>
+                    <Text style={styles.ddPlus}>+</Text>
                     <View style={styles.ddIngredientContent}>
                       <Text style={styles.ddIngredientName}>{row.name}</Text>
                       {row.note || row.optional ? (
@@ -777,37 +896,48 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
             </View>
           )}
 
-          <Pressable
-            style={styles.ddNutritionCard}
-            onPress={() => setNutritionOpen((v) => !v)}
-            accessibilityRole="button"
-            accessibilityLabel="Nutrition information, per serving"
-            accessibilityState={{ expanded: nutritionOpen }}
-          >
-            <View style={styles.ddNutritionHead}>
+          <View style={styles.ddNutritionCard}>
+            <Pressable
+              style={styles.ddNutritionHead}
+              onPress={() => setNutritionOpen((v) => !v)}
+              accessibilityRole="button"
+              accessibilityLabel={`Nutrition information, ${nutritionView === 'perServing' ? 'per serving' : 'total recipe'}`}
+              accessibilityState={{ expanded: nutritionOpen }}
+            >
               <Text style={styles.ddNutritionTitle}>Nutrition Info</Text>
               <Text style={styles.ddNutritionToggle}>
                 {nutritionOpen ? 'Hide Info −' : 'Show Info +'}
               </Text>
-            </View>
+            </Pressable>
             {nutritionOpen && (
               <View style={styles.ddNutritionBody}>
-                {spiceLevels.length > 0 && spiceLevel !== spiceLevels[0] ? (
-                  <Text style={styles.ddNutritionUnavailable}>
-                    Nutrition is available for the default spice level only.
-                  </Text>
-                ) : recipe.nutrition === null ? (
-                  <Text style={styles.ddNutritionUnavailable}>
-                    Nutrition information isn't available for this recipe yet.
-                  </Text>
+                <View style={styles.ddNutritionSelector} accessibilityRole="radiogroup" accessibilityLabel="Nutrition display">
+                  {[
+                    ['perServing', 'Per Serving'],
+                    ['totalRecipe', 'Total Recipe'],
+                  ].map(([value, label]) => (
+                    <Pressable
+                      key={value}
+                      style={[styles.ddNutritionOption, nutritionView === value && styles.ddNutritionOptionSelected]}
+                      onPress={() => setNutritionView(value)}
+                      accessibilityRole="radio"
+                      accessibilityLabel={`Nutrition view: ${label}`}
+                      accessibilityState={{ checked: nutritionView === value }}
+                    >
+                      <Text style={[styles.ddNutritionOptionText, nutritionView === value && styles.ddNutritionOptionTextSelected]}>{label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                {nutritionPresentation.message ? (
+                  <Text style={styles.ddNutritionUnavailable}>{nutritionPresentation.message}</Text>
                 ) : (
                   <>
-                    <Text style={styles.ddNutritionBasis}>Per serving</Text>
+                    <Text style={styles.ddNutritionBasis}>{nutritionPresentation.caption}</Text>
                     <View style={styles.ddNutritionGrid}>
-                      {NUTRITION_ROWS.map(([field, label, unit]) => (
+                      {nutritionPresentation.rows.map(({ field, label, unit, value }) => (
                         <View key={field} style={styles.ddNutritionRow}>
                           <Text style={styles.ddNutritionLabel}>{label}</Text>
-                          <Text style={styles.ddNutritionValue}>{recipe.nutrition[field]} {unit}</Text>
+                          <Text style={styles.ddNutritionValue}>{value} {unit}</Text>
                         </View>
                       ))}
                     </View>
@@ -815,7 +945,7 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
                 )}
               </View>
             )}
-          </Pressable>
+          </View>
 
           <Pressable
             style={styles.ddActionRow}
@@ -960,7 +1090,8 @@ function makeStyles(colors) {
       lineHeight: 29,
       color: colors.ink,
     },
-    ddRatingRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5, marginTop: spacing.sm },
+    ddRatingRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5, marginTop: 10 },
+    ddRatingValue: { fontFamily: typography.body.semibold, fontSize: 14, color: colors.ink },
     ddRatingText: {
       fontFamily: typography.body.fontFamily,
       fontSize: 12.5,
@@ -970,7 +1101,7 @@ function makeStyles(colors) {
       flexDirection: 'row',
       alignItems: 'center',
       alignSelf: 'flex-start',
-      gap: spacing.xs,
+      gap: spacing.sm,
       minHeight: 44,
       marginTop: spacing.xs,
       paddingVertical: spacing.xs,
@@ -1001,24 +1132,34 @@ function makeStyles(colors) {
     },
     ddCookedPillText: { fontFamily: typography.body.bold, fontSize: 10.5, color: colors.success },
     ddRateRow: {
+      position: 'relative',
       flexDirection: 'row',
       flexWrap: 'wrap',
       alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: spacing.xs,
-      marginTop: spacing.xs,
-      paddingVertical: spacing.xs,
+      justifyContent: 'flex-start',
+      gap: spacing.sm,
+      marginTop: spacing.md,
+      minHeight: 48,
       paddingHorizontal: spacing.md,
+    },
+    ddRateSurface: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      top: 6,
+      height: 36,
       borderRadius: radius.md,
       backgroundColor: colors.sageLight,
     },
     ddRateLabel: { fontFamily: typography.body.semibold, fontSize: 12.5, color: colors.inkSoft, flexShrink: 1 },
-    ddStarRow: { flexDirection: 'row', flexWrap: 'wrap' },
-    ddStarBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-    ddMetaRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
-    ddMetaItem: { flex: 1, minWidth: 0 },
+    ddStarRow: { flexDirection: 'row', flexWrap: 'nowrap', gap: 4, marginLeft: 'auto' },
+    // Compact star frames mirror the teammate's 20pt icon + 4pt gap; hitSlop
+    // retains a separate, taller native target and the original VoiceOver node.
+    ddStarBtn: { width: 20, height: 48, alignItems: 'center', justifyContent: 'center' },
+    ddMetaRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-start', alignItems: 'flex-start', gap: spacing.lg, marginTop: 16 },
+    ddMetaItem: { minWidth: 68, maxWidth: '100%', flexShrink: 1 },
     ddMetaValue: {
-      fontFamily: typography.body.semibold,
+      fontFamily: typography.body.bold,
       fontSize: 13.5,
       color: colors.ink,
     },
@@ -1034,12 +1175,14 @@ function makeStyles(colors) {
       color: colors.inkSoft,
       marginTop: spacing.xs,
     },
+    ddTimeNote: { fontFamily: typography.body.regular, fontSize: 12, lineHeight: 18, color: colors.inkSoft },
+    ddTimeRetry: { minWidth: 48, minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start' },
     ddDescription: {
       fontFamily: typography.body.fontFamily,
       fontSize: 13.5,
       lineHeight: 21,
       color: colors.inkSoft,
-      marginTop: spacing.sm,
+      marginTop: 16,
     },
     ddSectionHeader: {
       flexDirection: 'row',
@@ -1047,8 +1190,24 @@ function makeStyles(colors) {
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: spacing.sm,
-      marginTop: spacing.lg,
-      marginBottom: spacing.xs,
+      marginTop: 24,
+      marginBottom: spacing.md,
+    },
+    ddIngredientControls: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    ddShoppingButton: {
+      height: 40,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 5,
+      paddingHorizontal: spacing.sm,
+      borderRadius: radius.pill,
+      backgroundColor: colors.sageDeep,
+    },
+    ddShoppingButtonText: {
+      fontFamily: typography.body.semibold,
+      fontSize: 12,
+      color: colors.onAccent,
     },
     ddEyebrow: {
       fontFamily: typography.body.bold,
@@ -1063,13 +1222,13 @@ function makeStyles(colors) {
       gap: spacing.xs,
       backgroundColor: colors.creamDeep,
       borderRadius: radius.pill,
-      paddingHorizontal: 6,
-      paddingVertical: 5,
+      paddingHorizontal: 4,
+      paddingVertical: 0,
     },
     ddStepperBtn: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
+      width: 40,
+      height: 40,
+      borderRadius: radius.pill,
       backgroundColor: colors.sagePale,
       alignItems: 'center',
       justifyContent: 'center',
@@ -1081,22 +1240,12 @@ function makeStyles(colors) {
       minWidth: 14,
       textAlign: 'center',
     },
-    spiceSection: { marginTop: spacing.md, gap: spacing.xs },
-    spiceChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
-    spiceChoice: {
-      minHeight: 44, paddingHorizontal: spacing.md, justifyContent: 'center',
-      borderRadius: radius.pill, backgroundColor: colors.creamDeep,
-      borderWidth: 1, borderColor: colors.hairline,
-    },
-    spiceChoiceSelected: { backgroundColor: colors.sageDeep, borderColor: colors.sageDeep },
-    spiceChoiceText: { fontFamily: typography.body.semibold, fontSize: 13, color: colors.ink },
-    spiceChoiceTextSelected: { color: colors.onAccent },
     ddIngredientRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',
       justifyContent: 'space-between',
       gap: spacing.sm,
-      paddingVertical: spacing.sm,
+      paddingVertical: 11,
       borderBottomWidth: 1,
       borderBottomColor: colors.hairline,
     },
@@ -1130,10 +1279,15 @@ function makeStyles(colors) {
       borderRadius: radius.md,
       padding: spacing.lg,
     },
-    ddNutritionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    ddNutritionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48 },
     ddNutritionTitle: { fontFamily: typography.display.fontFamily, fontSize: 16, color: colors.ink },
     ddNutritionToggle: { fontFamily: typography.body.bold, fontSize: 12.5, color: colors.sageDeep },
     ddNutritionBody: { marginTop: spacing.md },
+    ddNutritionSelector: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, padding: spacing.xs, marginBottom: spacing.md, borderRadius: radius.md, backgroundColor: colors.creamDeep },
+    ddNutritionOption: { flexGrow: 1, flexBasis: 110, minHeight: 48, paddingHorizontal: spacing.sm, justifyContent: 'center', alignItems: 'center', borderRadius: radius.sm },
+    ddNutritionOptionSelected: { backgroundColor: colors.paper },
+    ddNutritionOptionText: { fontFamily: typography.body.medium, fontSize: 12.5, color: colors.inkSoft },
+    ddNutritionOptionTextSelected: { fontFamily: typography.body.semibold, color: colors.ink },
     ddNutritionBasis: {
       fontFamily: typography.body.semibold,
       fontSize: 12.5,

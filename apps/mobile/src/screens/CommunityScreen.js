@@ -730,20 +730,20 @@ export default function CommunityScreen({ navigation }) {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshFeed} accessibilityLabel="Refresh Community" />}
       >
-        <Text style={styles.subtitle}>See what other home cooks are making.</Text>
-
         <View style={styles.modeRow} accessibilityRole="tablist">
           {FEED_TABS.map(({ mode, label, icon }) => (
             <Pressable
               key={mode}
-              style={[styles.modeButton, feedMode === mode && styles.modeButtonActive]}
+              style={styles.modeButton}
               onPress={() => switchFeedMode(mode)}
               accessibilityRole="tab"
               accessibilityState={{ selected: feedMode === mode }}
               accessibilityLabel={`${label} Community posts`}
             >
-              <Ionicons name={icon} size={14} color={feedMode === mode ? colors.onAccent : colors.inkSoft} />
-              <Text style={[styles.modeText, feedMode === mode && styles.modeTextActive]}>{label}</Text>
+              <View style={[styles.modePill, feedMode === mode && styles.modePillActive]}>
+              <Ionicons name={icon} size={16} color={feedMode === mode ? colors.onAccent : colors.inkSoft} />
+                <Text style={[styles.modeText, feedMode === mode && styles.modeTextActive]}>{label}</Text>
+              </View>
             </Pressable>
           ))}
         </View>
@@ -1058,10 +1058,10 @@ function makeStyles(colors, shadow) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.cream },
     scroll: { padding: spacing.lg, paddingBottom: spacing.xxxl },
-    subtitle: { fontFamily: typography.body.fontFamily, fontSize: typography.sizes.sm, color: colors.inkSoft, marginBottom: spacing.lg, lineHeight: 19 },
-    modeRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.lg },
-    modeButton: { flex: 1, minHeight: 44, flexDirection: 'row', gap: 5, alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.sm, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.paper },
-    modeButtonActive: { backgroundColor: colors.sageDeep, borderColor: colors.sageDeep },
+    modeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.lg },
+    modeButton: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+    modePill: { minHeight: 42, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.paper },
+    modePillActive: { backgroundColor: colors.sageDeep, borderColor: colors.sageDeep },
     modeText: { fontFamily: typography.body.semibold, fontSize: typography.sizes.sm, color: colors.inkSoft },
     modeTextActive: { color: colors.onAccent },
     composeCard: { backgroundColor: colors.paper, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.hairline, padding: spacing.md, marginBottom: spacing.xl, ...shadow.soft },

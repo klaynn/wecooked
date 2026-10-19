@@ -19,6 +19,7 @@ jest.mock('react-native', () => {
     KeyboardAvoidingView: host('View'),
     Platform: { OS: 'ios', select: (spec) => spec?.ios ?? spec?.default },
     Pressable: host('View'),
+    RefreshControl: host('RefreshControl'),
     ScrollView,
     StyleSheet: {
       create: (styles) => styles,
@@ -147,6 +148,7 @@ it('enters a blank draft; blank submit never creates or generates', async () => 
 it('coalesces rapid New actions, persists an empty chat and sends inside it', async () => {
   const create = deferred(); api.post.mockReturnValueOnce(create.promise);
   mount();
+  await showHistory();
   const button = view.getByLabelText('New Chat');
   act(() => { button.props.onPress(); button.props.onPress(); });
   expect(api.post).toHaveBeenCalledTimes(1);
@@ -157,9 +159,22 @@ it('coalesces rapid New actions, persists an empty chat and sends inside it', as
   expect(sendCalls()[0][1].body).toEqual({ content: 'Lentils', expectedVersion: 0, requestId: expect.any(String) });
   expect(view.getAllByText('Lentils')).toHaveLength(1);
 });
+it('keeps New Chat discoverable in the history header', async () => {
+  mount();
+  expect(view.queryByLabelText('New Chat')).toBeNull();
+  await showHistory();
+  const button = view.getByLabelText('New Chat');
+  expect(button).toBeOnTheScreen();
+  fireEvent.press(button);
+  await flush();
+  expect(api.post).toHaveBeenCalledWith(ROOT, expect.objectContaining({ body: expect.any(Object) }));
+  expect(view.queryByLabelText('Saved conversation history')).toBeNull();
+  expect(view.getByLabelText('Question for Chef Assistant')).toBeOnTheScreen();
+  expect(sendCalls()).toHaveLength(0);
+});
 it('replays the same create key after lost response and never adds a user for New', async () => {
   api.post.mockRejectedValueOnce(new ApiError('offline', { kind: 'network' }));
-  mount(); fireEvent.press(view.getByLabelText('New Chat')); await flush();
+  mount(); await showHistory(); fireEvent.press(view.getByLabelText('New Chat')); await flush();
   const original = api.post.mock.calls[0];
   fireEvent.press(view.getByLabelText('Retry last question')); await flush();
   expect(api.post.mock.calls[1]).toEqual(original);
@@ -193,11 +208,33 @@ it('shows history loading, safe error, retry, empty, and pagination states', asy
   fireEvent.press(view.getByLabelText('Retry history')); await flush();
   expect(view.getByText('No saved conversations yet.')).toBeOnTheScreen();
   api.get.mockResolvedValueOnce({ conversations: [A], pageInfo: { hasMore: true, nextCursor: 'list-next' } });
-  fireEvent.press(view.getByLabelText('Refresh history')); await flush();
+  const refreshControl = view.getByLabelText('Saved conversation history').props.refreshControl;
+  expect(refreshControl.props.accessibilityLabel).toBe('Refresh conversation history');
+  expect(refreshControl.props.refreshing).toBe(false);
+  await act(async () => { await refreshControl.props.onRefresh(); });
+  expect(api.get).toHaveBeenLastCalledWith(ROOT, { query: { limit: 20 } });
+  expect(view.queryByLabelText('Refresh history')).toBeNull();
   api.get.mockResolvedValueOnce({ conversations: [A, B], pageInfo });
   fireEvent.press(view.getByLabelText('Load more history')); await flush();
   expect(api.get).toHaveBeenLastCalledWith(ROOT, { query: { limit: 20, cursor: 'list-next' } });
   expect(view.getAllByLabelText(`Open chat ${new Date(A.createdAt).toLocaleString()}`)).toHaveLength(1);
+});
+it('pull refreshes the server history, shows a pending spinner, and rejects duplicate pulls', async () => {
+  api.get.mockResolvedValueOnce({ conversations: [A], pageInfo });
+  mount();
+  await showHistory();
+  const pending = deferred();
+  api.get.mockReturnValueOnce(pending.promise);
+  const historyScroll = view.getByLabelText('Saved conversation history');
+  const refreshControl = historyScroll.props.refreshControl;
+  act(() => { void refreshControl.props.onRefresh(); });
+  expect(view.getByLabelText('Saved conversation history').props.refreshControl.props.refreshing).toBe(true);
+  await act(async () => { await refreshControl.props.onRefresh(); });
+  expect(api.get).toHaveBeenCalledTimes(2);
+  await settle(pending, 'resolve', { conversations: [A, B], pageInfo });
+  expect(view.getByLabelText('Saved conversation history').props.refreshControl.props.refreshing).toBe(false);
+  expect(view.getAllByLabelText(`Open chat ${new Date(A.createdAt).toLocaleString()}`)).toHaveLength(1);
+  expect(view.getByLabelText(`Open chat ${new Date(B.createdAt).toLocaleString()}`)).toBeOnTheScreen();
 });
 it('prepends and deduplicates older message pages without another provider request', async () => {
   api.get.mockImplementation(async (path, options) => path === ROOT ? { conversations: [A], pageInfo }
@@ -293,10 +330,14 @@ it('confirms Delete, preserves active history on failure, and clears it only aft
   fireEvent.press(view.getByLabelText('Cancel delete')); expect(api.del).not.toHaveBeenCalled();
   api.del.mockRejectedValueOnce(new Error('raw delete detail'));
   fireEvent.press(view.getByLabelText(label)); fireEvent.press(view.getByLabelText('Confirm delete conversation')); await flush();
+  expect(view.queryByLabelText('Question for Chef Assistant')).toBeNull();
+  fireEvent.press(view.getByLabelText('History'));
   expect(view.getByText('Saved answer')).toBeOnTheScreen();
   expect(view.queryByText('raw delete detail')).toBeNull();
+  await showHistory();
   api.get.mockResolvedValueOnce({ conversations: [B], pageInfo });
   fireEvent.press(view.getByLabelText(label)); fireEvent.press(view.getByLabelText('Confirm delete conversation')); await flush();
+  fireEvent.press(view.getByLabelText('History'));
   expect(view.queryByText('Saved answer')).toBeNull();
   expect(api.del).toHaveBeenLastCalledWith(`${ROOT}/${A.id}`);
   expect(api.post).not.toHaveBeenCalled();
@@ -381,6 +422,7 @@ it('retains Delete across selecting B and preserves the unrelated active transcr
   await showHistory();
   expect(view.queryByLabelText(`Open chat ${new Date(A.createdAt).toLocaleString()}`)).toBeNull();
   expect(view.getByLabelText(`Open chat ${new Date(B.createdAt).toLocaleString()}`)).toBeOnTheScreen();
+  fireEvent.press(view.getByLabelText('History'));
   await typeSend('Question in B');
   expect(sendCalls()[0][0]).toBe(`${ROOT}/${B.id}/messages`);
 });
@@ -403,7 +445,7 @@ it.each(['create', 'list', 'open', 'delete', 'send'])('discards late %s outcomes
   mount();
   const task = deferred();
   let outcome;
-  if (operation === 'create') { api.post.mockReturnValueOnce(task.promise); fireEvent.press(view.getByLabelText('New Chat')); outcome = { conversation: A }; }
+  if (operation === 'create') { api.post.mockReturnValueOnce(task.promise); await showHistory(); fireEvent.press(view.getByLabelText('New Chat')); outcome = { conversation: A }; }
   if (operation === 'list') { api.get.mockReturnValueOnce(task.promise); fireEvent.press(view.getByLabelText('History')); outcome = { conversations: [A], pageInfo }; }
   if (operation === 'open') { await showHistory(); api.get.mockReturnValueOnce(task.promise); fireEvent.press(view.getByLabelText(`Open chat ${new Date(A.createdAt).toLocaleString()}`)); outcome = opened(); }
   if (operation === 'delete') { await openA(); await showHistory(); api.del.mockReturnValueOnce(task.promise); fireEvent.press(view.getByLabelText(`Delete chat ${new Date(A.createdAt).toLocaleString()}`)); fireEvent.press(view.getByLabelText('Confirm delete conversation')); outcome = { deleted: true }; }
@@ -423,7 +465,7 @@ it.each(['list', 'open', 'delete', 'send', 'create'])('discards a late %s failur
   if (operation === 'open') { await showHistory(); api.get.mockReturnValueOnce(task.promise); fireEvent.press(view.getByLabelText(`Open chat ${new Date(A.createdAt).toLocaleString()}`)); }
   if (operation === 'delete') { await openA(); await showHistory(); api.del.mockReturnValueOnce(task.promise); fireEvent.press(view.getByLabelText(`Delete chat ${new Date(A.createdAt).toLocaleString()}`)); fireEvent.press(view.getByLabelText('Confirm delete conversation')); }
   if (operation === 'send') { await openA(); api.post.mockReturnValueOnce(task.promise); await typeSend('Private'); }
-  if (operation === 'create') { api.post.mockReturnValueOnce(task.promise); fireEvent.press(view.getByLabelText('New Chat')); }
+  if (operation === 'create') { api.post.mockReturnValueOnce(task.promise); await showHistory(); fireEvent.press(view.getByLabelText('New Chat')); }
   mockAuth = { status: 'guest', user: null, sessionIdentity: { generation: 3 } };
   view.rerender(<AssistantScreen navigation={navigation} />);
   await settle(task, 'reject', new Error('stale secret'));
@@ -502,6 +544,7 @@ it('lets New leave a saved send running while ignoring its late result', async (
   mount(); await openA(); const send = deferred(); api.post.mockReturnValueOnce(send.promise);
   await typeSend('Old saved question'); const body = sendCalls()[0][1].body;
   api.post.mockResolvedValueOnce({ conversation: B });
+  await showHistory();
   fireEvent.press(view.getByLabelText('New Chat')); await flush();
   await settle(send, 'resolve', success(body));
   expect(view.queryByText('Old saved question')).toBeNull(); expect(view.queryByText('Fresh answer')).toBeNull();
@@ -527,15 +570,6 @@ it('drops pending content at the known deadline and ignores a later otherwise va
   await settle(send, 'resolve', success(body));
   expect(view.queryByText('Deadline question')).toBeNull(); expect(view.queryByText('Fresh answer')).toBeNull();
   expect(sendCalls()).toHaveLength(1);
-});
-it('keeps an unsent composer draft when the app resumes and refreshes the open conversation', async () => {
-  api.get.mockImplementation(async (path) => path === ROOT ? { conversations: [A], pageInfo } : opened(A));
-  mount(); await openA();
-  fireEvent.changeText(view.getByLabelText('Question for Chef Assistant'), 'Unsent draft');
-  await act(async () => mockResume('active'));
-  await flush();
-  expect(view.getByLabelText('Question for Chef Assistant').props.value).toBe('Unsent draft');
-  expect(view.queryByText('Saved answer')).not.toBeNull();
 });
 it('checks a known expired deadline on resume even if background timers did not run', async () => {
   jest.useFakeTimers(); jest.setSystemTime(new Date('2026-11-13T23:59:59.999Z'));

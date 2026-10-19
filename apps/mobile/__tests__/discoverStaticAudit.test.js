@@ -42,8 +42,8 @@ describe('MOBILE-DISC5 Search shell static contract', () => {
     expect(panel).toMatch(/BackHandler\.addEventListener\('hardwareBackPress'/);
     expect(panel).not.toMatch(/\bModal\b|KeyboardAvoidingView|animationType="slide"/);
     expect(panel).toMatch(/setDraft\(draftFromFilters\(appliedFilters\)\)/);
-    expect(panel).toMatch(/draftFromFilters\(\{ sort: appliedFilters\.sort \}\)/);
-    expect(panel).toMatch(/onApply\(\{ \.\.\.result\.filters, sort: appliedFilters\.sort \}\)/);
+    expect(panel).toMatch(/draftFromFilters\(\{\}\)/);
+    expect(panel).toMatch(/onApply\(result\.filters\)/);
     expect(panel).toMatch(/validateDiscoverFilterDraft\(draft\)/);
     expect(panel).toMatch(/Show recipes/);
   });
@@ -70,10 +70,13 @@ describe('MOBILE-DISC5 Search shell static contract', () => {
     expect(recipeService).not.toMatch(/\$expr|minimumTotalTime|maximumTotalTime/);
   });
 
-  it('keeps exactly the eight supported sorts visible outside narrowing filters', () => {
-    expect(screen).toMatch(/DISCOVER_SORT_OPTIONS\.map/);
-    expect(screen).toMatch(/accessibilityLabel=\{`Sort: \$\{option\.label\}`\}/);
-    expect(panel).not.toMatch(/DISCOVER_SORT_OPTIONS|label="Sort"/);
+  it('stages all eight supported sorts inside the filter UI', () => {
+    expect(panel).toMatch(/DISCOVER_SORT_OPTIONS/);
+    expect(panel).toMatch(/label="Sort"/);
+    expect(panel).toMatch(/options=\{DISCOVER_SORT_OPTIONS\}/);
+    expect(panel).toMatch(/onApply\(result\.filters\)/);
+    expect(panel).toMatch(/setDraft\(draftFromFilters\(\{\}\)\)/);
+    expect(screen).not.toMatch(/DISCOVER_SORT_OPTIONS|changeSort/);
     expect(screen).not.toMatch(/popularity|trendingScore|For You/);
   });
 

@@ -31,9 +31,10 @@ jest.mock('../src/components/Badge', () => 'Badge');
 jest.mock('../src/components/RecipeImage', () => 'RecipeImage');
 jest.mock('../src/components/FavoriteHeart', () => {
   const ReactModule = require('react');
-  return ({ recipe: favoriteRecipe }) => ReactModule.createElement(
+  return ({ recipe: favoriteRecipe, ...props }) => ReactModule.createElement(
     'Pressable',
     {
+      ...props,
       accessibilityRole: 'button',
       accessibilityLabel: 'Favorite recipe',
       onPress: () => mockFavoritePress(favoriteRecipe),
@@ -56,7 +57,11 @@ jest.mock('../src/context/ShoppingListContext', () => {
 });
 jest.mock('../src/api/shoppingListService', () => ({ getShoppingList: jest.fn(), addRecipe: jest.fn() }));
 jest.mock('../src/context/AuthContext', () => ({ useAuth: () => mockAuth }));
-jest.mock('../src/api/recipeService', () => ({ getRecipe: jest.fn() }));
+jest.mock('../src/api/recipeService', () => ({
+  getRecipe: jest.fn(),
+  getRecipeTimeEstimate: jest.fn(),
+  parseRecipeNutrition: (...args) => jest.requireActual('../src/api/recipeService').parseRecipeNutrition(...args),
+}));
 jest.mock('../src/api/recipeErrors', () => ({ getRecipeErrorMessage: () => 'Recipe request failed.' }));
 jest.mock('../src/api/reviewService', () => ({
   getRecipeReviews: jest.fn(), createRecipeReview: jest.fn(), updateReview: jest.fn(),
@@ -66,11 +71,13 @@ jest.mock('../src/api/cookHistoryService', () => ({ getRecipeStatus: jest.fn() }
 jest.mock('../src/hooks/useRecipeScreenRefresh', () => jest.fn());
 
 const { act, cleanup, fireEvent, render, waitFor } = require('@testing-library/react-native');
-const { getRecipe } = require('../src/api/recipeService');
+const { getRecipe, getRecipeTimeEstimate } = require('../src/api/recipeService');
 const { getRecipeReviews } = require('../src/api/reviewService');
 const { getRecipeStatus } = require('../src/api/cookHistoryService');
 const { lightColors, darkColors } = require('../src/theme/theme');
 const RecipeDetailScreen = require('../src/screens/RecipeDetailScreen').default;
+const { recipeNutritionPresentation } = require('../src/screens/RecipeDetailScreen');
+const { selectedCookingIngredients } = require('../src/utils/cookingSelection');
 const { ShoppingListProvider, useShoppingList } = require('../src/context/ShoppingListContext');
 const shoppingListService = require('../src/api/shoppingListService');
 
@@ -99,6 +106,7 @@ function renderScreen(navigation = { goBack: jest.fn(), navigate: jest.fn() }) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  getRecipeTimeEstimate.mockRejectedValue(Object.assign(new Error('Disabled'), { code: 'SERVING_TIME_ESTIMATES_DISABLED' }));
   mockPalette = null;
   mockUseRealShoppingList = false;
   mockAuth = { status: 'authenticated', user: { id: 'user-a' },
@@ -117,6 +125,92 @@ function deferred() {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
+
+function estimate(overrides = {}) {
+  return { schemaVersion: 1, policyVersion: 'serving-time-v1', recipeId: recipe().id,
+    recipeUpdatedAt: recipe().updatedAt, baseServings: 4, selectedServings: 8,
+    source: 'heuristic_v1', isEstimated: true, reason: null, prepTimeMinutes: 25,
+    cookTimeMinutes: 40, totalTimeMinutes: 65, capacityCaveat: 'Equipment capacity applies.', ...overrides };
+}
+
+it('uses the backend estimate above base, keeps baseline below base and preserves nutrition and cooking handoff', async () => {
+  const original = recipe({ prepTimeMinutes: 15, cookTimeMinutes: 40 }); const snapshot = JSON.stringify(original);
+  getRecipe.mockResolvedValue(original); getRecipeTimeEstimate.mockResolvedValue(estimate());
+  const navigation = { goBack: jest.fn(), navigate: jest.fn() }; const view = renderScreen(navigation);
+  await view.findByText('Chicken Adobo'); expect(view.getByText('55 min')).toBeTruthy(); expect(getRecipeTimeEstimate).not.toHaveBeenCalled();
+  fireEvent.press(view.getByLabelText('Decrease servings')); expect(view.getByText('55 min')).toBeTruthy();
+  for (let i = 0; i < 5; i += 1) fireEvent.press(view.getByLabelText('Increase servings'));
+  await view.findByText('ESTIMATED'); expect(view.getByText('1 hr 5 min')).toBeTruthy();
+  expect(getRecipeTimeEstimate).toHaveBeenLastCalledWith(original.id, { servings: 8, expectedUpdatedAt: original.updatedAt, baseServings: 4 });
+  fireEvent.press(view.getByLabelText('Nutrition information, per serving')); expect(view.getByText('320 kcal')).toBeTruthy();
+  fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe')); expect(view.getByText('2560 kcal')).toBeTruthy();
+  fireEvent.press(view.getByLabelText('Start Cooking'));
+  expect(navigation.navigate).toHaveBeenCalledWith('CookMode', expect.objectContaining({ recipe: original, servings: 8, ingredients: ['2 kg Chicken'] }));
+  expect(JSON.stringify(original)).toBe(snapshot);
+});
+
+it('ignores out-of-order and A-B-A serving requests, then retries without local estimates', async () => {
+  getRecipe.mockResolvedValue(recipe()); const first = deferred(); const second = deferred(); const third = deferred();
+  getRecipeTimeEstimate.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValueOnce(third.promise);
+  const view = renderScreen(); await view.findByText('Chicken Adobo');
+  fireEvent.press(view.getByLabelText('Increase servings')); expect(view.getByText('Loading selected-serving time estimate…')).toBeTruthy();
+  fireEvent.press(view.getByLabelText('Increase servings')); fireEvent.press(view.getByLabelText('Decrease servings'));
+  await act(async () => first.resolve(estimate({ selectedServings: 5 })));
+  expect(view.queryByText('ESTIMATED')).toBeNull();
+  await act(async () => second.resolve(estimate({ selectedServings: 6 })));
+  expect(view.queryByText('ESTIMATED')).toBeNull();
+  await act(async () => third.reject(new Error('Offline')));
+  expect(view.getByText('40 min')).toBeTruthy();
+  getRecipeTimeEstimate.mockResolvedValueOnce(estimate({ selectedServings: 5, prepTimeMinutes: 15, cookTimeMinutes: 30, totalTimeMinutes: 45 }));
+  await act(async () => fireEvent.press(view.getByLabelText('Retry time estimate')));
+  expect(view.getByText('45 min')).toBeTruthy();
+});
+
+it('retains serving selection, ingredients and nutrition beyond the estimate ratio limit', async () => {
+  getRecipe.mockResolvedValue(recipe({ servings: 1 }));
+  getRecipeTimeEstimate.mockResolvedValue(estimate({ source: 'unavailable', isEstimated: false, reason: 'ratio_limit', prepTimeMinutes: null, cookTimeMinutes: null, totalTimeMinutes: null }));
+  const navigation = { goBack: jest.fn(), navigate: jest.fn() }; const view = renderScreen(navigation); await view.findByText('Chicken Adobo');
+  for (let i = 0; i < 9; i += 1) fireEvent.press(view.getByLabelText('Increase servings'));
+  await act(async () => {});
+  expect(view.getByLabelText('Increase servings').props.disabled).toBe(false);
+  fireEvent.press(view.getByLabelText('Nutrition information, per serving')); fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe'));
+  expect(view.getByText('3200 kcal')).toBeTruthy(); expect(view.queryByText('ESTIMATED')).toBeNull();
+  fireEvent.press(view.getByLabelText('Start Cooking'));
+  expect(navigation.navigate).toHaveBeenCalledWith('CookMode', expect.objectContaining({ servings: 10, ingredients: ['10 kg Chicken'] }));
+});
+
+it('discards an old account estimate on session replacement', async () => {
+  getRecipe.mockResolvedValue(recipe()); const pending = deferred(); getRecipeTimeEstimate.mockReturnValueOnce(pending.promise);
+  const view = renderScreen(); await view.findByText('Chicken Adobo'); fireEvent.press(view.getByLabelText('Increase servings'));
+  mockAuth = { ...mockAuth, user: { id: 'user-b' }, sessionIdentity: { ownerId: 'user-b', generation: 2, localSessionRevision: 1 } };
+  view.rerender(<RecipeDetailScreen navigation={{ goBack: jest.fn(), navigate: jest.fn() }} route={{ params: { recipeSource: 'api', recipeId: recipe().id } }} />);
+  await view.findByText('Chicken Adobo'); await act(async () => pending.resolve(estimate()));
+  expect(view.queryByText('ESTIMATED')).toBeNull(); expect(view.getByText('40 min')).toBeTruthy();
+});
+
+it('keeps a disabled response nonblocking and makes no extra requests on unrelated rerenders', async () => {
+  getRecipe.mockResolvedValue(recipe()); const navigation = { goBack: jest.fn(), navigate: jest.fn() };
+  const view = renderScreen(navigation); await view.findByText('Chicken Adobo');
+  await act(async () => fireEvent.press(view.getByLabelText('Increase servings')));
+  expect(view.getByText('Base time')).toBeTruthy(); expect(view.queryByText('ESTIMATED')).toBeNull();
+  expect(view.queryByLabelText('Retry time estimate')).toBeNull(); expect(getRecipeTimeEstimate).toHaveBeenCalledTimes(1);
+  fireEvent.press(view.getByLabelText('Nutrition information, per serving'));
+  fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe')); fireEvent.press(view.getByLabelText('Nutrition view: Per Serving'));
+  expect(view.getByText('320 kcal')).toBeTruthy(); expect(getRecipeTimeEstimate).toHaveBeenCalledTimes(1);
+  fireEvent.press(view.getByLabelText('Start Cooking'));
+  expect(navigation.navigate).toHaveBeenCalledWith('CookMode', expect.objectContaining({ servings: 5 }));
+});
+
+it('discards a pending estimate when a fresh recipe revision replaces Details', async () => {
+  const pending = deferred(); getRecipe.mockResolvedValue(recipe()); getRecipeTimeEstimate.mockReturnValueOnce(pending.promise);
+  const view = renderScreen(); await view.findByText('Chicken Adobo'); fireEvent.press(view.getByLabelText('Increase servings'));
+  const refresh = require('../src/hooks/useRecipeScreenRefresh'); const onRefresh = refresh.mock.calls.at(-1)[0];
+  getRecipe.mockResolvedValueOnce(recipe({ updatedAt: '2026-10-17T12:00:00.000Z', cookTimeMinutes: 50 }));
+  await act(async () => onRefresh());
+  await act(async () => pending.resolve(estimate()));
+  expect(view.queryByText('ESTIMATED')).toBeNull(); expect(view.getByText('1 hr')).toBeTruthy();
+  expect(getRecipeTimeEstimate).toHaveBeenCalledTimes(1);
+});
 
 it('forwards a selected import through the real provider lock and ignores its old session result', async () => {
   mockUseRealShoppingList = true;
@@ -184,7 +278,7 @@ it.each([{}, { servings: null }, { updatedAt: undefined }])('uses only supported
   await waitFor(() => expect(mockAddRecipe.mock.calls[0][1].servings).toBe(1));
 });
 
-it('uses the complete authored spice list for detail, Cook Mode, and selected v2 import', async () => {
+it('keeps authored spice alternatives for Cook Mode while importing the default selection from Detail', async () => {
   const fullRecipe = recipe({
     ingredients: [{ ingredient: { id: 'i1', name: 'Chicken' }, quantity: 1, unit: 'kg', note: null, optional: false }],
     cooking: { schemaVersion: 1, defaultSpiceLevel: 'mild', spiceAlternatives: [{
@@ -200,22 +294,19 @@ it('uses the complete authored spice list for detail, Cook Mode, and selected v2
   const view = renderScreen(navigation);
   await view.findByText('Chicken Adobo');
   expect(view.getByText('Chicken')).toBeTruthy();
-  fireEvent.press(view.getByLabelText('Spice level hot'));
-  expect(view.queryByText('Chicken')).toBeNull();
-  expect(view.getByText('Chili')).toBeTruthy();
-  expect(view.getByText('Garlic')).toBeTruthy();
+  expect(view.queryByLabelText('Spice level hot')).toBeNull();
   fireEvent.press(view.getByLabelText('Nutrition information, per serving'));
-  expect(view.getByText('Nutrition is available for the default spice level only.')).toBeTruthy();
-  expect(view.queryByText('320 kcal')).toBeNull();
+  expect(view.getByText('Sourced nutrition per serving')).toBeTruthy();
+  expect(view.getByText('320 kcal')).toBeTruthy();
   fireEvent.press(view.getByLabelText('Increase servings'));
-  expect(view.getByText('2.5 piece')).toBeTruthy();
+    expect(view.getByText('1 1/4 kg')).toBeTruthy();
   fireEvent.press(view.getByLabelText('Start Cooking'));
   expect(navigation.navigate).toHaveBeenCalledWith('CookMode', expect.objectContaining({
-    spiceLevel: 'hot', servings: 5, ingredients: expect.arrayContaining(['2.5 piece Chili (chopped)']),
+    spiceLevel: 'mild', servings: 5, ingredients: expect.arrayContaining(['1.25 kg Chicken']),
   }));
   fireEvent.press(view.getByLabelText('Add ingredients to grocery list'));
   await waitFor(() => expect(mockAddRecipe).toHaveBeenCalledWith(fullRecipe.id, {
-    servings: 5, spiceLevel: 'hot', expectedRecipeUpdatedAt: fullRecipe.updatedAt,
+    servings: 5, spiceLevel: 'mild', expectedRecipeUpdatedAt: fullRecipe.updatedAt,
   }));
 });
 
@@ -230,7 +321,7 @@ it('initializes the authored default when a list snapshot hydrates detail at the
   } }} />);
   expect(view.getByLabelText('Add ingredients to grocery list').props.disabled).toBe(true);
   await act(async () => pendingDetail.resolve(profiled));
-  expect(view.getByLabelText('Spice level mild').props.accessibilityState.selected).toBe(true);
+  expect(view.queryByLabelText('Spice level mild')).toBeNull();
   expect(view.getByText('Chicken')).toBeTruthy();
   fireEvent.press(view.getByLabelText('Start Cooking'));
   expect(navigation.navigate).toHaveBeenCalledWith('CookMode', expect.objectContaining({ spiceLevel: 'mild' }));
@@ -315,8 +406,10 @@ it.each([['light', lightColors], ['dark', darkColors]])('keeps long Detail conte
   const view = renderScreen();
   await view.findByText(longTitle);
 
-  expect(view.getByText(longDescription).props.style).toEqual(expect.objectContaining({ color: palette.inkSoft, marginTop: 8 }));
-  expect(view.getByText('Time').parent.parent.props.style).toEqual(expect.objectContaining({ flex: 1, minWidth: 0 }));
+  expect(view.getByText(longDescription).props.style).toEqual(expect.objectContaining({ color: palette.inkSoft, marginTop: 16 }));
+  expect(view.getByText('Time').parent.parent.props.style).toEqual(expect.objectContaining({ minWidth: 68, flexShrink: 1 }));
+  expect(view.getByText('40 min')).toBeTruthy();
+  expect(view.queryByText(/Prep 10 min.*Cook 30 min/)).toBeNull();
   expect(view.getByText(longName).props.style).toEqual(expect.objectContaining({ flexShrink: 1, color: palette.ink }));
   expect(view.getByText('1 kg').props.style).toEqual(expect.objectContaining({ maxWidth: '35%', flexShrink: 1, textAlign: 'right' }));
   expect(view.getByText('finely chopped · optional')).toBeTruthy();
@@ -324,15 +417,41 @@ it.each([['light', lightColors], ['dark', darkColors]])('keeps long Detail conte
   expect(view.getByText(longName).parent.parent.parent.props.style).toEqual(expect.objectContaining({ flex: 1, minWidth: 0 }));
 
   for (const label of ['Increase servings', 'Decrease servings']) {
-    expect(view.getByLabelText(label).props.style).toEqual(expect.objectContaining({ width: 44, height: 44 }));
+    const control = view.getByLabelText(label);
+    expect(control.props.style).toEqual(expect.objectContaining({ width: 40, height: 40 }));
+    expect(control.props.hitSlop).toBe(2);
   }
   expect(view.queryByLabelText(`Find substitutes for ${longName}`)).toBeNull();
   expect(view.getByLabelText('Find swaps in Ingredient Studio').props.style).toEqual(expect.objectContaining({ minHeight: 44, backgroundColor: palette.sageLight }));
   expect(view.getByText('Need a substitute? Find swaps').props.style.color).toBe(palette.ink);
+  expect(view.getAllByLabelText(/^Rate [1-5] stars?$/)).toHaveLength(5);
   for (const n of [1, 2, 3, 4, 5]) {
-    expect(view.getByLabelText(`Rate ${n} star${n === 1 ? '' : 's'}`).props.style).toEqual(expect.objectContaining({ width: 44, height: 44 }));
+    const ratingControl = view.getByLabelText(`Rate ${n} star${n === 1 ? '' : 's'}`);
+    expect(ratingControl.props.style).toEqual(expect.objectContaining({ width: 20, height: 48 }));
+    expect(ratingControl.props.hitSlop).toBe(4);
+    expect(ratingControl.props.accessibilityRole).toBe('button');
+    expect(ratingControl.props.accessibilityState).toEqual(expect.objectContaining({ selected: false }));
+    expect(ratingControl.props.children.props).toEqual(expect.objectContaining({
+      size: 20,
+      name: 'star-outline',
+    }));
   }
   expect(view.getByLabelText('Start Cooking')).toBeTruthy();
+});
+
+it('emphasizes the authoritative rating number and keeps the review count secondary', async () => {
+  getRecipeReviews.mockResolvedValue({
+    summary: { averageRating: 4.9, ratingCount: 612 }, currentUserReview: null,
+  });
+  getRecipe.mockResolvedValue(recipe());
+  const view = renderScreen();
+  await view.findByText('4.9');
+  expect(view.getByText('(612 reviews)')).toBeTruthy();
+  expect(view.getByText('4.9').props.style).toEqual(expect.objectContaining({
+    fontFamily: require('../src/theme/theme').typography.body.semibold,
+    fontSize: 14,
+  }));
+  expect(view.getByText('(612 reviews)').props.style).toEqual(expect.objectContaining({ fontSize: 12.5 }));
 });
 
 it('renders all authoritative values per serving and keeps them stable when servings change', async () => {
@@ -344,22 +463,221 @@ it('renders all authoritative values per serving and keeps them stable when serv
   const nutritionControl = view.getByLabelText('Nutrition information, per serving');
   expect(nutritionControl.props.accessibilityState).toEqual({ expanded: false });
   fireEvent.press(nutritionControl);
-  expect(view.getByText('Per serving')).toBeTruthy();
-  for (const value of ['320 kcal', '28 g', '12 g', '18 g', '3 g', '2 g']) {
+  expect(view.getByText('Sourced nutrition per serving')).toBeTruthy();
+  for (const value of ['320 kcal', '28.0 g', '12.0 g', '18.0 g', '3.0 g', '2.0 g']) {
     expect(view.getByText(value)).toBeTruthy();
   }
 
   fireEvent.press(view.getByLabelText('Increase servings'));
   await waitFor(() => expect(view.getAllByText('5').length).toBeGreaterThan(0));
-  expect(view.getByText('1.25 kg')).toBeTruthy();
+  expect(view.getByText('1 1/4 kg')).toBeTruthy();
   fireEvent.press(view.getByLabelText('Start Cooking'));
   expect(navigation.navigate).toHaveBeenCalledWith('CookMode', expect.objectContaining({
     servings: 5, ingredients: ['1.25 kg Chicken'],
   }));
-  for (const value of ['320 kcal', '28 g', '12 g', '18 g', '3 g', '2 g']) {
+  for (const value of ['320 kcal', '28.0 g', '12.0 g', '18.0 g', '3.0 g', '2.0 g']) {
     expect(view.getByText(value)).toBeTruthy();
   }
   expect(view.getByLabelText('Nutrition information, per serving').props.accessibilityState).toEqual({ expanded: true });
+});
+
+it('calculates totals for default, increased and decreased servings while keeping sourced values unchanged', async () => {
+  const original = recipe(); const before = JSON.stringify(original);
+  getRecipe.mockResolvedValue(original);
+  const view = renderScreen(); await view.findByText('Chicken Adobo');
+  fireEvent.press(view.getByLabelText('Nutrition information, per serving'));
+  expect(view.getByLabelText('Nutrition view: Per Serving').props.accessibilityState.checked).toBe(true);
+  fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe'));
+  expect(view.getByText('Calculated total for 4 servings from sourced per-serving nutrition')).toBeTruthy();
+  for (const value of ['1280 kcal', '112.0 g', '48.0 g', '72.0 g', '12.0 g', '8.0 g']) expect(view.getByText(value)).toBeTruthy();
+  fireEvent.press(view.getByLabelText('Increase servings'));
+  expect(view.getByText('1600 kcal')).toBeTruthy(); expect(view.getByText('140.0 g')).toBeTruthy();
+  fireEvent.press(view.getByLabelText('Decrease servings')); fireEvent.press(view.getByLabelText('Decrease servings'));
+  expect(view.getByText('960 kcal')).toBeTruthy(); expect(view.getByText('84.0 g')).toBeTruthy();
+  fireEvent.press(view.getByLabelText('Nutrition view: Per Serving'));
+  expect(view.getByText('320 kcal')).toBeTruthy(); expect(view.getByText('28.0 g')).toBeTruthy();
+  expect(JSON.stringify(original)).toBe(before);
+  expect(view.getByLabelText('Nutrition information, per serving').props.accessibilityState.expanded).toBe(true);
+});
+
+it('rounds only the final display and never multiplies an already-rounded per-serving value', async () => {
+  const original = recipe();
+  original.nutrition = { ...original.nutrition, caloriesKcal: 0.49, proteinGrams: 0.0625, carbohydrateGrams: 1.125, fatGrams: 2.375, sugarGrams: 0, fiberGrams: 0.25 };
+  getRecipe.mockResolvedValue(original);
+  const view = renderScreen(); await view.findByText('Chicken Adobo');
+  fireEvent.press(view.getByLabelText('Nutrition information, per serving'));
+  expect(view.getByText('0 kcal')).toBeTruthy(); expect(view.getByText('0.1 g')).toBeTruthy();
+  fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe'));
+  for (const value of ['2 kcal', '0.3 g', '4.5 g', '9.5 g', '0.0 g', '1.0 g']) expect(view.getByText(value)).toBeTruthy();
+  expect(original.nutrition.caloriesKcal).toBe(0.49); expect(original.nutrition.proteinGrams).toBe(0.0625);
+});
+
+it('preserves legitimate sourced zeros in both views', async () => {
+  const original = recipe(); for (const field of Object.keys(original.nutrition).filter((field) => !['schemaVersion', 'basis'].includes(field))) original.nutrition[field] = 0;
+  getRecipe.mockResolvedValue(original);
+  const view = renderScreen(); await view.findByText('Chicken Adobo');
+  fireEvent.press(view.getByLabelText('Nutrition information, per serving'));
+  expect(view.getByText('0 kcal')).toBeTruthy(); expect(view.getAllByText('0.0 g')).toHaveLength(5);
+  fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe')); fireEvent.press(view.getByLabelText('Increase servings'));
+  expect(view.getByText('0 kcal')).toBeTruthy(); expect(view.getAllByText('0.0 g')).toHaveLength(5);
+});
+
+it.each([null, undefined])('keeps missing/null nutrition unavailable in both views (%s)', async (nutrition) => {
+  getRecipe.mockResolvedValue(recipe({ nutrition }));
+  const view = renderScreen(); await view.findByText('Chicken Adobo');
+  fireEvent.press(view.getByLabelText('Nutrition information, per serving'));
+  fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe'));
+  expect(view.getByText("Nutrition information isn't available for this recipe yet.")).toBeTruthy();
+  expect(view.queryByText('0 kcal')).toBeNull(); expect(view.queryByText('0.0 g')).toBeNull();
+});
+
+it.each([
+  ['missing field', (n) => { delete n.fiberGrams; return n; }],
+  ['null field', (n) => ({ ...n, fiberGrams: null })],
+  ['numeric string', (n) => ({ ...n, caloriesKcal: '320' })],
+  ['NaN', (n) => ({ ...n, proteinGrams: NaN })],
+  ['infinity', (n) => ({ ...n, fatGrams: Infinity })],
+  ['negative', (n) => ({ ...n, sugarGrams: -1 })],
+  ['extra field', (n) => ({ ...n, total: 100 })],
+  ['already total', (n) => ({ ...n, basis: 'totalRecipe' })],
+  ['unsupported schema', (n) => ({ ...n, schemaVersion: 2 })],
+])('defensively withholds malformed %s without showing partial or zero-filled nutrition', async (_name, change) => {
+  getRecipe.mockResolvedValue(recipe({ nutrition: change({ ...recipe().nutrition }) }));
+  const view = renderScreen(); await view.findByText('Chicken Adobo');
+  fireEvent.press(view.getByLabelText('Nutrition information, per serving'));
+  expect(view.getByText('Nutrition information cannot be displayed for this recipe.')).toBeTruthy();
+  fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe'));
+  expect(view.getByText('Nutrition information cannot be displayed for this recipe.')).toBeTruthy();
+  expect(view.queryByText('320 kcal')).toBeNull(); expect(view.queryByText('1280 kcal')).toBeNull(); expect(view.queryByText('0.0 g')).toBeNull();
+});
+
+it('keeps valid per-serving data available when selected servings are unknown and withholds totals', async () => {
+  getRecipe.mockResolvedValue(recipe({ servings: null }));
+  const view = renderScreen(); await view.findByText('Chicken Adobo');
+  fireEvent.press(view.getByLabelText('Nutrition information, per serving'));
+  expect(view.getByText('320 kcal')).toBeTruthy();
+  fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe'));
+  expect(view.getByText('Choose a supported serving count to view calculated totals.')).toBeTruthy();
+  expect(view.getByLabelText('Increase servings').props.disabled).toBe(true);
+  fireEvent.press(view.getByLabelText('Nutrition view: Per Serving')); expect(view.getByText('320 kcal')).toBeTruthy();
+});
+
+it.each([1, 100])('uses the existing supported serving bound %s without changing its controls', async (servings) => {
+  getRecipe.mockResolvedValue(recipe({ servings }));
+  const view = renderScreen(); await view.findByText('Chicken Adobo');
+  fireEvent.press(view.getByLabelText('Nutrition information, per serving'));
+  fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe'));
+  expect(view.getByText(`${320 * servings} kcal`)).toBeTruthy();
+  const control = view.getByLabelText(servings === 1 ? 'Decrease servings' : 'Increase servings');
+  expect(control.props.disabled).toBe(true);
+});
+
+it('withholds unsafe totals instead of overflowing or displaying scientific notation', async () => {
+  getRecipe.mockResolvedValue(recipe({ nutrition: { ...recipe().nutrition, caloriesKcal: Number.MAX_SAFE_INTEGER } }));
+  const view = renderScreen(); await view.findByText('Chicken Adobo');
+  fireEvent.press(view.getByLabelText('Nutrition information, per serving'));
+  expect(view.getByText('9007199254740991 kcal')).toBeTruthy();
+  fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe'));
+  expect(view.getByText('Nutrition values are unavailable for this selection.')).toBeTruthy();
+  expect(view.queryByText(/Infinity|NaN|\d[e+]\d/)).toBeNull();
+});
+
+it.each(['perServing', 'totalRecipe'])('withholds default-list nutrition for actual authored spice alternatives or changed composition in %s', (mode) => {
+  // Recipe Detail currently keeps spice controls in Cook Mode. Exercise its exact
+  // display adapter with the existing authoritative alternative-list resolver.
+  const original = recipe({ cooking: { schemaVersion: 1, defaultSpiceLevel: 'mild', spiceAlternatives: [
+    { spiceLevel: 'hot', ingredients: [{ ingredient: { id: 'chili', name: 'Chili' }, quantity: 2, unit: 'piece' }] },
+  ], stepTimers: [] } });
+  const alt = selectedCookingIngredients(original, 'hot');
+  expect(recipeNutritionPresentation(original, alt, 'hot', 4, mode).message).toMatch(/unchanged default ingredient list/);
+  expect(recipeNutritionPresentation(original, [...original.ingredients], 'mild', 4, mode).message).toMatch(/unchanged default ingredient list/);
+  expect(recipeNutritionPresentation(original, original.ingredients, 'mild', 4, mode).rows).toHaveLength(6);
+});
+
+it('waits for the real detail before offering totals and resets selection on a new recipe revision', async () => {
+  const initial = deferred(); const oldRefresh = deferred(); const freshRefresh = deferred();
+  getRecipe.mockReturnValueOnce(initial.promise).mockReturnValueOnce(oldRefresh.promise).mockReturnValueOnce(freshRefresh.promise);
+  const view = renderScreen(); expect(view.queryByLabelText('Nutrition view: Total Recipe')).toBeNull();
+  expect(view.queryByText('320 kcal')).toBeNull();
+  await act(async () => initial.resolve(recipe()));
+  fireEvent.press(view.getByLabelText('Nutrition information, per serving'));
+  fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe')); fireEvent.press(view.getByLabelText('Increase servings'));
+  expect(view.getByText('1600 kcal')).toBeTruthy();
+  const refreshHook = require('../src/hooks/useRecipeScreenRefresh');
+  act(() => refreshHook.mock.calls.at(-1)[0]()); act(() => refreshHook.mock.calls.at(-1)[0]());
+  await act(async () => freshRefresh.resolve(recipe({ updatedAt: '2026-10-17T12:00:00Z', servings: 2,
+    nutrition: { ...recipe().nutrition, caloriesKcal: 111.25 },
+  })));
+  expect(view.queryByText('1600 kcal')).toBeNull();
+  expect(view.queryByLabelText('Nutrition view: Total Recipe')).toBeNull();
+  fireEvent.press(view.getByLabelText('Nutrition information, per serving'));
+  expect(view.getByText('111 kcal')).toBeTruthy();
+  await act(async () => oldRefresh.resolve(recipe({ nutrition: { ...recipe().nutrition, caloriesKcal: 999 } })));
+  expect(view.queryByText('999 kcal')).toBeNull(); expect(view.getByText('111 kcal')).toBeTruthy();
+  fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe')); expect(view.getByText('223 kcal')).toBeTruthy();
+});
+
+it('withholds nutrition for a known stale recipe while the existing import refresh gate is pending', async () => {
+  getRecipe.mockResolvedValueOnce(recipe()).mockReturnValue(new Promise(() => {}));
+  mockAddRecipe.mockResolvedValue({ ok: false, error: 'Recipe changed.', err: { code: 'RECIPE_STALE' } });
+  const view = renderScreen(); await view.findByText('Chicken Adobo');
+  fireEvent.press(view.getByLabelText('Nutrition information, per serving'));
+  fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe'));
+  await act(async () => fireEvent.press(view.getByLabelText('Add ingredients to grocery list')));
+  expect(view.getByText('Refresh this recipe to view current nutrition.')).toBeTruthy();
+  expect(view.queryByText('1280 kcal')).toBeNull();
+});
+
+it('formats scaled common and mixed fractions while keeping Cook Mode quantities decimal', async () => {
+  const fullRecipe = recipe({ ingredients: [
+    { ingredient: { id: 'a', name: 'Fifth pound' }, quantity: 4.16, unit: 'lb' },
+    { ingredient: { id: 'b', name: 'Fifth cup' }, quantity: 4.16, unit: 'cup' },
+    { ingredient: { id: 'c', name: 'Half kg' }, quantity: 2, unit: 'kg' },
+    { ingredient: { id: 'd', name: 'Quarter cup' }, quantity: 1, unit: 'cup' },
+    { ingredient: { id: 'e', name: 'Half kg small' }, quantity: 0.4, unit: 'kg' },
+    { ingredient: { id: 'f', name: 'Two thirds' }, quantity: 0.53333336, unit: 'cup' },
+    { ingredient: { id: 'g', name: 'Not a fifth' }, quantity: 0.1608, unit: 'cup' },
+  ] });
+  getRecipe.mockResolvedValue(fullRecipe);
+  const navigation = { goBack: jest.fn(), navigate: jest.fn() };
+  const view = renderScreen(navigation);
+  await view.findByText('Chicken Adobo');
+
+  fireEvent.press(view.getByLabelText('Increase servings'));
+  for (const quantity of [
+    '5 1/5 lb', '5 1/5 cup', '2 1/2 kg', '1 1/4 cup',
+    '1/2 kg', '2/3 cup', '0.201 cup',
+  ]) {
+    expect(view.getByText(quantity)).toBeTruthy();
+  }
+  fireEvent.press(view.getByLabelText('Start Cooking'));
+  expect(navigation.navigate).toHaveBeenCalledWith('CookMode', expect.objectContaining({
+    servings: 5,
+    ingredients: [
+      '5.2 lb Fifth pound', '5.2 cup Fifth cup', '2.5 kg Half kg',
+      '1.25 cup Quarter cup', '0.5 kg Half kg small', '0.667 cup Two thirds',
+      '0.201 cup Not a fifth',
+    ],
+  }));
+});
+
+it.each([
+  ['lb', 0.75, '3/4 lb'],
+  ['oz', 8, '8 oz'],
+  ['oz', 0.5, '1/2 oz'],
+  ['lb', 0.201, '0.201 lb'],
+])('keeps %s quantities and units intact through the fraction display and Cook Mode handoff', async (unit, quantity, shown) => {
+  const navigation = { goBack: jest.fn(), navigate: jest.fn() };
+  getRecipe.mockResolvedValue(recipe({ ingredients: [
+    { ingredient: { id: 'unit-ingredient', name: 'Measured ingredient' }, quantity, unit },
+  ] }));
+  const view = renderScreen(navigation);
+  await view.findByText('Chicken Adobo');
+  expect(view.getByText(shown)).toBeOnTheScreen();
+  fireEvent.press(view.getByLabelText('Start Cooking'));
+  expect(navigation.navigate).toHaveBeenCalledWith('CookMode', expect.objectContaining({
+    ingredients: [`${quantity} ${unit} Measured ingredient`],
+  }));
 });
 
 it.each([undefined, null, 0, -1, NaN, Infinity, '4', 1.5, 101])(
@@ -421,7 +739,11 @@ it.each([
   const findSiblingLabels = (node) => {
     if (!node || typeof node !== 'object') return null;
     const children = node.children || [];
-    const childLabels = children.map((child) => child?.props?.accessibilityLabel);
+    // Nutrition's header button now sits inside its card so the selector is
+    // independently accessible; compare the same sibling cards/actions.
+    const childLabels = children.map((child) => labels.includes(child?.props?.accessibilityLabel)
+      ? child.props.accessibilityLabel
+      : child?.children?.find((entry) => labels.includes(entry?.props?.accessibilityLabel))?.props.accessibilityLabel);
     if (labels.every((label) => childLabels.includes(label))) return childLabels;
     for (const child of children) {
       const found = findSiblingLabels(child);
@@ -454,7 +776,11 @@ it('keeps every existing Recipe Detail action mounted and wired with authoritati
   const view = renderScreen(navigation);
   await view.findByText('Chicken Adobo');
 
-  fireEvent.press(view.getByLabelText('Favorite recipe'));
+  const favorite = view.getByLabelText('Favorite recipe');
+  expect(favorite.props.style).toEqual(expect.objectContaining({ width: 44, height: 44 }));
+  expect(favorite.props.variant).toBe('overlay');
+  expect(view.getAllByLabelText('Favorite recipe')).toHaveLength(1);
+  fireEvent.press(favorite);
   expect(mockFavoritePress).toHaveBeenCalledWith(expect.objectContaining({
     id: '507f1f77bcf86cd799439099', nutrition: expect.objectContaining({ caloriesKcal: 320 }),
   }));

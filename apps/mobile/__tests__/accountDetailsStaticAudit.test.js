@@ -29,7 +29,7 @@ let mockAuth;
 jest.mock('../src/context/AuthContext', () => ({ useAuth: () => mockAuth }));
 
 const { act, cleanup, fireEvent, render } = require('@testing-library/react-native');
-const { StyleSheet } = require('react-native');
+const { Alert, StyleSheet } = require('react-native');
 const ImagePicker = require('expo-image-picker');
 const AccountDetails = require('../src/screens/AccountDetailScreen').default;
 
@@ -72,7 +72,10 @@ describe('MOBILE-PROFILE2 Account Details source contract', () => {
   });
 
   it('adopts the pinned avatar badge with the real picker and a server-derived level label', () => {
-    expect(raw).toMatch(/accessibilityLabel="Choose profile photo"/);
+    expect(raw).toMatch(/accessibilityLabel="Edit profile photo"/);
+    expect(raw).toContain("text: user?.avatarUrl ? 'Replace Photo' : 'Choose Photo'");
+    expect(raw).toContain("text: 'Reset Photo'");
+    expect(raw).not.toMatch(/styles\.avatarActions/);
     expect(raw).not.toMatch(/AVATAR_CHOICES|pravatar\.cc|mockData|useProfile\(/);
   });
 
@@ -107,9 +110,10 @@ describe('MOBILE-PROFILE2 Account Details source contract', () => {
 });
 
 describe('UI-FINAL1 4B4 rendered corrections', () => {
-  const profile = (cookingLevel) => ({
+  const profile = (cookingLevel, overrides = {}) => ({
     id: 'u1', name: 'Ada', email: 'ada@example.com', avatarUrl: null,
     bio: '', cookingLevel, preferences: { dietaryPreferences: [], allergies: [] },
+    ...overrides,
   });
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
 
@@ -133,12 +137,12 @@ describe('UI-FINAL1 4B4 rendered corrections', () => {
     expect(view.queryByText(/^BADGE:/)).toBeNull();
   });
 
-  it('keeps a full 48dp camera target inside its wrapper and disables it during upload', async () => {
+  it('opens real photo actions from the accessible pencil and disables it during upload', async () => {
     let finishPick;
     ImagePicker.launchImageLibraryAsync.mockImplementation(() => new Promise((resolve) => { finishPick = resolve; }));
     mockAuth = { user: profile('beginner'), syncUser: jest.fn() };
     const view = render(<AccountDetails navigation={navigation} />);
-    const target = view.getByLabelText('Choose profile photo');
+    const target = view.getByLabelText('Edit profile photo');
     const targetStyle = StyleSheet.flatten(target.props.style);
     const ancestors = [];
     for (let node = target.parent; node; node = node.parent) ancestors.push(node);
@@ -146,12 +150,7 @@ describe('UI-FINAL1 4B4 rendered corrections', () => {
       const style = StyleSheet.flatten(node.props.style);
       return style.width > targetStyle.width && style.height > targetStyle.height;
     });
-    const section = ancestors.find((node) => {
-      const style = StyleSheet.flatten(node.props.style);
-      return style.alignItems === 'center' && typeof style.gap === 'number';
-    });
     const wrapStyle = StyleSheet.flatten(wrap?.props.style);
-    const sectionStyle = StyleSheet.flatten(section?.props.style);
     const badgeStyle = StyleSheet.flatten(target.children[0].props.style);
     expect(target.props.accessibilityRole).toBe('button');
     expect(target.props.accessibilityState.disabled).toBe(false);
@@ -159,20 +158,48 @@ describe('UI-FINAL1 4B4 rendered corrections', () => {
     expect(targetStyle).toEqual(expect.objectContaining({ width: 48, height: 48, right: 0, bottom: 0 }));
     expect(badgeStyle).toEqual(expect.objectContaining({ width: 26, height: 26 }));
     expect(wrap).toBeDefined();
-    expect(section).toBeDefined();
     expect(wrapStyle.width).toBeGreaterThanOrEqual(targetStyle.width + targetStyle.right);
     expect(wrapStyle.height).toBeGreaterThanOrEqual(targetStyle.height + targetStyle.bottom);
-    expect(sectionStyle.gap).toBeGreaterThan(0);
-    const actions = view.getByLabelText('Upload profile photo');
-    const actionAncestors = [];
-    for (let node = actions.parent; node; node = node.parent) actionAncestors.push(node);
-    expect(actionAncestors).toContain(section);
-    expect(actionAncestors).not.toContain(wrap);
     fireEvent.press(target);
+    expect(Alert.alert).toHaveBeenCalledWith('Profile Photo', expect.any(String), expect.arrayContaining([
+      expect.objectContaining({ text: 'Choose Photo', onPress: expect.any(Function) }),
+      expect.objectContaining({ text: 'Cancel', style: 'cancel' }),
+    ]));
+    const actions = Alert.alert.mock.calls.at(-1)[2];
+    act(() => { actions.find((action) => action.text === 'Choose Photo').onPress(); });
     expect(ImagePicker.launchImageLibraryAsync).toHaveBeenCalledTimes(1);
-    expect(view.getByLabelText('Choose profile photo').props.disabled).toBe(true);
-    expect(view.getByLabelText('Choose profile photo').props.accessibilityState.disabled).toBe(true);
+    expect(view.getByLabelText('Edit profile photo').props.disabled).toBe(true);
+    expect(view.getByLabelText('Edit profile photo').props.accessibilityState.disabled).toBe(true);
     await act(async () => finishPick({ canceled: true, assets: [] }));
-    expect(view.getByLabelText('Choose profile photo').props.disabled).toBe(false);
+    expect(view.getByLabelText('Edit profile photo').props.disabled).toBe(false);
+  });
+
+  it('offers Reset Photo from the pencil menu only when a current avatar exists', () => {
+    mockAuth = { user: profile('beginner', { avatarUrl: 'https://example.test/avatar.jpg' }), syncUser: jest.fn() };
+    const view = render(<AccountDetails navigation={navigation} />);
+    fireEvent.press(view.getByLabelText('Edit profile photo'));
+    const actions = Alert.alert.mock.calls.at(-1)[2];
+    expect(actions.map((action) => action.text)).toEqual(['Replace Photo', 'Reset Photo', 'Cancel']);
+    act(() => actions.find((action) => action.text === 'Reset Photo').onPress());
+    expect(Alert.alert).toHaveBeenLastCalledWith('Reset profile photo?', expect.any(String), expect.arrayContaining([
+      expect.objectContaining({ text: 'Reset', style: 'destructive', onPress: expect.any(Function) }),
+    ]));
+  });
+
+  it('omits the custom-entry heading when empty and keeps saved custom values visible', () => {
+    mockAuth = { user: profile('beginner'), syncUser: jest.fn() };
+    const emptyView = render(<AccountDetails navigation={navigation} />);
+    expect(emptyView.queryByText('Custom and legacy values')).toBeNull();
+    expect(emptyView.queryByText('Your custom entries')).toBeNull();
+    expect(emptyView.getByLabelText('Add Dietary Preferences')).toBeOnTheScreen();
+    emptyView.unmount();
+
+    mockAuth = { user: profile('beginner', {
+      preferences: { dietaryPreferences: ['Low FODMAP'], allergies: ['Nightshade'] },
+    }), syncUser: jest.fn() };
+    const savedView = render(<AccountDetails navigation={navigation} />);
+    expect(savedView.getAllByText('Your custom entries')).toHaveLength(2);
+    expect(savedView.getByText('Low FODMAP')).toBeOnTheScreen();
+    expect(savedView.getByText('Nightshade')).toBeOnTheScreen();
   });
 });

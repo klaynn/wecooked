@@ -17,10 +17,20 @@ jest.mock('react-native', () => {
     Text: host('Text'),
     TextInput: host('TextInput'),
     View: host('View'),
+    AccessibilityInfo: {
+      isReduceMotionEnabled: jest.fn(() => Promise.resolve(false)),
+      isScreenReaderEnabled: jest.fn(() => Promise.resolve(false)),
+      addEventListener: jest.fn(() => ({ remove: jest.fn() })),
+    },
+    AppState: {
+      currentState: 'active',
+      addEventListener: jest.fn(() => ({ remove: jest.fn() })),
+    },
   };
 });
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
 jest.mock('react-native-svg', () => ({
   __esModule: true,
   default: 'Svg',
@@ -68,6 +78,10 @@ jest.mock('../src/context/NotificationsContext', () => ({
 jest.mock('../src/components/NotificationsDropdown', () => () => null);
 jest.mock('../src/components/RecipeImage', () => 'RecipeImage');
 jest.mock('../src/components/FavoriteHeart', () => 'FavoriteHeart');
+jest.mock('../src/assets/categories/breakfast.jpg', () => 1);
+jest.mock('../src/assets/categories/lunch.jpg', () => 2);
+jest.mock('../src/assets/categories/dinner.jpg', () => 3);
+jest.mock('../src/assets/categories/snack.jpg', () => 4);
 jest.mock('../src/api/recipeService', () => ({ listRecipes: jest.fn() }));
 jest.mock('../src/api/recipeErrors', () => ({
   getRecipeErrorMessage: () => 'Recipe request failed.',
@@ -138,6 +152,36 @@ it('keeps category navigation available after the latest recipes request fails',
     });
   }
   expect(mockNativeNavigation.navigate).toHaveBeenCalledTimes(4);
+});
+
+it('opens the selected carousel recipe through the existing Recipe Details contract without another request', async () => {
+  const recipes = [0, 1, 2, 3].map((index) => ({
+    id: `recipe-${index}`,
+    title: `Recipe ${index}`,
+    imageUrl: null,
+    difficulty: 'easy',
+    cookingTime: 15,
+  }));
+  listRecipes.mockImplementation((query) => Promise.resolve({
+    recipes: query.sort === 'newest' ? recipes : [],
+    pagination: { page: 1, limit: 20, total: 0, totalPages: 1 },
+  }));
+
+  const view = render(<DashboardScreen navigation={mockNativeNavigation} />);
+  const recipeAction = await view.findByLabelText(/Today's Pick\. Recipe 2\./);
+  expect(view.UNSAFE_getAllByType('Text').filter((node) => node.props.children === "TODAY'S PICK")).toHaveLength(5);
+  expect(listRecipes.mock.calls.map(([query]) => query)).toEqual([
+    { sort: 'newest', limit: 8 },
+    { sort: 'topRated', page: 1, limit: 6 },
+  ]);
+
+  fireEvent.press(recipeAction);
+  expect(mockNativeNavigation.navigate).toHaveBeenCalledWith('RecipeDetail', {
+    recipeSource: 'api',
+    recipeId: 'recipe-2',
+    initialRecipe: recipes[2],
+  });
+  expect(view.getByText('Browse Recipes')).toBeOnTheScreen();
 });
 
 const queryShoppingBadge = (view) =>

@@ -34,7 +34,18 @@ export default function AssistantScreen({ navigation, route }) {
   const styles = makeStyles(colors);
   const history = useAssistantHistory(auth);
   const { state: renderedAssistantState, send, retry, reset: resetConversation, updateInput } = history;
+  const historyRefreshLockRef = useRef(false);
+  const refreshHistory = async () => {
+    if (historyRefreshLockRef.current || renderedAssistantState.listStatus === 'loading') return;
+    historyRefreshLockRef.current = true;
+    try {
+      await history.loadList();
+    } finally {
+      historyRefreshLockRef.current = false;
+    }
+  };
   const scrollRef = useRef(null);
+  const startNewChatPendingRef = useRef(false);
   const initialPromptConsumedRef = useRef(false);
   const initialSessionRef = useRef(session);
 
@@ -61,6 +72,15 @@ export default function AssistantScreen({ navigation, route }) {
   const isBusy = ['sending', 'creating', 'opening'].includes(renderedAssistantState.status);
   const composerDisabled = isBusy || renderedAssistantState.reviewRequired || auth.status !== 'authenticated';
   const canRetry = renderedAssistantState.failedRequest || retryableUser(renderedAssistantState.messages);
+  const startNewChat = () => {
+    if (startNewChatPendingRef.current) return;
+    startNewChatPendingRef.current = true;
+    if (renderedAssistantState.historyVisible) history.toggleHistory();
+    Promise.resolve(history.newChat()).then(
+      () => { startNewChatPendingRef.current = false; },
+      () => { startNewChatPendingRef.current = false; },
+    );
+  };
 
   return (
     <KeyboardAvoidingView
@@ -80,7 +100,17 @@ export default function AssistantScreen({ navigation, route }) {
         <View style={styles.headerMark}>
           <MaterialCommunityIcons name="chef-hat" size={16} color={colors.sageDeep} />
         </View>
-        <Text style={styles.headerTitle}>Ask the Chef</Text>
+        <Text style={styles.headerTitle} numberOfLines={1} accessibilityRole="header">Ask the Chef</Text>
+        <Pressable
+          style={styles.iconBtn}
+          hitSlop={4}
+          onPress={history.toggleHistory}
+          accessibilityRole="button"
+          accessibilityLabel="History"
+          accessibilityState={{ selected: renderedAssistantState.historyVisible }}
+        >
+          <Ionicons name="time-outline" size={16} color={colors.ink} />
+        </Pressable>
         <Pressable
           style={styles.clearBtn}
           hitSlop={4}
@@ -89,23 +119,15 @@ export default function AssistantScreen({ navigation, route }) {
           accessibilityLabel="Clear conversation"
         >
           <Ionicons name="trash-outline" size={16} color={colors.inkFaint} />
-          <Text style={styles.clearText}>Clear</Text>
         </Pressable>
       </View>
 
-      <View style={styles.historyControls}>
-        <Pressable style={styles.clearBtn} onPress={history.toggleHistory} accessibilityRole="button" accessibilityLabel="History">
-          <Text style={styles.clearText}>History</Text>
-        </Pressable>
-        <Pressable style={styles.clearBtn} onPress={history.newChat} accessibilityRole="button" accessibilityLabel="New Chat">
-          <Text style={styles.clearText}>New Chat</Text>
-        </Pressable>
-      </View>
       {renderedAssistantState.historyVisible ? <AssistantHistoryPanel key={session}
         state={renderedAssistantState} onOpen={history.open} onDelete={history.remove}
-        onRefresh={() => history.loadList()}
-        onMore={() => history.loadList(renderedAssistantState.listPage.nextCursor)} /> : null}
-
+        onNewChat={startNewChat}
+        onRefresh={refreshHistory}
+        refreshing={renderedAssistantState.listStatus === 'loading'}
+        onMore={() => history.loadList(renderedAssistantState.listPage.nextCursor)} /> : <>
       <ScrollView
         ref={scrollRef}
         style={styles.scrollFlex}
@@ -120,38 +142,36 @@ export default function AssistantScreen({ navigation, route }) {
           disabled={composerDisabled} accessibilityRole="button" accessibilityLabel="Load older messages">
           <Text style={styles.retryText}>Load older messages</Text>
         </Pressable> : null}
-        {renderedAssistantState.messages.length === 0 && !isBusy ? <>
-          <View style={styles.introIcon}>
-            <MaterialCommunityIcons name="chef-hat" size={20} color={colors.sageDeep} />
-          </View>
-          <Text style={styles.introText}>
-            Ask Chef Assistant for cooking ideas, recipe guidance, or ingredient swaps.
-          </Text>
-          <View style={styles.prompts}>
-            {QUICK_PROMPTS.map((prompt) => (
-            <Pressable
-              key={prompt}
-              style={[styles.prompt, isSending && styles.controlDisabled]}
-              onPress={() => send(prompt)}
-              disabled={composerDisabled}
-              accessibilityRole="button"
-              accessibilityLabel={`Ask: ${prompt}`}
-              accessibilityState={{ disabled: composerDisabled }}
-            >
-              <Text style={styles.promptText}>{prompt}</Text>
-            </Pressable>
-            ))}
-          </View>
-        </> : null}
+        <View style={styles.introIcon}>
+          <MaterialCommunityIcons name="chef-hat" size={20} color={colors.sageDeep} />
+        </View>
+        <Text style={styles.introText}>
+          Ask for cooking ideas, recipe guidance, or ingredient swaps.
+        </Text>
+        {renderedAssistantState.messages.length === 0 && !isBusy ? (
+            <View style={styles.prompts}>
+              {QUICK_PROMPTS.map((prompt) => (
+                <Pressable
+                  key={prompt}
+                  style={[styles.prompt, isSending && styles.controlDisabled]}
+                  onPress={() => send(prompt)}
+                  disabled={composerDisabled}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Ask: ${prompt}`}
+                  accessibilityState={{ disabled: composerDisabled }}
+                >
+                  <Text style={styles.promptText}>{prompt}</Text>
+                </Pressable>
+              ))}
+            </View>
+        ) : null}
 
         {renderedAssistantState.messages.map((message) => (
           <View
             key={message.id}
             style={[styles.msgRow, message.role === 'user' && styles.msgRowUser]}
           >
-            <Text style={styles.sender}>
-              {message.role === 'user' ? 'YOU' : 'CHEF ASSISTANT'}
-            </Text>
+            {message.role !== 'user' ? <Text style={styles.sender}>Chef Assistant</Text> : null}
             <View
               style={[
                 styles.bubble,
@@ -172,7 +192,7 @@ export default function AssistantScreen({ navigation, route }) {
 
         {isSending ? (
           <View style={styles.msgRow} accessibilityLabel="Chef Assistant is thinking">
-            <Text style={styles.sender}>CHEF ASSISTANT</Text>
+            <Text style={styles.sender}>Chef Assistant</Text>
             <View style={[styles.bubble, styles.bubbleAssistant, styles.thinkingBubble]}>
               <ActivityIndicator size="small" color={colors.inkSoft} />
               <Text style={styles.thinkingText}>Thinking...</Text>
@@ -226,6 +246,7 @@ export default function AssistantScreen({ navigation, route }) {
           <Ionicons name="arrow-up" size={18} color={colors.onAccent} />
         </Pressable>
       </View>
+      </>}
     </KeyboardAvoidingView>
   );
 }
@@ -262,13 +283,7 @@ function makeStyles(colors) {
       fontSize: 19,
       color: colors.ink,
     },
-    clearBtn: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: spacing.sm },
-    clearText: {
-      fontFamily: typography.body.semibold,
-      fontSize: 12,
-      color: colors.sageDeep,
-    },
-    historyControls: { flexDirection: 'row', paddingHorizontal: spacing.xl, gap: spacing.sm },
+    clearBtn: { minHeight: 36, minWidth: 36, alignItems: 'center', justifyContent: 'center' },
     scrollFlex: { flex: 1 },
     scroll: { padding: spacing.xl, paddingBottom: spacing.lg, gap: 14 },
     introIcon: {
@@ -290,6 +305,9 @@ function makeStyles(colors) {
     },
     prompts: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' },
     prompt: {
+      minHeight: 40,
+      alignItems: 'center',
+      justifyContent: 'center',
       paddingHorizontal: 13,
       paddingVertical: 9,
       borderRadius: radius.pill,
@@ -301,7 +319,7 @@ function makeStyles(colors) {
       fontSize: 12,
       color: colors.inkSoft,
     },
-    msgRow: { gap: 4, marginTop: spacing.sm, alignItems: 'flex-start' },
+    msgRow: { gap: 4, alignItems: 'flex-start' },
     msgRowUser: { alignItems: 'flex-end' },
     sender: {
       fontFamily: typography.body.fontFamily,
@@ -321,10 +339,9 @@ function makeStyles(colors) {
     bubbleTextUser: { color: colors.onAccent },
     thinkingBubble: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     thinkingText: {
-      fontFamily: typography.body.medium,
-      fontSize: 14,
+      fontFamily: typography.body.fontFamily,
+      fontSize: 13,
       color: colors.inkSoft,
-      fontStyle: 'italic',
     },
     errorCard: {
       gap: spacing.sm,
@@ -350,12 +367,14 @@ function makeStyles(colors) {
       gap: 10,
       paddingHorizontal: spacing.xl,
       paddingTop: spacing.md,
+      paddingBottom: spacing.md,
       borderTopWidth: 1,
       borderTopColor: colors.hairline,
       backgroundColor: colors.cream,
     },
     input: {
       flex: 1,
+      minHeight: 46,
       height: 46,
       borderRadius: radius.pill,
       borderWidth: 1,

@@ -144,6 +144,16 @@ async function settle(deferredRequest, method, value) {
   });
 }
 
+it('uses the teammate composer input height and retains the 44pt send button', () => {
+  const view = renderAssistant();
+  expect(view.getByLabelText('Question for Chef Assistant').props.style).toEqual(
+    expect.objectContaining({ height: 46, minHeight: 46 })
+  );
+  expect(view.getByLabelText('Send question').props.style[0]).toEqual(
+    expect.objectContaining({ width: 44, height: 44 })
+  );
+});
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockSend.mockReset();

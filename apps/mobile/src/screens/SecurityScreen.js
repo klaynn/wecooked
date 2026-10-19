@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, Alert, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { typography, spacing, radius } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
 import TopBar from '../components/TopBar';
@@ -20,6 +21,7 @@ import {
 export default function SecurityScreen({ navigation }) {
   const { colors, isDark } = useTheme();
   const styles = makeStyles(colors, isDark);
+  const insets = useSafeAreaInsets();
   const { user, signOut, signOutEverywhere, linkGoogle, refreshUser, deactivate, confirmMfaEnrollment } = useAuth();
 
   const mountedRef = useRef(true);
@@ -298,15 +300,21 @@ export default function SecurityScreen({ navigation }) {
     <View style={styles.root}>
       <TopBar mode="back" title="Security" onBack={() => navigation.goBack()} />
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + spacing.xxxl }]}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         <Text style={styles.groupTitle}>EMAIL CHANGE</Text>
         <View style={styles.card}>
-          <View style={styles.formCard}>
-            <Text style={styles.rowLabel}>Current email</Text>
-            <Text style={styles.rowSub}>{user?.email}</Text>
-            <Text style={styles.rowSub}>
-              Email changes require your current WeCooked password. Accounts that sign in only
-              with Google cannot change their email in WeCooked.
+          <View style={styles.emailSummary}>
+            <View style={styles.emailSummaryContent}>
+              <Text style={styles.emailSummaryLabel}>Current email</Text>
+              <Text style={styles.emailSummaryValue}>{user?.email}</Text>
+            </View>
+            <Text style={styles.emailSummaryHelp}>
+              Email changes require your current WeCooked password. Google-only accounts cannot change email here.
             </Text>
             {user?.pendingEmailChange ? (
               <View style={styles.pendingRow}>
@@ -316,12 +324,12 @@ export default function SecurityScreen({ navigation }) {
                 </Pressable>
               </View>
             ) : null}
-            <Input label="New Email" icon="mail-outline" value={newEmail} onChangeText={setNewEmail} autoCapitalize="none" keyboardType="email-address" editable={!emailChangeBusy} />
-            <Input label="Current Password" icon="lock-closed-outline" value={emailPassword} onChangeText={setEmailPassword} secureTextEntry editable={!emailChangeBusy} />
-            {emailChangeError ? <Text style={styles.fieldError}>{emailChangeError}</Text> : null}
-            <Button title="Send verification link" onPress={handleEmailChange} loading={emailChangeBusy} disabled={emailChangeBusy} />
           </View>
         </View>
+        <Input label="New Email" icon="mail-outline" value={newEmail} onChangeText={setNewEmail} autoCapitalize="none" keyboardType="email-address" editable={!emailChangeBusy} />
+        <Input label="Current Password" icon="lock-closed-outline" value={emailPassword} onChangeText={setEmailPassword} secureTextEntry editable={!emailChangeBusy} />
+        {emailChangeError ? <Text style={styles.fieldError}>{emailChangeError}</Text> : null}
+        <Button title="Send verification link" onPress={handleEmailChange} loading={emailChangeBusy} disabled={emailChangeBusy} />
 
         <Text style={[styles.groupTitle, styles.sectionAfterCard]}>CHANGE PASSWORD</Text>
         <Input
@@ -390,10 +398,9 @@ export default function SecurityScreen({ navigation }) {
           onPress={handleChangePassword}
           loading={pwSaving}
           disabled={pwSaving}
-          style={{ marginTop: spacing.sm }}
+          style={{ marginTop: spacing.xxl }}
         />
-
-        <Text style={[styles.groupTitle, { marginTop: spacing.xl }]}>EMAIL VERIFICATION</Text>
+        <Text style={[styles.groupTitle, { marginTop: spacing.md }]}>EMAIL VERIFICATION</Text>
         <View style={styles.card}>
           <View style={styles.row}>
             <View style={{ flex: 1 }}>
@@ -422,7 +429,7 @@ export default function SecurityScreen({ navigation }) {
           </Text>
         ) : null}
 
-        <Text style={[styles.groupTitle, { marginTop: spacing.xl }]}>LINKED ACCOUNTS</Text>
+        <Text style={[styles.groupTitle, { marginTop: spacing.md }]}>LINKED ACCOUNTS</Text>
         <View style={styles.card}>
           <View style={styles.row}>
             <View style={{ flex: 1 }}>
@@ -448,7 +455,7 @@ export default function SecurityScreen({ navigation }) {
         </View>
         {linkError ? <Text style={styles.fieldError}>{linkError}</Text> : null}
 
-        <Text style={[styles.groupTitle, { marginTop: spacing.xl }]}>TWO-FACTOR AUTHENTICATION</Text>
+        <Text style={[styles.groupTitle, { marginTop: spacing.md }]}>TWO-FACTOR AUTHENTICATION</Text>
         <View style={styles.card}>
           <View style={{ padding: spacing.lg, gap: spacing.md }}>
             <Text style={styles.rowLabel}>Authenticator app</Text>
@@ -486,7 +493,7 @@ export default function SecurityScreen({ navigation }) {
           </View>
         </View>
 
-        <Text style={[styles.groupTitle, { marginTop: spacing.xl }]}>SESSIONS</Text>
+        <Text style={[styles.groupTitle, { marginTop: spacing.md }]}>SESSIONS</Text>
         <View style={styles.card}>
           <Pressable style={styles.row} onPress={handleSignOutEverywhere} accessibilityRole="button" accessibilityLabel="Sign out of all devices">
             <View style={{ flex: 1 }}>
@@ -500,15 +507,11 @@ export default function SecurityScreen({ navigation }) {
           </Pressable>
         </View>
 
-        <Text style={[styles.groupTitle, { marginTop: spacing.xl }]}>DEACTIVATE ACCOUNT</Text>
-        <View style={styles.card}>
-          <View style={styles.formCard}>
-            <Text style={styles.rowSub}>Deactivation is reversible. Sign in normally to reactivate your account. Type DEACTIVATE to continue.</Text>
-            <Input label="Confirmation" value={deactivateConfirmation} onChangeText={setDeactivateConfirmation} autoCapitalize="characters" editable={!deactivateBusy} />
-            {deactivateError ? <Text style={styles.fieldError}>{deactivateError}</Text> : null}
-            <Button title="Deactivate Account" variant="outline" onPress={handleDeactivate} loading={deactivateBusy} disabled={deactivateBusy || deactivateConfirmation !== 'DEACTIVATE'} />
-          </View>
-        </View>
+        <Text style={[styles.groupTitle, { marginTop: spacing.md }]}>DEACTIVATE ACCOUNT</Text>
+        <Text style={[styles.rowSub, styles.deactivationCopy]}>Deactivation is reversible. Sign in normally to reactivate your account. Type DEACTIVATE to continue.</Text>
+        <Input label="Confirmation" value={deactivateConfirmation} onChangeText={setDeactivateConfirmation} autoCapitalize="characters" editable={!deactivateBusy} />
+        {deactivateError ? <Text style={styles.fieldError}>{deactivateError}</Text> : null}
+        <Button title="Deactivate Account" variant="outline" onPress={handleDeactivate} loading={deactivateBusy} disabled={deactivateBusy || deactivateConfirmation !== 'DEACTIVATE'} />
       </ScrollView>
     </View>
   );
@@ -517,12 +520,12 @@ export default function SecurityScreen({ navigation }) {
 function makeStyles(colors, isDark) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.cream },
-    scroll: { padding: spacing.lg, paddingBottom: spacing.xxxl },
-    sectionAfterCard: { marginTop: spacing.xl },
+    scroll: { padding: spacing.lg },
+    sectionAfterCard: { marginTop: spacing.xxl },
     groupTitle: {
       fontFamily: typography.body.semibold,
       fontSize: 10,
-      color: colors.inkSoft,
+      color: colors.inkFaint,
       letterSpacing: 1,
       marginBottom: spacing.sm,
     },
@@ -533,9 +536,14 @@ function makeStyles(colors, isDark) {
       borderColor: colors.hairline,
       overflow: 'hidden',
     },
-    formCard: { padding: spacing.md, gap: spacing.sm },
-    pendingRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm },
-    row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md },
+    emailSummary: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, alignItems: 'stretch' },
+    emailSummaryContent: { alignSelf: 'stretch' },
+    emailSummaryLabel: { fontFamily: typography.body.medium, fontSize: typography.sizes.xs, color: colors.inkFaint },
+    emailSummaryValue: { alignSelf: 'stretch', marginTop: 2, fontFamily: typography.body.semibold, fontSize: typography.sizes.sm, color: colors.ink, textAlign: 'left' },
+    emailSummaryHelp: { fontFamily: typography.body.fontFamily, fontSize: 11, color: colors.inkSoft, lineHeight: 15, marginTop: spacing.xs },
+    deactivationCopy: { marginBottom: spacing.sm },
+    pendingRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xs },
+    row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, minHeight: 48 },
     rowLabel: {
       fontFamily: typography.body.medium,
       fontSize: typography.sizes.base,
@@ -546,6 +554,7 @@ function makeStyles(colors, isDark) {
       fontSize: typography.sizes.xs,
       color: colors.inkSoft,
       marginTop: 1,
+      lineHeight: 17,
     },
     linkAction: {
       fontFamily: typography.body.semibold,

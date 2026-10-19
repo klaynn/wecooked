@@ -24,7 +24,6 @@ import { getRecipeErrorMessage } from '../api/recipeErrors';
 import {
   categoryLabel,
   RECIPE_CATEGORIES,
-  DISCOVER_SORT_OPTIONS,
   discoverSortLabel,
   DISCOVER_FILTERS,
   difficultyLabel,
@@ -359,6 +358,7 @@ export default function DiscoverScreen({ navigation, route }) {
   // does not introduce or mutate any additional filter/persistence state.
   const clearAll = () => {
     invalidateForReplacement();
+    setRankingNotice(null);
     setSearch('');
     setDebouncedSearch('');
     setAppliedFilters((current) => presetFilters('all', current.sort));
@@ -382,6 +382,7 @@ export default function DiscoverScreen({ navigation, route }) {
       setRankingNotice('Enter a search term to sort by Relevance.');
       return;
     }
+    setRankingNotice(null);
     invalidateForReplacement();
     setFiltersOpen(false);
     setAppliedFilters(filters);
@@ -420,16 +421,6 @@ export default function DiscoverScreen({ navigation, route }) {
     } else {
       setDebouncedSearch(value);
     }
-  };
-
-  const changeSort = (sort) => {
-    if (sort === appliedFilters.sort) return;
-    if (sort === 'relevance' && !search.trim()) {
-      setRankingNotice('Enter a search term to sort by Relevance.');
-      return;
-    }
-    invalidateForReplacement();
-    setAppliedFilters((current) => ({ ...current, sort }));
   };
 
   const countLabel = useMemo(() => {
@@ -682,34 +673,11 @@ export default function DiscoverScreen({ navigation, route }) {
           onCancel={() => setFiltersOpen(false)}
           onApply={applyAdvancedFilters}
         />
-
-        <View style={styles.sortGroup}>
-          <Text style={styles.groupLabel}>Sort</Text>
-          <View style={styles.sortChoices}>
-            {DISCOVER_SORT_OPTIONS.map((option) => {
-              const selected = appliedFilters.sort === option.value;
-              return (
-                <Pressable
-                  key={option.value}
-                  style={[styles.sortChoice, selected && styles.sortChoiceSelected]}
-                  onPress={() => changeSort(option.value)}
-                  accessibilityRole="radio"
-                  accessibilityLabel={`Sort: ${option.label}`}
-                  accessibilityState={{ selected }}
-                >
-                  <Text style={[styles.sortChoiceText, selected && styles.sortChoiceTextSelected]}>
-                    {option.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          {rankingNotice && (
-            <Text style={styles.errorText} accessibilityLiveRegion="polite">
-              {rankingNotice}
-            </Text>
-          )}
-        </View>
+        {rankingNotice && (
+          <Text style={styles.errorText} accessibilityLiveRegion="polite">
+            {rankingNotice}
+          </Text>
+        )}
 
         <View style={styles.appliedSummary}>
           {appliedFilters.ingredient && (

@@ -271,3 +271,48 @@ export function listRecipes(params = {}) {
 export function getRecipe(recipeId) {
   return api.get(`/recipes/${encodeURIComponent(recipeId)}`).then((data) => parseRecipe(data.recipe));
 }
+
+function malformedTimeEstimateError() {
+  const error = new Error('The serving time estimate is unavailable.');
+  error.code = 'RECIPE_TIME_ESTIMATE_MALFORMED';
+  return error;
+}
+
+// Validate the backend result, never derive a duration on the client.
+export function parseRecipeTimeEstimate(value, { recipeId, servings, expectedUpdatedAt, baseServings }) {
+  const keys = ['schemaVersion', 'policyVersion', 'recipeId', 'recipeUpdatedAt', 'baseServings',
+    'selectedServings', 'source', 'isEstimated', 'reason', 'prepTimeMinutes', 'cookTimeMinutes',
+    'totalTimeMinutes', 'capacityCaveat'];
+  const unavailable = value?.source === 'unavailable';
+  if (!hasExactKeys(value, keys) || value.schemaVersion !== 1 || value.policyVersion !== 'serving-time-v1'
+    || typeof value.recipeId !== 'string' || value.recipeId.toLowerCase() !== recipeId.toLowerCase()
+    || typeof value.recipeUpdatedAt !== 'string' || !Number.isFinite(Date.parse(value.recipeUpdatedAt))
+    || Date.parse(value.recipeUpdatedAt) !== Date.parse(expectedUpdatedAt)
+    || value.selectedServings !== servings
+    || !(Number.isSafeInteger(value.baseServings) && value.baseServings >= 1 && value.baseServings <= 100
+      || unavailable && value.baseServings === null)
+    || baseServings !== undefined && value.baseServings !== baseServings
+    || !['authored_baseline', 'heuristic_v1', 'reviewed_batch_v1', 'unavailable'].includes(value.source)
+    || !(value.capacityCaveat === null || typeof value.capacityCaveat === 'string')) throw malformedTimeEstimateError();
+  if (unavailable) {
+    if (value.isEstimated !== false || !['unsupported_input', 'ratio_limit', 'total_limit', 'moderator_disabled', 'invalid_policy'].includes(value.reason)
+      || [value.prepTimeMinutes, value.cookTimeMinutes, value.totalTimeMinutes, value.capacityCaveat].some((n) => n !== null)) throw malformedTimeEstimateError();
+  } else if (value.reason !== null || value.isEstimated !== (value.source !== 'authored_baseline')
+    || ![value.prepTimeMinutes, value.cookTimeMinutes, value.totalTimeMinutes].every((n) => Number.isSafeInteger(n) && n >= 0 && n <= 2880)
+    || value.prepTimeMinutes + value.cookTimeMinutes !== value.totalTimeMinutes
+    || (value.source === 'authored_baseline' ? servings > value.baseServings : servings <= value.baseServings || servings > 4 * value.baseServings)) {
+    throw malformedTimeEstimateError();
+  }
+  return { ...value };
+}
+
+export function getRecipeTimeEstimate(recipeId, { servings, expectedUpdatedAt, baseServings } = {}) {
+  if (typeof recipeId !== 'string' || !/^[a-f\d]{24}$/i.test(recipeId)
+    || !Number.isSafeInteger(servings) || servings < 1 || servings > 100
+    || typeof expectedUpdatedAt !== 'string' || !Number.isFinite(Date.parse(expectedUpdatedAt))) {
+    return Promise.reject(malformedTimeEstimateError());
+  }
+  return api.get(`/recipes/${encodeURIComponent(recipeId)}/time-estimate`, {
+    query: { servings, expectedUpdatedAt },
+  }).then((data) => parseRecipeTimeEstimate(data?.timeEstimate, { recipeId, servings, expectedUpdatedAt, baseServings }));
+}

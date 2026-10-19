@@ -85,14 +85,14 @@ function makeStyles(colors) {
       borderColor: colors.hairline, overflow: 'hidden',
     },
     row: {
-      minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: spacing.md,
-      paddingHorizontal: spacing.md, paddingVertical: spacing.sm,
+      minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.md,
+      padding: spacing.md,
       borderBottomWidth: 1, borderBottomColor: colors.hairline,
     },
     lastRow: { borderBottomWidth: 0 },
     copy: { flex: 1 },
     rowLabel: { fontFamily: typography.body.medium, fontSize: typography.sizes.base, color: colors.ink },
-    rowSub: { fontFamily: typography.body.fontFamily, fontSize: typography.sizes.xs, color: colors.inkFaint, marginTop: 2 },
+    rowSub: { fontFamily: typography.body.fontFamily, fontSize: typography.sizes.xs, color: colors.inkFaint, marginTop: 1 },
     error: {
       fontFamily: typography.body.medium, fontSize: typography.sizes.sm,
       color: colors.error, marginTop: spacing.lg, textAlign: 'center',

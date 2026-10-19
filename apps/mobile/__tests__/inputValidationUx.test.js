@@ -284,7 +284,7 @@ describe('registration password checklist transitions', () => {
   it('keeps an empty password incomplete', () => {
     const labels = requirementLabels('');
     expect(labels).toEqual(expect.arrayContaining([
-      'Not met: 8+ characters',
+      'Not met: Use at least 8 characters',
       'Not met: Upper & lowercase',
       'Not met: One number',
       'Not met: One symbol',
@@ -292,6 +292,10 @@ describe('registration password checklist transitions', () => {
     expect(
       elementsOfType(PasswordRequirements({ value: '' }), 'Text')
         .some((element) => element.props.children === 'Password meets all requirements')
+    ).toBe(false);
+    expect(
+      elementsOfType(PasswordRequirements({ value: '' }), 'Text')
+        .some((element) => element.props.children === "Some characters aren't supported. Please choose different characters.")
     ).toBe(false);
   });
 
@@ -323,7 +327,7 @@ describe('registration password checklist transitions', () => {
     const texts = elementsOfType(PasswordRequirements({ value: '' }), 'Text');
     const visible = texts.map((element) => String(element.props.children)).join(' ');
     expect(visible).not.toMatch(/UTF-8|bytes|! @ #|One of/);
-    expect(visible).toContain('8+ characters');
+    expect(visible).toContain('Use at least 8 characters');
     expect(visible).toContain('Upper & lowercase');
   });
 });

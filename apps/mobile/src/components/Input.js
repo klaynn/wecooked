@@ -137,7 +137,7 @@ export function getInputAccessibilityProps({
 }
 
 const PASSWORD_REQUIREMENTS = [
-  [[NEW_PASSWORD_ERROR_MESSAGES.MIN_CHARS], `${PASSWORD_MIN_CHARS}+ characters`],
+  [[NEW_PASSWORD_ERROR_MESSAGES.MIN_CHARS], `Use at least ${PASSWORD_MIN_CHARS} characters`],
   [
     [NEW_PASSWORD_ERROR_MESSAGES.UPPERCASE, NEW_PASSWORD_ERROR_MESSAGES.LOWERCASE],
     'Upper & lowercase',
@@ -173,7 +173,7 @@ export function PasswordRequirements({ value }) {
         <Text style={styles.requirementError} accessibilityLiveRegion="polite">
           Password is too long. Please shorten it.
         </Text>
-      ) : errors.has(NEW_PASSWORD_ERROR_MESSAGES.UNSUPPORTED) ? (
+      ) : value.length > 0 && errors.has(NEW_PASSWORD_ERROR_MESSAGES.UNSUPPORTED) ? (
         <Text style={styles.requirementError} accessibilityLiveRegion="polite">
           Some characters aren't supported. Please choose different characters.
         </Text>

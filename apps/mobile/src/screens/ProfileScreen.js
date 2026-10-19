@@ -98,13 +98,23 @@ export default function ProfileScreen({ navigation }) {
         </View>
 
         <View style={styles.identity}>
-          {user?.avatarUrl ? (
-            <Image source={{ uri: user.avatarUrl }} style={styles.avatar} accessible accessibilityLabel={`${user?.name || 'Account'} avatar`} />
-          ) : (
-            <View style={styles.avatar} accessible accessibilityLabel={`${user?.name || 'Account'} initial`}>
-              <Text style={styles.avatarInitial}>{initial}</Text>
-            </View>
-          )}
+          <View style={styles.avatarWrap}>
+            {user?.avatarUrl ? (
+              <Image source={{ uri: user.avatarUrl }} style={styles.avatar} accessible accessibilityLabel={`${user?.name || 'Account'} avatar`} />
+            ) : (
+              <View style={styles.avatar} accessible accessibilityLabel={`${user?.name || 'Account'} initial`}>
+                <Text style={styles.avatarInitial}>{initial}</Text>
+              </View>
+            )}
+            <Pressable
+              style={styles.avatarEdit}
+              onPress={() => navigation.navigate('AccountDetails')}
+              accessibilityRole="button"
+              accessibilityLabel="Edit profile photo"
+            >
+              <Ionicons name="pencil" size={12} color={colors.onAccent} />
+            </Pressable>
+          </View>
           <Text style={styles.name}>{user?.name || 'WeCooked account'}</Text>
           <Text style={styles.email}>{user?.email || 'Email unavailable'}</Text>
           <Text style={styles.cookingLevel}>{cookingLevel}</Text>
@@ -112,6 +122,7 @@ export default function ProfileScreen({ navigation }) {
           <Pressable
             style={styles.editBtn}
             onPress={() => navigation.navigate('AccountDetails')}
+            hitSlop={9}
             accessibilityRole="button"
             accessibilityLabel="Edit profile and preferences"
           >
@@ -130,25 +141,6 @@ export default function ProfileScreen({ navigation }) {
             onPress={() => navigation.navigate('CookingHistory')}
             accessibilityLabel={`Cooked: ${cookedCount}. Open cooking history`}
           />
-        </View>
-
-        <View style={styles.shortcuts}>
-          <Pressable style={styles.shortcut} onPress={() => navigation.navigate('Saved')} accessibilityRole="button" accessibilityLabel="Open saved recipes and collections">
-            <View style={styles.shortcutIcon}><Ionicons name="bookmark-outline" size={18} color={colors.sageDeep} /></View>
-            <View style={styles.shortcutCopy}>
-              <Text style={styles.shortcutTitle}>Saved recipes</Text>
-              <Text style={styles.shortcutDetail}>Recipes and collections you saved</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={colors.inkFaint} />
-          </Pressable>
-          <Pressable style={styles.shortcut} onPress={() => navigation.navigate('CookingHistory')} accessibilityRole="button" accessibilityLabel="Open cooking history">
-            <View style={styles.shortcutIcon}><Ionicons name="restaurant-outline" size={18} color={colors.sageDeep} /></View>
-            <View style={styles.shortcutCopy}>
-              <Text style={styles.shortcutTitle}>Cooking history</Text>
-              <Text style={styles.shortcutDetail}>Dishes you have cooked</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={colors.inkFaint} />
-          </Pressable>
         </View>
 
         <Text style={styles.eyebrow}>Preferences</Text>
@@ -171,6 +163,20 @@ export default function ProfileScreen({ navigation }) {
             label="Meal Plan"
             accessibilityLabel="Open meal plan"
             onPress={() => navigation.navigate('MealPlan')}
+            styles={styles}
+          />
+          <PreferenceRow
+            label="Cooking level"
+            value={cookingLevel}
+            accessibilityLabel={`Cooking level: ${cookingLevel}`}
+            onPress={() => navigation.navigate('AccountDetails')}
+            styles={styles}
+          />
+          <PreferenceRow
+            label="Cooking history"
+            value={cookedCount}
+            accessibilityLabel="Open cooking history"
+            onPress={() => navigation.navigate('CookingHistory')}
             styles={styles}
           />
           <PreferenceRow
@@ -207,6 +213,7 @@ function Stat({ n, label, styles, onPress, accessibilityLabel }) {
   return (
     <Container
       style={styles.stat}
+      hitSlop={onPress ? 6 : undefined}
       onPress={onPress}
       accessible
       accessibilityRole={onPress ? 'button' : undefined}
@@ -243,32 +250,39 @@ function makeStyles(colors) {
       alignItems: 'center', justifyContent: 'center', position: 'relative',
     },
     bellDot: {
-      position: 'absolute', top: 7, right: 7, width: 7, height: 7,
-      borderRadius: 4, backgroundColor: colors.sageDeep,
-      borderWidth: 1, borderColor: colors.creamDeep,
+      position: 'absolute', top: 8, right: 9, width: 7, height: 7,
+      borderRadius: 4, backgroundColor: colors.stone,
     },
     headerTitle: { fontFamily: typography.display.fontFamilyItalic, fontSize: 18, color: colors.ink },
-    identity: { alignItems: 'center', marginTop: spacing.lg },
+    identity: {
+      alignItems: 'center', marginTop: spacing.lg, paddingHorizontal: spacing.md,
+    },
     avatar: {
       width: 76, height: 76, borderRadius: 38, backgroundColor: colors.sageDeep,
       alignItems: 'center', justifyContent: 'center',
     },
+    avatarWrap: { width: 76, height: 76, position: 'relative' },
+    avatarEdit: {
+      position: 'absolute', right: -2, bottom: -2, width: 32, height: 32,
+      borderRadius: 16, backgroundColor: colors.sageDeep, borderWidth: 2,
+      borderColor: colors.cream, alignItems: 'center', justifyContent: 'center',
+    },
     avatarInitial: { fontFamily: typography.display.fontFamily, fontSize: 28, color: colors.onAccent },
-    name: { fontFamily: typography.display.fontFamily, fontSize: 19, color: colors.ink, marginTop: 12 },
+    name: { fontFamily: typography.display.fontFamily, fontSize: 19, color: colors.ink, marginTop: spacing.md, textAlign: 'center' },
     email: { fontFamily: typography.body.fontFamily, fontSize: 13, color: colors.inkSoft, marginTop: 3 },
     cookingLevel: { fontFamily: typography.body.semibold, fontSize: 12, color: colors.sageDeep, marginTop: 6 },
-    bio: { fontFamily: typography.body.fontFamily, fontSize: 13, lineHeight: 19, color: colors.inkSoft, marginTop: 8, textAlign: 'center' },
+    bio: { fontFamily: typography.body.fontFamily, fontSize: 13, lineHeight: 19, color: colors.inkSoft, marginTop: 3, textAlign: 'center' },
     editBtn: {
       flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 10,
-      minHeight: 40, paddingHorizontal: 14, borderRadius: radius.pill,
+      paddingHorizontal: 14, paddingVertical: 6, borderRadius: radius.pill,
       borderWidth: 1, borderColor: colors.hairline,
     },
     editText: { fontFamily: typography.body.semibold, fontSize: 12, color: colors.sageDeep },
     statsRow: {
-      flexDirection: 'row', justifyContent: 'space-around',
-      marginTop: spacing.xl, marginBottom: spacing.xl,
+      flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: spacing.xxxl,
+      marginTop: spacing.xl, marginBottom: spacing.xxl,
     },
-    stat: { flex: 1, alignItems: 'center' },
+    stat: { alignItems: 'center', justifyContent: 'center' },
     statN: { fontFamily: typography.display.fontFamily, fontSize: 19, color: colors.ink },
     statLabel: { fontFamily: typography.body.fontFamily, fontSize: 11.5, color: colors.inkFaint, marginTop: 2 },
     shortcuts: { gap: spacing.sm, marginBottom: spacing.xxl },
@@ -288,7 +302,7 @@ function makeStyles(colors) {
     },
     prefList: { borderTopWidth: 1, borderTopColor: colors.hairline },
     prefRow: {
-      minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+      minHeight: 48, paddingVertical: 15, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
       gap: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.hairline,
     },
     prefRowLast: { borderBottomWidth: 0 },
@@ -297,7 +311,7 @@ function makeStyles(colors) {
       fontFamily: typography.body.fontFamily, fontSize: 13, color: colors.inkFaint,
       maxWidth: '55%', textAlign: 'right',
     },
-    logout: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: spacing.sm },
+    logout: { minHeight: 52, paddingVertical: 18, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: spacing.sm },
     logoutText: { fontFamily: typography.body.semibold, fontSize: 14, color: colors.error },
   });
 }

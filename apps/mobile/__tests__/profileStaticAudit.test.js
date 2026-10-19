@@ -63,7 +63,7 @@ function auditProfileRenderBindings(source) {
   );
   const preferenceRows = [...preferences.matchAll(/<PreferenceRow\b[\s\S]*?\/>/g)]
     .map((match) => normalizeJsx(match[0]));
-  expect(preferenceRows).toHaveLength(4);
+  expect(preferenceRows).toHaveLength(6);
   const dietaryRows = preferenceRows.filter((row) => row.includes('label="Dietary Preferences"'));
   const allergyRows = preferenceRows.filter((row) => row.includes('label="Allergies & Ingredients to Avoid"'));
   expect(dietaryRows).toHaveLength(1);
@@ -144,8 +144,9 @@ describe('Profile uses authoritative account and domain sources', () => {
 describe('Profile actions are real and accessible', () => {
   it('routes only to existing supported destinations registered by RootNavigator', () => {
     const targets = [...code.matchAll(/navigation\.navigate\('([^']+)'\)/g)].map((match) => match[1]);
-    expect(new Set(targets)).toEqual(new Set(['Settings', 'AccountDetails', 'MealPlan', 'CookingHistory', 'Saved']));
-    for (const route of ['Settings', 'AccountDetails', 'MealPlan', 'CookingHistory', 'Saved']) {
+    expect(new Set(targets)).toEqual(new Set(['Settings', 'AccountDetails', 'MealPlan', 'CookingHistory']));
+    expect(code).not.toMatch(/navigate\('Saved'\)|Open saved recipes and collections/);
+    for (const route of ['Settings', 'AccountDetails', 'MealPlan', 'CookingHistory']) {
       expect(code).toMatch(new RegExp(`navigation\\.navigate\\('${route}'\\)`));
       expect(navigator).toMatch(new RegExp(`<Stack\\.Screen name="${route}" component=\\{[A-Za-z]+Screen\\} \\/>`));
     }
@@ -155,7 +156,9 @@ describe('Profile actions are real and accessible', () => {
     const { preferences } = auditProfileRenderBindings(code);
     expect(preferences).toMatch(/label="Dietary Preferences"[\s\S]*?navigate\('AccountDetails'\)/);
     expect(preferences).toMatch(/label="Allergies & Ingredients to Avoid"[\s\S]*?navigate\('AccountDetails'\)/);
-    expect(preferences).not.toMatch(/Cooking Level|Coming soon|showUnavailable/);
+    expect(preferences).toMatch(/label="Cooking level"\s+value=\{cookingLevel\}[\s\S]*?navigate\('AccountDetails'\)/);
+    expect(preferences).toMatch(/label="Cooking history"\s+value=\{cookedCount\}[\s\S]*?navigate\('CookingHistory'\)/);
+    expect(preferences).not.toMatch(/Coming soon|showUnavailable/);
   });
 
   it('uses real confirmed sign-out without manual navigation or token mutation', () => {
@@ -173,7 +176,6 @@ describe('Profile actions are real and accessible', () => {
       'Edit dietary preferences',
       'Edit allergies and ingredients to avoid',
       'Open meal plan',
-      'Open saved recipes and collections',
       'Open cooking history',
       'Open settings',
       'Log out',
@@ -191,6 +193,18 @@ describe('Profile actions are real and accessible', () => {
     expect(statNodes[0]).not.toMatch(/navigate\('CookingHistory'\)/);
     expect(statNodes[1]).not.toMatch(/navigate\('CookingHistory'\)/);
     expect(code).not.toMatch(/history\.length|cookHistory\.length|fakeCooked|mockCooked/);
+  });
+
+  it('keeps teammate statistic styling and matches the Edit Profile button while preserving its touch target', () => {
+    expect(code).toMatch(/statsRow:\s*\{[\s\S]*?gap:\s*spacing\.xxxl/);
+    expect(code).toMatch(/statN:\s*\{[^}]*fontSize:\s*19/);
+    expect(code).toMatch(/statLabel:\s*\{[^}]*fontSize:\s*11\.5[^}]*marginTop:\s*2/);
+    expect(code).toMatch(/stat:\s*\{[^}]*alignItems:\s*'center'[^}]*justifyContent:\s*'center'/);
+    expect(code).not.toMatch(/stat:\s*\{[^}]*minHeight/);
+    expect(code).toMatch(/style=\{styles\.stat\}[\s\S]*?hitSlop=\{onPress \? 6 : undefined\}/);
+    expect(code).toMatch(/editBtn:\s*\{[^}]*gap:\s*5[^}]*marginTop:\s*10[^}]*paddingHorizontal:\s*14[^}]*paddingVertical:\s*6[^}]*borderRadius:\s*radius\.pill[^}]*borderWidth:\s*1/);
+    expect(code).not.toMatch(/editBtn:\s*\{[^}]*minHeight/);
+    expect(code).toMatch(/style=\{styles\.editBtn\}[\s\S]*?hitSlop=\{9\}[\s\S]*?accessibilityRole="button"/);
   });
 });
 

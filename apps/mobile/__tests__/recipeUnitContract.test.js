@@ -66,7 +66,14 @@ describe('canonical Recipe unit contract', () => {
     );
 
     expect(formatter).toMatch(/scaleQuantity\(entry\.quantity, opts\.selectedServings, opts\.baseServings\)/);
-    expect(formatter).toMatch(/const qty = formatQuantity\(quantity\)/);
+    expect(formatter).toMatch(/const qty = formatRecipeDetailQuantity\(quantity\)/);
+    const fractionWrapper = sourceRegion(
+      formatter,
+      'function formatRecipeDetailQuantity(value) {',
+      '\n}'
+    );
+    expect(fractionWrapper).toMatch(/const formatted = formatQuantity\(value\)/);
+    expect(fractionWrapper).toMatch(/if \(!closest \|\| closest\.difference > tolerance\) return formatted/);
     expect(formatter).toMatch(/const unit = entry\.unit \? unitLabel\(entry\.unit\) : ''/);
     expect(formatter).toMatch(/qtyText = \[qty, unit\]\.filter\(Boolean\)\.join\(' '\)/);
     expect(formatter).not.toMatch(/entry\.unit\s*===\s*['"](?:lb|oz)['"]/);
@@ -74,6 +81,32 @@ describe('canonical Recipe unit contract', () => {
     expect(renderPath).toMatch(/ingredientRows\.map\(\(row, i\) =>/);
     expect(renderPath).toMatch(/\{row\.qtyText \? <Text style=\{styles\.ddIngredientQty\}>\{row\.qtyText\}<\/Text> : null\}/);
   });
+
+  it.each([
+    [0.75, 'lb', 4, 4, '3/4 lb', '0.75'],
+    [8, 'oz', 4, 4, '8 oz', '8'],
+    [0.5, 'oz', 4, 4, '1/2 oz', '0.5'],
+    [1.2, 'lb', 4, 5, '1 1/2 lb', '1.5'],
+    [1, 'cup', 4, 5, '1 1/4 cup', '1.25'],
+    [2, 'kg', 4, 5, '2 1/2 kg', '2.5'],
+    [1 / 3, 'cup', 4, 8, '2/3 cup', '0.667'],
+    [0.201, 'lb', 4, 4, '0.201 lb', '0.201'],
+  ])('formats the production fraction path for %s %s at %s to %s servings without altering numeric data',
+    (quantity, unit, baseServings, selectedServings, shown, canonical) => {
+      const formatter = sourceRegion(recipeDetailSource,
+        'function ingredientDisplayRow(entry, opts) {', 'function ApiRecipeDetail(');
+      // Evaluate the actual screen-local pure helpers with the real canonical
+      // primitives; do not duplicate or mock their fraction/scaling arithmetic.
+      const displayRow = new Function('formatQuantity', 'scaleQuantity', 'unitLabel',
+        `${formatter}\nreturn ingredientDisplayRow;`)(formatQuantity, scaleQuantity, unitLabel);
+      const entry = { ingredient: { id: 'ingredient', name: 'Ingredient' }, quantity, unit };
+      const before = JSON.stringify(entry);
+      expect(displayRow(entry, { baseServings, selectedServings }).qtyText).toBe(shown);
+      expect(formatQuantity(scaleQuantity(quantity, selectedServings, baseServings))).toBe(canonical);
+      expect(cookModeIngredientChecklist({ servings: baseServings, ingredients: [entry] }, selectedServings))
+        .toEqual([{ name: 'Ingredient', qty: `${canonical} ${unit}` }]);
+      expect(JSON.stringify(entry)).toBe(before);
+    });
 
   it('connects the canonical formatter to the actual Shopping List quantity render path', () => {
     const formatter = sourceRegion(

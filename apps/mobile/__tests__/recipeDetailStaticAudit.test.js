@@ -41,7 +41,7 @@ const apiCode = code.slice(apiStart, apiEnd);
 
 describe('RecipeDetail (API mode) keeps our real recipe data architecture', () => {
   it('fetches the real recipe from the REST service, never a mock', () => {
-    expect(raw).toMatch(/import \{ getRecipe \} from '\.\.\/api\/recipeService'/);
+    expect(raw).toMatch(/import \{ getRecipe, getRecipeTimeEstimate, parseRecipeNutrition \} from '\.\.\/api\/recipeService'/);
     expect(apiCode).toMatch(/await getRecipe\(recipeId\)/);
     expect(apiCode).not.toMatch(/data\/mockData/);
     expect(apiCode).not.toMatch(/\bmockData\b/);
@@ -113,18 +113,24 @@ describe('RecipeDetail (API mode) final visible structure matches teammate order
 
   it('keeps compact, wrapping stats and divider rows without shrinking active targets', () => {
     expect(apiCode).toMatch(/<View key=\{m\.label\} style=\{styles\.ddMetaItem\}>/);
-    expect(raw).toMatch(/ddMetaRow: \{ flexDirection: 'row', gap: spacing\.sm, marginTop: spacing\.sm \}/);
-    expect(raw).toMatch(/ddMetaItem: \{ flex: 1, minWidth: 0 \}/);
+    expect(raw).toMatch(/ddMetaRow: \{[^}]*flexDirection: 'row',[^}]*justifyContent: 'flex-start'/);
+    expect(raw).toMatch(/ddMetaRow: \{[^}]*flexWrap: 'wrap'/);
+    expect(raw).toMatch(/ddMetaItem: \{[^}]*minWidth: 68/);
+    expect(raw).toMatch(/ddMetaValue: \{[\s\S]*?fontFamily: typography\.body\.bold/);
+    expect(raw).toMatch(/ddRatingValue: \{ fontFamily: typography\.body\.semibold/);
+    expect(apiCode).toMatch(/>\{reviewState\.summary\.averageRating\}</);
+    expect(apiCode).toMatch(/>\(\{reviewState\.summary\.ratingCount\} reviews\)</);
     expect(raw).toMatch(/ddRatingRow: \{ flexDirection: 'row', flexWrap: 'wrap'/);
     expect(raw).toMatch(/ddRateRow: \{[\s\S]*?flexWrap: 'wrap'/);
-    expect(raw).toMatch(/ddDescription: \{[\s\S]*?marginTop: spacing\.sm/);
-    expect(raw).toMatch(/ddIngredientRow: \{[\s\S]*?borderBottomWidth: 1/);
+    expect(raw).toMatch(/ddDescription: \{[\s\S]*?marginTop: 16/);
+    expect(raw).toMatch(/ddIngredientRow: \{[\s\S]*?paddingVertical: 11[\s\S]*?borderBottomWidth: 1/);
     expect(raw).toMatch(/ddIngredientContent: \{ flex: 1, minWidth: 0 \}/);
     expect(raw).toMatch(/ddIngredientQty: \{[\s\S]*?maxWidth: '35%'[\s\S]*?textAlign: 'right'/);
-    expect(raw).toMatch(/ddStarBtn: \{ width: 44, height: 44/);
-    expect(raw).toMatch(/ddStepperBtn: \{\s*width: 44,\s*height: 44/);
+    expect(raw).toMatch(/ddStarBtn: \{ width: 20, height: 48/);
+    expect(raw).toMatch(/ddStepperBtn: \{\s*width: 40,\s*height: 40/);
     expect(raw).toMatch(/ddActionRow: \{[\s\S]*?minHeight: 44/);
-    expect(apiCode).toMatch(/<FavoriteHeart[^>]*style=\{styles\.ddCircleBtn\} hitSlop=\{0\}/);
+    expect(raw).not.toMatch(/ddTitleRow|ddFavoriteTitleButton/);
+    expect(apiCode).toMatch(/<FavoriteHeart[\s\S]*?variant="overlay"[\s\S]*?style=\{styles\.ddCircleBtn\}[\s\S]*?hitSlop=\{0\}/);
     expect(apiCode).toMatch(/<Text style=\{styles\.ddEyebrow\}>Ingredients<\/Text>/);
     expect(apiCode).not.toMatch(/<SubstitutionsSheet/);
   });
@@ -133,12 +139,52 @@ describe('RecipeDetail (API mode) final visible structure matches teammate order
     const heroStart = apiCode.indexOf('ddHero');
     const heroEnd = apiCode.indexOf('ddBody');
     const hero = apiCode.slice(heroStart, heroEnd);
-    const order = ['chevron-back', 'FavoriteHeart', 'albums-outline', 'cart-outline', 'share-social-outline'];
+    const order = ['chevron-back', 'FavoriteHeart', 'albums-outline', 'share-social-outline'];
     const positions = order.map((token) => hero.indexOf(token));
     for (const [i, pos] of positions.entries()) {
       expect(pos).toBeGreaterThan(-1);
       if (i > 0) expect(pos).toBeGreaterThan(positions[i - 1]);
     }
+    expect(hero.match(/<FavoriteHeart\b/g)).toHaveLength(1);
+    expect(apiCode.slice(apiCode.indexOf('<Text style={styles.ddTitle}>'), apiCode.indexOf('styles.ddRatingRow'))).not.toMatch(/FavoriteHeart/);
+    expect(apiCode.match(/<FavoriteHeart\b/g)).toHaveLength(1);
+    const ingredientHeader = apiCode.slice(apiCode.indexOf('styles.ddSectionHeader'), apiCode.indexOf('styles.ddIngredientRow'));
+    expect(ingredientHeader).toMatch(/Add ingredients to grocery list/);
+    expect(ingredientHeader).toMatch(/cart-outline/);
+    expect(ingredientHeader).toMatch(/styles\.ddStepper/);
+  });
+});
+
+describe('RecipeDetail (API mode) keeps selection and controls in their approved locations', () => {
+  it('moves visible spice selection to Gather Ingredients and uses a static plus marker', () => {
+    expect(apiCode).not.toMatch(/accessibilityLabel=\{`Spice level/);
+    expect(apiCode).toMatch(/<Text style=\{styles\.ddPlus\}>\+<\/Text>/);
+    expect(raw).toMatch(/ddPlus: \{[^}]*fontSize:/);
+  });
+
+  it('keeps rating and serving controls compact while preserving touch targets', () => {
+    expect(raw).toMatch(/ddRateRow: \{[\s\S]*?minHeight: 48,[\s\S]*?paddingHorizontal: spacing\.md/);
+    expect(raw).toMatch(/ddRateSurface: \{[\s\S]*?top: 6,[\s\S]*?height: 36,[\s\S]*?borderRadius: radius\.md,[\s\S]*?backgroundColor: colors\.sageLight/);
+    expect(apiCode).toMatch(/<View\s+pointerEvents="none"[\s\S]*?style=\{styles\.ddRateSurface\}/);
+    expect(raw).toMatch(/ddRateRow: \{[\s\S]*?justifyContent: 'flex-start'/);
+    expect(raw).not.toMatch(/ddRateRow: \{[^}]*justifyContent: 'space-(?:between|around)'/);
+    expect(raw).toMatch(/ddStarRow: \{[^}]*gap: 4[^}]*marginLeft: 'auto'/);
+    expect(raw).not.toMatch(/ddStarRow: \{[^}]*justifyContent: 'space-(?:between|around)'/);
+    expect(raw).not.toMatch(/ddStarBtn: \{[^}]*flex: 1/);
+    expect(apiCode).toMatch(/\[1, 2, 3, 4, 5\]\.map/);
+    expect(apiCode).toMatch(/name=\{n <= myRating \? 'star' : 'star-outline'\}[\s\S]*?size=\{20\}/);
+    expect(raw).toMatch(/ddStarBtn: \{ width: 20, height: 48/);
+    expect(apiCode).toMatch(/style=\{styles\.ddStarBtn\}\s+hitSlop=\{4\}/);
+    expect(raw).toMatch(/ddStepperBtn: \{\s*width: 40,\s*height: 40/);
+    expect(apiCode).toMatch(/style=\{styles\.ddStepperBtn\}\s+hitSlop=\{2\}/);
+    expect(raw).toMatch(/ddShoppingButton: \{[\s\S]*?height: 40/);
+    expect(raw).toMatch(/ddShoppingButton: \{[\s\S]*?borderRadius: radius\.pill/);
+    expect(apiCode).toMatch(/style=\{styles\.ddShoppingButton\}\s+hitSlop=\{2\}/);
+    expect(raw).toMatch(/ddStepperBtn: \{[\s\S]*?borderRadius: radius\.pill/);
+    expect(raw).toMatch(/function formatRecipeDetailQuantity\(value\)/);
+    expect(raw).toMatch(/const tolerance = 0\.0001/);
+    expect(raw).toMatch(/const supportedDenominators = \[2, 3, 4, 5, 8, 10\]/);
+    expect(raw).toMatch(/closest\.difference > tolerance/);
   });
 });
 
@@ -356,22 +402,28 @@ describe('RecipeDetail (API mode) never fabricates backend-pending data', () => 
     expect(apiCode).not.toMatch(/CollectionDetail/);
   });
 
-  it('Nutrition Info card renders only exact authoritative per-serving values and honest null unavailability', () => {
+  it('Nutrition Info distinguishes sourced per-serving values from the approved calculated total view', () => {
     expect(apiCode).toMatch(/Nutrition Info/);
-    expect(apiCode).toMatch(/isn't available for this recipe yet/);
+    expect(code).toMatch(/isn't available for this recipe yet/);
     expect(raw).toMatch(/\['caloriesKcal', 'Calories', 'kcal'\]/);
     expect(raw).toMatch(/\['proteinGrams', 'Protein', 'g'\]/);
     expect(raw).toMatch(/\['carbohydrateGrams', 'Carbohydrate', 'g'\]/);
     expect(raw).toMatch(/\['fatGrams', 'Fat', 'g'\]/);
     expect(raw).toMatch(/\['sugarGrams', 'Sugar', 'g'\]/);
     expect(raw).toMatch(/\['fiberGrams', 'Fiber', 'g'\]/);
-    expect(apiCode).toMatch(/recipe\.nutrition === null/);
-    expect(apiCode).toMatch(/recipe\.nutrition\[field\]/);
-    expect(apiCode).toMatch(/accessibilityLabel="Nutrition information, per serving"/);
+    expect(code).toMatch(/parseRecipeNutrition\(recipe\.nutrition\)/);
+    expect(code).toMatch(/nutrition\[field\] \* multiplier/);
+    expect(apiCode).toMatch(/recipeNutritionPresentation\(recipe, selectedIngredients, spiceLevel, servings, nutritionView\)/);
+    expect(apiCode).toMatch(/accessibilityLabel=\{`Nutrition information,/);
     expect(apiCode).toMatch(/accessibilityState=\{\{ expanded: nutritionOpen \}\}/);
     const nutritionCard = apiCode.slice(apiCode.indexOf('style={styles.ddNutritionCard}'), apiCode.indexOf('style={styles.ddActionRow}'));
-    expect(nutritionCard).toMatch(/Per serving/);
-    expect(nutritionCard).not.toMatch(/scaleQuantity|estimateNutrition|estimateMacros|servings\s*[*/]|[*/]\s*servings/);
+    expect(nutritionCard).toMatch(/Per Serving/);
+    expect(nutritionCard).toMatch(/Total Recipe/);
+    expect(nutritionCard).toMatch(/accessibilityRole="radio"/);
+    expect(nutritionCard).not.toMatch(/scaleQuantity|estimateNutrition|estimateMacros/);
+    expect(code).toMatch(/selectedIngredients !== recipe\.ingredients \|\| spiceLevel !== defaultSpice/);
+    expect(code).toMatch(/values\[index\]\.toFixed\(1\)/);
+    expect(code).toMatch(/Number\.MAX_SAFE_INTEGER/);
   });
 });
 
@@ -415,7 +467,10 @@ describe('RecipeDetail (API mode) keeps cooking instructions in Cook Mode', () =
   it('uses only present timing fields and preserves fetched ingredient rows', () => {
     expect(apiCode).toMatch(/const hasPrep = recipe\.prepTimeMinutes != null/);
     expect(apiCode).toMatch(/const hasCook = recipe\.cookTimeMinutes != null/);
-    expect(apiCode).toMatch(/timeParts\.join\(' · '\)/);
+    expect(raw).toContain('hasPrep ? `Prep ${formatMinutes(recipe.prepTimeMinutes)}` : null');
+    expect(raw).toContain('hasCook ? `Cook ${formatMinutes(recipe.cookTimeMinutes)}` : null');
+    expect(apiCode).not.toMatch(/<Text style=\{styles\.ddSubStat\}>\{timeParts\.join/);
+    expect(apiCode).toMatch(/label: estimatedTime \? 'ESTIMATED' : servings > baseServings \|\| !defaultTimeComposition \? 'Base time' : 'Time'/);
     expect(code).toMatch(/String\(entry\.ingredient\.id\)\.trim\(\) \|\| null/);
     expect(apiCode).toMatch(/ingredientRows\.map\(\(row, i\) =>/);
   });
@@ -439,7 +494,7 @@ describe('RecipeDetail (API mode) keeps the approved category/region badge exten
 describe('RecipeDetail (API mode) keeps real Favorites / Shopping List / CookMode / swap routing', () => {
   it('uses the real shared FavoritesProvider heart, not a second local favorites state', () => {
     expect(raw).toMatch(/import FavoriteHeart from '\.\.\/components\/FavoriteHeart'/);
-    expect(apiCode).toMatch(/<FavoriteHeart recipe=\{recipe\}/);
+    expect(apiCode).toMatch(/<FavoriteHeart[\s\S]*?recipe=\{recipe\}/);
     expect(apiCode).not.toMatch(/useSavedRecipes|SavedRecipesContext/);
   });
 

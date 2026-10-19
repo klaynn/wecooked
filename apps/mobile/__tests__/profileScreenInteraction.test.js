@@ -52,10 +52,12 @@ it('shows authenticated identity and real counts, and opens existing destination
   expect(view.getByLabelText('Recipes saved: 2')).toBeOnTheScreen();
   expect(view.getByLabelText('Collections: 1')).toBeOnTheScreen();
   expect(view.getByLabelText('Cooked: 3. Open cooking history')).toBeOnTheScreen();
-  fireEvent.press(view.getByLabelText('Open saved recipes and collections'));
+  expect(view.queryByLabelText('Open saved recipes and collections')).toBeNull();
+  expect(view.queryByText('Saved recipes')).toBeNull();
+  fireEvent.press(view.getByLabelText('Edit profile photo'));
   fireEvent.press(view.getByLabelText('Open cooking history'));
   fireEvent.press(view.getByLabelText('Edit profile and preferences'));
-  expect(navigation.navigate.mock.calls).toEqual([['Saved'], ['CookingHistory'], ['AccountDetails']]);
+  expect(navigation.navigate.mock.calls).toEqual([['AccountDetails'], ['CookingHistory'], ['AccountDetails']]);
 });
 
 it('replaces identity and statistics on account change', () => {

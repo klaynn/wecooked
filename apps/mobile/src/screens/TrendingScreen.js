@@ -12,6 +12,8 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { listRecipes } from '../api/recipeService';
 import { getRecipeErrorMessage } from '../api/recipeErrors';
+import { difficultyLabel } from '../api/recipeOptions';
+import { recipeTimeLabel } from '../utils/recipe';
 import FavoriteHeart from '../components/FavoriteHeart';
 import RecipeImage from '../components/RecipeImage';
 import TopBar from '../components/TopBar';
@@ -156,7 +158,7 @@ export default function TrendingScreen({ navigation }) {
     initialRecipe: recipe,
   });
 
-  const renderRecipe = ({ item }) => (
+  const renderRecipe = ({ item, index }) => (
     <View style={styles.card}>
       <Pressable
         style={styles.cardMain}
@@ -164,12 +166,15 @@ export default function TrendingScreen({ navigation }) {
         accessibilityRole="button"
         accessibilityLabel={`Open ${item.title}`}
       >
+        <Text style={styles.rank}>{index + 1}</Text>
         <RecipeImage source={item.imageUrl} style={styles.image} />
         <View style={styles.copy}>
           <Text style={styles.title} numberOfLines={2}>{item.title}</Text>
-          <Text style={styles.rating}>
-            {`★ ${item.ratingSummary.averageRating.toFixed(1)} · ${item.ratingSummary.ratingCount} rating${item.ratingSummary.ratingCount === 1 ? '' : 's'}`}
-          </Text>
+          <Text style={styles.meta}>{[recipeTimeLabel(item), difficultyLabel(item.difficulty)].filter(Boolean).join(' · ')}</Text>
+        </View>
+        <View style={styles.ratingPill} accessibilityLabel={`${item.ratingSummary.averageRating.toFixed(1)} out of 5, ${item.ratingSummary.ratingCount} ratings`}>
+          <Ionicons name="star" size={11} color={colors.stone} />
+          <Text style={styles.rating}>{item.ratingSummary.averageRating.toFixed(1)}</Text>
         </View>
       </Pressable>
       <FavoriteHeart recipe={item} size={17} variant="plain" style={styles.heart} />
@@ -212,6 +217,7 @@ export default function TrendingScreen({ navigation }) {
         keyExtractor={(item) => item.id}
         renderItem={renderRecipe}
         contentContainerStyle={styles.list}
+        ListHeaderComponent={pagination ? <Text style={styles.subtitle}>{pagination.total} recipes, ranked by rating and reviews.</Text> : null}
         ListEmptyComponent={empty}
         ListFooterComponent={footer}
         onEndReached={loadMore}
@@ -225,13 +231,17 @@ export default function TrendingScreen({ navigation }) {
 function makeStyles(colors) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.cream },
-    list: { flexGrow: 1, padding: spacing.xl, gap: spacing.md, paddingBottom: spacing.xxxl },
-    card: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: colors.hairline, borderRadius: radius.lg, backgroundColor: colors.paper, padding: spacing.sm },
+    list: { flexGrow: 1, padding: spacing.lg, gap: spacing.sm, paddingBottom: spacing.xxxl },
+    subtitle: { fontFamily: typography.body.fontFamily, fontSize: typography.sizes.sm, color: colors.inkSoft, marginBottom: spacing.sm },
+    card: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderWidth: 1, borderColor: colors.hairline, borderRadius: radius.lg, backgroundColor: colors.paper, padding: spacing.md },
     cardMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-    image: { width: 72, height: 72, borderRadius: radius.md, backgroundColor: colors.creamDeep },
+    rank: { width: 20, fontFamily: typography.display.fontFamily, fontSize: 15, color: colors.inkFaint, textAlign: 'center' },
+    image: { width: 62, height: 62, borderRadius: radius.md, backgroundColor: colors.creamDeep },
     copy: { flex: 1 },
     title: { fontFamily: typography.body.semibold, fontSize: typography.sizes.base, color: colors.ink },
-    rating: { marginTop: spacing.xs, fontFamily: typography.body.medium, fontSize: typography.sizes.sm, color: colors.inkSoft },
+    meta: { fontFamily: typography.body.fontFamily, fontSize: 11.5, color: colors.inkSoft, marginTop: 3 },
+    ratingPill: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 8, paddingVertical: 4, borderRadius: radius.pill, backgroundColor: colors.sagePale },
+    rating: { fontFamily: typography.body.semibold, fontSize: 11.5, color: colors.sageDeep },
     heart: { marginLeft: spacing.sm },
     state: { flex: 1, minHeight: 280, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
     message: { fontFamily: typography.body.fontFamily, fontSize: typography.sizes.sm, color: colors.inkSoft, textAlign: 'center' },

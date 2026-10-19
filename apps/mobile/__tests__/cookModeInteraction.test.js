@@ -11,7 +11,7 @@ let mockAuth;
 jest.mock('react-native', () => {
   const React = require('react');
   const host = (name) => React.forwardRef(({ children, ...props }, ref) =>
-    React.createElement(name, { ...props, ref }, children));
+    React.createElement(name, { ...(name === 'Pressable' ? { accessible: true } : {}), ...props, ref }, children));
   return {
     AccessibilityInfo: { announceForAccessibility: jest.fn() },
     Alert: { alert: jest.fn() },
@@ -35,6 +35,7 @@ jest.mock('react-native', () => {
 });
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+jest.mock('react-native-svg', () => ({ __esModule: true, default: 'Svg', Circle: 'Circle' }));
 jest.mock('@react-navigation/native', () => ({
   usePreventRemove: jest.fn((enabled, callback) => {
     mockPreventRemoveState = { enabled, callback };
@@ -48,11 +49,12 @@ jest.mock('../src/theme/ThemeContext', () => ({
     colors: {
       cream: '#fff', creamDeep: '#eee', ink: '#111', inkSoft: '#333', inkFaint: '#666',
       hairline: '#ccc', onAccent: '#fff', sagePale: '#efe', sageDeep: '#353',
-      stone: '#a70', error: '#900',
+      stone: '#a70', error: '#900', paper: '#fff', favorite: '#b53', success: '#353',
     },
   }),
 }));
 jest.mock('../src/components/RecipeImage', () => 'RecipeImage');
+jest.mock('../src/api/recipeService', () => ({ getRecipeTimeEstimate: jest.fn() }));
 jest.mock('../src/context/CookHistoryContext', () => ({
   useCookHistory: () => ({ recordCompletion: mockRecordCompletion }),
 }));
@@ -67,6 +69,7 @@ const { AccessibilityInfo, Alert, AppState } = require('react-native');
 const { notify } = require('../src/utils/alert');
 const mockRecordCompletion = jest.fn();
 const CookModeScreen = require('../src/screens/CookModeScreen').default;
+const { getRecipeTimeEstimate } = require('../src/api/recipeService');
 
 const BASE_TIME = new Date('2026-10-07T00:00:00.000Z');
 
@@ -160,6 +163,7 @@ function enterFinalStep(view) {
 }
 
 beforeEach(() => {
+  getRecipeTimeEstimate.mockRejectedValue(Object.assign(new Error('Disabled'), { code: 'SERVING_TIME_ESTIMATES_DISABLED' }));
   jest.useFakeTimers();
   jest.setSystemTime(BASE_TIME);
   jest.clearAllMocks();
@@ -176,6 +180,47 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+const savedTimeRecipe = () => ({ ...recipe(), id: '507f1f77bcf86cd799439099', updatedAt: '2026-10-17T00:00:00.000Z',
+  servings: 4, prepTimeMinutes: 15, cookTimeMinutes: 40 });
+const savedTimeEstimate = (overrides = {}) => ({ schemaVersion: 1, policyVersion: 'serving-time-v1', recipeId: savedTimeRecipe().id,
+  recipeUpdatedAt: savedTimeRecipe().updatedAt, baseServings: 4, selectedServings: 8, source: 'heuristic_v1', isEstimated: true, reason: null,
+  prepTimeMinutes: 25, cookTimeMinutes: 40, totalTimeMinutes: 65, capacityCaveat: 'Equipment capacity applies.', ...overrides });
+
+it('displays the same saved-recipe estimate as Details while authored step timers stay exact', async () => {
+  getRecipeTimeEstimate.mockResolvedValue(savedTimeEstimate());
+  const saved = { ...savedTimeRecipe(), cooking: { schemaVersion: 1, defaultSpiceLevel: null, spiceAlternatives: [],
+    stepTimers: [{ stepOrder: 1, servings: 8, spiceLevel: null, durationSeconds: 90 }] } };
+  const view = renderCookMode({ recipeSource: 'api', recipe: saved, servings: 8 });
+  await act(async () => {});
+  expect(view.getByText('ESTIMATED: 1 hr 5 min for 8 servings')).toBeTruthy();
+  expect(getRecipeTimeEstimate).toHaveBeenCalledWith(saved.id, { servings: 8, expectedUpdatedAt: saved.updatedAt, baseServings: 4 });
+  fireEvent.press(view.getByText('Start cooking'));
+  fireEvent.press(view.getByLabelText('Start step timer for 01:30'));
+  expect(view.getByText('01:30')).toBeTruthy(); expect(mockRecordCompletion).not.toHaveBeenCalled();
+});
+
+it('withholds estimates for a nondefault spice list and ignores a delayed default-list result', async () => {
+  let resolve; getRecipeTimeEstimate.mockReturnValue(new Promise((done) => { resolve = done; }));
+  const saved = { ...savedTimeRecipe(), ingredients: [], cooking: { schemaVersion: 1, defaultSpiceLevel: 'mild', stepTimers: [],
+    spiceAlternatives: [{ spiceLevel: 'hot', ingredients: [{ ingredient: { id: 'i2', name: 'Chili' }, quantity: 2, unit: 'piece' }] }] } };
+  const view = renderCookMode({ recipeSource: 'api', recipe: saved, servings: 8 });
+  fireEvent.press(view.getByLabelText('Spice level hot'));
+  await act(async () => resolve(savedTimeEstimate()));
+  expect(view.queryByText(/ESTIMATED:/)).toBeNull();
+  expect(view.getByText('Time for the modified ingredients is unavailable. Base time describes the default recipe.')).toBeTruthy();
+  expect(view.getByText('4 piece')).toBeTruthy();
+  expect(getRecipeTimeEstimate).toHaveBeenCalledTimes(1);
+});
+
+it('discards a delayed estimate after a recipe revision replaces the cooking session', async () => {
+  let resolve; getRecipeTimeEstimate.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+  const saved = savedTimeRecipe(); const view = renderCookMode({ recipeSource: 'api', recipe: saved, servings: 8 });
+  const revised = { ...saved, updatedAt: '2026-10-17T01:00:00.000Z', servings: 8, cookTimeMinutes: 50 };
+  view.rerender(<CookModeScreen navigation={view.navigation} route={{ params: { recipeSource: 'api', recipe: revised, servings: 8 } }} />);
+  await act(async () => resolve(savedTimeEstimate()));
+  expect(view.queryByText(/ESTIMATED:/)).toBeNull(); expect(view.getByText('Base time: 1 hr 5 min')).toBeTruthy();
+});
+
 it('shows only the exact authored step/servings/spice preset and retains manual fallback', () => {
   const profiled = {
     ...recipe(),
@@ -189,6 +234,13 @@ it('shows only the exact authored step/servings/spice preset and retains manual 
     ] },
   };
   const view = renderCookMode({ recipeSource: 'api', recipe: profiled, servings: 5, spiceLevel: 'hot', ingredients: [] });
+  expect(view.getByText('Chili')).toBeTruthy();
+  expect(view.queryByText('Chicken')).toBeNull();
+  expect(view.getByLabelText('Spice level hot').props.accessibilityState.selected).toBe(true);
+  fireEvent.press(view.getByLabelText('Spice level mild'));
+  expect(view.getByText('Chicken')).toBeTruthy();
+  expect(view.queryByText('Chili')).toBeNull();
+  fireEvent.press(view.getByLabelText('Spice level hot'));
   expect(view.getByText('Chili')).toBeTruthy();
   expect(view.queryByText('Chicken')).toBeNull();
   fireEvent.press(view.getByText('Start cooking'));
@@ -225,7 +277,113 @@ it('rejects a spice selection absent from the fetched profile without substituti
   expect(view.queryByLabelText('Start timer')).toBeNull();
 });
 
-it.each(['route', 'relogin', 'account', 'logout'])('discards timer state and suppresses delayed Finish feedback after %s changes', async (change) => {
+it('offers only authored flame choices and invalidates checked usages when the complete list changes', () => {
+  const profiled = {
+    ...recipe(),
+    ingredients: [{ ingredient: { id: 'chicken', name: 'Chicken' }, quantity: 1, unit: 'kg' }],
+    cooking: { schemaVersion: 1, defaultSpiceLevel: 'mild', spiceAlternatives: [
+      { spiceLevel: 'extra_hot', ingredients: [
+        { ingredient: { id: 'chili', name: 'Chili' }, quantity: 2, unit: 'piece', note: 'chopped' },
+        { ingredient: { id: 'chili', name: 'Chili' }, quantity: null, unit: 'toTaste', optional: true },
+      ] },
+    ], stepTimers: [] },
+  };
+  const view = renderCookMode({ recipeSource: 'api', recipe: profiled, servings: 3 });
+  expect(view.queryByLabelText('Spice level medium')).toBeNull();
+  expect(view.queryByLabelText('Spice level hot')).toBeNull();
+  expect(view.queryByLabelText('Spice level none')).toBeNull();
+  expect(view.getByText('Just a gentle background warmth.')).toBeOnTheScreen();
+  expect(view.getByText('1.5 kg')).toBeOnTheScreen();
+  fireEvent.press(view.getByRole('checkbox'));
+  expect(view.getByRole('checkbox').props.accessibilityState.checked).toBe(true);
+
+  fireEvent.press(view.getByLabelText('Spice level extra hot'));
+  expect(view.getByLabelText('Spice level extra hot').props.accessibilityState.selected).toBe(true);
+  expect(view.queryByText('Chicken')).toBeNull();
+  expect(view.getByText('Chili (chopped)')).toBeOnTheScreen();
+  expect(view.getByText('Chili · optional')).toBeOnTheScreen();
+  expect(view.getByText('3 piece')).toBeOnTheScreen();
+  expect(view.getByText('To taste')).toBeOnTheScreen();
+  const usages = view.getAllByRole('checkbox');
+  expect(usages).toHaveLength(2);
+  expect(usages.every((row) => !row.props.accessibilityState.checked)).toBe(true);
+  fireEvent.press(usages[0]);
+  expect(view.getAllByRole('checkbox')[1].props.accessibilityState.checked).toBe(false);
+  fireEvent.press(view.getByText('Check all'));
+  expect(view.getAllByRole('checkbox').every((row) => row.props.accessibilityState.checked)).toBe(true);
+
+  fireEvent.press(view.getByLabelText('Spice level mild'));
+  expect(view.getByRole('checkbox').props.accessibilityState.checked).toBe(false);
+  expect(view.getByText('Chicken')).toBeOnTheScreen();
+  expect(view.queryByText('Chili (chopped)')).toBeNull();
+});
+
+it('supports an authored none level without adding choices to recipes without a spice profile', () => {
+  const view = renderCookMode({ recipeSource: 'api', recipe: { ...recipe(),
+    cooking: { schemaVersion: 1, defaultSpiceLevel: 'none', spiceAlternatives: [], stepTimers: [] },
+  } });
+  expect(view.getByLabelText('Spice level none').props.accessibilityState.selected).toBe(true);
+  expect(view.getAllByRole('button', { name: /^Spice level / })).toHaveLength(1);
+  view.rerender(<CookModeScreen navigation={view.navigation} route={{ params: { recipe: { ...recipe(), id: 'recipe-2' } } }} />);
+  expect(view.queryByText('Spice level')).toBeNull();
+});
+
+it('keeps one absolute countdown through immersive view, pause/resume, foreground completion and reset', () => {
+  const view = renderCookMode();
+  fireEvent.press(view.getByText('Start cooking'));
+  startTimer(view);
+  fireEvent.press(view.getByLabelText('Expand cook timer'));
+  expect(view.getByText('RUNNING')).toBeOnTheScreen();
+  expect(view.getByText('Brown the chicken.')).toBeOnTheScreen();
+  const progress = () => Number(view.getByTestId('cook-timer-progress', { includeHiddenElements: true }).props.strokeDasharray.split(' ')[0]);
+  expect(progress()).toBeCloseTo(2 * Math.PI * 100);
+  act(() => jest.advanceTimersByTime(2500));
+  expect(progress()).toBeCloseTo(0.75 * 2 * Math.PI * 100);
+  fireEvent.press(view.getByLabelText('Pause timer'));
+  const pausedProgress = progress();
+  act(() => jest.advanceTimersByTime(5000));
+  expect(progress()).toBe(pausedProgress);
+  expect(view.getByText('PAUSED')).toBeOnTheScreen();
+  fireEvent.press(view.getByLabelText('Show cooking step'));
+  expect(view.getByText('00:08')).toBeOnTheScreen();
+  fireEvent.press(view.getByLabelText('Expand cook timer'));
+  expect(progress()).toBe(pausedProgress);
+  fireEvent.press(view.getByLabelText('Resume timer'));
+  expect(view.attemptRemoval(removalAction())).toBe(true);
+  act(() => latestDiscardActions()[0].onPress());
+  jest.clearAllTimers();
+  act(() => {
+    jest.setSystemTime(new Date(BASE_TIME.getTime() + 16000));
+    mockAppStateListener('active');
+    mockAppStateListener('active');
+  });
+  expect(view.getByText('DONE')).toBeOnTheScreen();
+  expect(progress()).toBe(0);
+  expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledTimes(1);
+  expect(mockRecordCompletion).not.toHaveBeenCalled();
+  expect(view.getByText('Step 1')).toBeOnTheScreen();
+  fireEvent.press(view.getByLabelText('Reset timer'));
+  expect(progress()).toBe(0);
+  expect(view.getByText('READY')).toBeOnTheScreen();
+  expect(view.getByLabelText('Seconds').props.value).toBe('');
+  expect(view.getByLabelText('Start timer')).toBeOnTheScreen();
+});
+
+it('opens the circular view from the step photo without starting or fabricating a timer', () => {
+  const view = renderCookMode();
+  fireEvent.press(view.getByText('Start cooking'));
+  fireEvent.press(view.getByLabelText('Open immersive timer'));
+  expect(view.getByText('READY')).toBeOnTheScreen();
+  expect(view.queryByLabelText('Pause timer')).toBeNull();
+  expect(mockPreventRemoveState.enabled).toBe(false);
+  startTimer(view, { seconds: '5' });
+  fireEvent.press(view.getByLabelText('Back to cooking step'));
+  expect(view.getByText('00:05')).toBeOnTheScreen();
+  expect(view.getByText('Brown the chicken.')).toBeOnTheScreen();
+  expect(mockPreventRemoveState.enabled).toBe(true);
+});
+
+it.each(['route', 'revision', 'relogin', 'account', 'logout'])('discards timer state and suppresses delayed Finish feedback after %s changes', async (change) => {
   let resolveCompletion;
   mockRecordCompletion.mockReturnValue(new Promise((resolve) => { resolveCompletion = resolve; }));
   const params = { recipeSource: 'api', recipe: recipe(), servings: 2 };
@@ -234,6 +392,7 @@ it.each(['route', 'relogin', 'account', 'logout'])('discards timer state and sup
   enterFinalStep(view);
   fireEvent.press(view.getByText('Finish Cooking'));
   if (change === 'route') params.recipe = { ...recipe(), id: 'recipe-2', title: 'New recipe' };
+  if (change === 'revision') params.recipe = { ...recipe(), updatedAt: '2026-10-17T01:00:00Z' };
   if (change === 'relogin') mockAuth = { ...mockAuth,
     sessionIdentity: { ownerId: 'user-a', generation: 2, localSessionRevision: 2 } };
   if (change === 'account') mockAuth = { status: 'authenticated', user: { id: 'user-b' },

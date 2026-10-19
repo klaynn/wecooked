@@ -121,6 +121,35 @@ it('shows only recipe ingredients, deduplicates canonical IDs and disables missi
   expect(view.goBack).toHaveBeenCalledTimes(1);
 });
 
+it('opens the selected ingredient substitution with its paired catalog context', async () => {
+  const substitution = {
+    id: 'cccccccccccccccccccccccc',
+    source: A,
+    substitute: { id: 'dddddddddddddddddddddddd', name: 'Rice Vinegar' },
+    contexts: ['cooking'],
+    notes: 'A milder option for dressings.',
+  };
+  getSubstitutesFor.mockResolvedValue({ substitutes: [substitution] });
+  const view = renderRecipeStudio([A]);
+
+  fireEvent.press(view.getByLabelText('Apple'));
+  const card = await view.findByLabelText(
+    'Show Rice Vinegar substitution details. Context: cooking'
+  );
+  expect(card.props.accessibilityState.expanded).toBe(false);
+  fireEvent.press(card);
+  expect(view.getByLabelText('Hide Rice Vinegar substitution details. Context: cooking').props.accessibilityState.expanded).toBe(true);
+  expect(view.getByText('A milder option for dressings.')).toBeOnTheScreen();
+  expect(view.getByText('Catalog context: cooking')).toBeOnTheScreen();
+  expect(view.queryByText(/\d+\s*:\s*\d+/)).toBeNull();
+  fireEvent.press(view.getByLabelText('Open Rice Vinegar substitution guidance'));
+
+  expect(view.navigate).toHaveBeenCalledWith('SwapDetail', {
+    sourceIngredient: A,
+    substitution,
+  });
+});
+
 it('keeps an empty or invalid recipe context isolated until Browse All', async () => {
   const view = renderRecipeStudio([]);
   expect(view.getByText('No ingredients listed for this recipe.')).toBeOnTheScreen();
@@ -134,23 +163,32 @@ it('keeps an empty or invalid recipe context isolated until Browse All', async (
   expect(searchIngredientsStrict).toHaveBeenCalledTimes(1);
 });
 
-it('loads later catalog pages, deduplicates IDs and keeps rows on retry', async () => {
+it('navigates catalog pages with server boundaries, deduplicates IDs and retries failures', async () => {
   const second = deferred();
   searchIngredientsStrict.mockResolvedValueOnce({ ingredients: [A], pagination: page(1) })
     .mockReturnValueOnce(second.promise)
-    .mockResolvedValueOnce({ ingredients: [A, B], pagination: page(2) });
+    .mockResolvedValueOnce({ ingredients: [A, B], pagination: page(2) })
+    .mockResolvedValueOnce({ ingredients: [A], pagination: page(1) });
   const view = renderStudio();
   await runTimers(0);
   expect(view.getByLabelText('Apple')).toBeOnTheScreen();
-  fireEvent.press(view.getByLabelText('Load more ingredients'));
-  fireEvent.press(view.getByLabelText('Load more ingredients'));
+  expect(view.getByLabelText('Page 1 of 2')).toBeOnTheScreen();
+  expect(view.getByLabelText('Previous ingredient page').props.accessibilityState.disabled).toBe(true);
+  fireEvent.press(view.getByLabelText('Next ingredient page'));
+  fireEvent.press(view.getByLabelText('Next ingredient page'));
   expect(searchIngredientsStrict).toHaveBeenCalledTimes(2);
   await settle(second, 'reject', new Error('page failed'));
   expect(view.getByLabelText('Apple')).toBeOnTheScreen();
+  expect(view.getByLabelText('Page 1 of 2')).toBeOnTheScreen();
   fireEvent.press(view.getByLabelText('Retry ingredient page'));
-  await waitFor(() => expect(view.getByLabelText('Banana')).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByLabelText('Page 2 of 2')).toBeOnTheScreen());
+  expect(view.getByLabelText('Banana')).toBeOnTheScreen();
+  expect(searchIngredientsStrict).toHaveBeenLastCalledWith({ search: undefined, limit: 20, page: 2 });
+  expect(view.getByLabelText('Next ingredient page').props.accessibilityState.disabled).toBe(true);
   expect(view.getAllByLabelText('Apple')).toHaveLength(1);
-  expect(view.queryByLabelText('Load more ingredients')).toBeNull();
+  fireEvent.press(view.getByLabelText('Previous ingredient page'));
+  await waitFor(() => expect(view.getByLabelText('Page 1 of 2')).toBeOnTheScreen());
+  expect(searchIngredientsStrict).toHaveBeenLastCalledWith({ search: undefined, limit: 20, page: 1 });
 });
 
 it('drops an old page when the query changes', async () => {
@@ -160,7 +198,7 @@ it('drops an old page when the query changes', async () => {
     .mockResolvedValueOnce({ ingredients: [B], pagination: page(1, 1) });
   const view = renderStudio();
   await runTimers(0);
-  fireEvent.press(view.getByLabelText('Load more ingredients'));
+  fireEvent.press(view.getByLabelText('Next ingredient page'));
   fireEvent.changeText(view.getByLabelText('Search ingredient catalog'), 'banana');
   await runTimers();
   await settle(oldPage, 'resolve', { ingredients: [A], pagination: page(2) });
@@ -175,7 +213,7 @@ it('drops a later page after an account switch', async () => {
     .mockResolvedValue({ ingredients: [], pagination: page(1, 0) });
   const view = renderStudio();
   await runTimers(0);
-  fireEvent.press(view.getByLabelText('Load more ingredients'));
+  fireEvent.press(view.getByLabelText('Next ingredient page'));
   mockAuth = { status: 'authenticated', user: { id: 'user-b' } };
   view.rerender(<IngredientStudioScreen navigation={{ navigate: view.navigate, goBack: jest.fn() }} route={{ name: 'Swaps' }} />);
   await act(async () => {});

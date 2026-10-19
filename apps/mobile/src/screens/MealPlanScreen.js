@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -99,7 +99,6 @@ function MealPlanDragHandle({
       testID={`meal-plan-drag-${entry.id}`}
     >
       <Ionicons name="reorder-three-outline" size={20} color={colors.sageDeep} />
-      <Text style={styles.dragText}>Drag</Text>
     </Pressable>
   );
 }
@@ -290,6 +289,23 @@ export default function MealPlanScreen({ navigation, route }) {
     moveAttemptRef.current += 1;
     setMoveError(null);
     setMoveEntry(null);
+  };
+
+  const openDayMove = (day) => {
+    const dayEntries = entries.filter((entry) => entry.dateKey === day.dateKey);
+    if (dayEntries.length === 1) {
+      openMove(dayEntries[0]);
+      return;
+    }
+    if (dayEntries.length > 1) {
+      Alert.alert(`Move a meal from ${day.label}`, 'Choose a planned meal to move.', [
+        ...dayEntries.map((entry) => ({
+          text: entry.isAvailable ? entry.recipe.title : `Unavailable meal (${formatDayDate(entry.dateKey)})`,
+          onPress: () => openMove(entry),
+        })),
+        { text: 'Cancel', style: 'cancel' },
+      ]);
+    }
   };
 
   const operationStillOwned = (operation) => (
@@ -658,10 +674,10 @@ export default function MealPlanScreen({ navigation, route }) {
         ) : null}
       </View>
 
-      <View style={styles.weekNav}>
-        <Pressable style={styles.weekButton} disabled={dragActive} onPress={() => setWeekAnchor((date) => shiftWeek(date, -1))} accessibilityLabel="Previous week" accessibilityState={{ disabled: dragActive }}><Ionicons name="chevron-back" size={18} color={colors.sageDeep} /></Pressable>
+      <View style={styles.weekNav} accessibilityLabel="Choose meal plan week">
+        <Pressable style={styles.weekButton} hitSlop={8} disabled={dragActive} onPress={() => setWeekAnchor((date) => shiftWeek(date, -1))} accessibilityRole="button" accessibilityLabel="Previous week" accessibilityState={{ disabled: dragActive }}><Ionicons name="chevron-back" size={16} color={colors.ink} /></Pressable>
         <Text style={styles.weekLabel}>{formatWeekRange(days)}</Text>
-        <Pressable style={styles.weekButton} disabled={dragActive} onPress={() => setWeekAnchor((date) => shiftWeek(date, 1))} accessibilityLabel="Next week" accessibilityState={{ disabled: dragActive }}><Ionicons name="chevron-forward" size={18} color={colors.sageDeep} /></Pressable>
+        <Pressable style={styles.weekButton} hitSlop={8} disabled={dragActive} onPress={() => setWeekAnchor((date) => shiftWeek(date, 1))} accessibilityRole="button" accessibilityLabel="Next week" accessibilityState={{ disabled: dragActive }}><Ionicons name="chevron-forward" size={16} color={colors.ink} /></Pressable>
       </View>
 
       {plannedCount > 1 ? <Text style={styles.dragHint}>Drag a meal's handle onto another day to move it.</Text> : null}
@@ -680,7 +696,9 @@ export default function MealPlanScreen({ navigation, route }) {
         onLayout={captureScrollFrame}
         onScroll={(event) => { scrollOffsetRef.current = event.nativeEvent.contentOffset.y; }}
       >
-        {days.map((day) => (
+        {days.map((day) => {
+          const dayEntries = grouped[day.dateKey] || [];
+          return (
           <View
             key={day.dateKey}
             style={[
@@ -692,22 +710,25 @@ export default function MealPlanScreen({ navigation, route }) {
             onLayout={(event) => { dayLayoutsRef.current[day.dateKey] = event.nativeEvent.layout; }}
           >
             <View style={styles.dayHead}>
-              <View><Text style={styles.dayName}>{day.label}</Text><Text style={styles.dayDate}>{formatDayDate(day.date)}</Text></View>
-              <Pressable style={styles.addBtn} hitSlop={6} onPress={() => setPickDay(day)} disabled={status !== 'ready' || mealPlanControlsDisabled} accessibilityRole="button" accessibilityLabel={`Add recipe to ${day.label}`} accessibilityState={{ disabled: status !== 'ready' || mealPlanControlsDisabled }}><Ionicons name="add" size={16} color={colors.sageDeep} /></Pressable>
+              <View style={styles.dayHeadLeft}>
+                <Text style={styles.dayName}>{day.label}</Text>
+                <Text style={styles.dayDate}>{formatDayDate(day.date)}</Text>
+              </View>
+              <View testID={`meal-plan-day-actions-${day.dateKey}`} style={styles.dayHeadActions}>
+                {dayEntries.length > 0 ? (
+                  <Pressable style={styles.dayMove} hitSlop={6} onPress={() => openDayMove(day)} disabled={mealPlanControlsDisabled} accessibilityRole="button" accessibilityLabel={`Move meals planned for ${day.label}`} accessibilityState={{ disabled: mealPlanControlsDisabled }}>
+                    <Ionicons name="calendar-outline" size={13} color={colors.sageDeep} />
+                    <Text style={styles.dayMoveText}>Move</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable style={styles.addBtn} hitSlop={6} onPress={() => setPickDay(day)} disabled={status !== 'ready' || mealPlanControlsDisabled} accessibilityRole="button" accessibilityLabel={`Add recipe to ${day.label}`} accessibilityState={{ disabled: status !== 'ready' || mealPlanControlsDisabled }}><Ionicons name="add" size={16} color={colors.sageDeep} /></Pressable>
+              </View>
             </View>
-            {grouped[day.dateKey].length === 0 ? (
+            {dayEntries.length === 0 ? (
               <Pressable style={styles.emptyDay} onPress={() => setPickDay(day)} disabled={status !== 'ready' || mealPlanControlsDisabled}><Text style={styles.emptyText}>Tap + to plan a meal</Text></Pressable>
-            ) : grouped[day.dateKey].map((entry) => (
+            ) : dayEntries.map((entry) => (
               <View key={entry.id} style={[styles.mealRow, dragState?.entry.id === entry.id ? styles.dragSource : null, route?.params?.entryId === entry.id ? styles.highlight : null]}>
                 <View style={styles.mealTop}>
-                  {entry.isAvailable ? (
-                    <Pressable style={styles.mealMain} onPress={() => navigation.navigate('RecipeDetail', { recipeSource: 'api', recipeId: entry.recipeId, initialRecipe: entry.recipe })} accessibilityRole="button" accessibilityLabel={`Open ${entry.recipe.title}`}>
-                      <RecipeImage source={entry.recipe.imageUrl} style={styles.thumb} />
-                      <View style={{ flex: 1 }}><Text style={styles.mealTitle}>{entry.recipe.title}</Text><Text style={styles.mealMeta}>{formatMinutes((entry.recipe.prepTimeMinutes || 0) + (entry.recipe.cookTimeMinutes || 0))} · {difficultyLabel(entry.recipe.difficulty)}</Text></View>
-                    </Pressable>
-                  ) : (
-                    <View style={styles.mealMain}><View style={styles.unavailableIcon}><Ionicons name="restaurant-outline" size={20} color={colors.inkFaint} /></View><View style={{ flex: 1 }}><Text style={styles.mealTitle}>Recipe unavailable</Text><Text style={styles.mealMeta}>This planned entry can still be moved or removed.</Text></View></View>
-                  )}
                   <MealPlanDragHandle
                     colors={colors}
                     disabled={status !== 'ready' || (mealPlanControlsDisabled && !(dragState?.phase === 'dragging' && dragState.entry.id === entry.id))}
@@ -719,18 +740,14 @@ export default function MealPlanScreen({ navigation, route }) {
                     onDragTerminate={cancelDrag}
                     styles={styles}
                   />
-                  <Pressable
-                    hitSlop={8}
-                    onPress={() => openMove(entry)}
-                    style={styles.move}
-                    disabled={mealPlanControlsDisabled}
-                    accessibilityRole="button"
-                    accessibilityLabel={entry.isAvailable ? `Move ${entry.recipe.title}` : `Move unavailable recipe planned for ${formatDayDate(day.date)}`}
-                    accessibilityState={{ disabled: mealPlanControlsDisabled }}
-                  >
-                    <Ionicons name="calendar-outline" size={16} color={colors.sageDeep} />
-                    <Text style={styles.moveText}>Move</Text>
-                  </Pressable>
+                  {entry.isAvailable ? (
+                    <Pressable style={styles.mealMain} onPress={() => navigation.navigate('RecipeDetail', { recipeSource: 'api', recipeId: entry.recipeId, initialRecipe: entry.recipe })} accessibilityRole="button" accessibilityLabel={`Open ${entry.recipe.title}`}>
+                      <RecipeImage source={entry.recipe.imageUrl} style={styles.thumb} />
+                      <View style={styles.mealCopy}><Text style={styles.mealTitle}>{entry.recipe.title}</Text><Text style={styles.mealMeta}>{formatMinutes((entry.recipe.prepTimeMinutes || 0) + (entry.recipe.cookTimeMinutes || 0))} · {difficultyLabel(entry.recipe.difficulty)}</Text></View>
+                    </Pressable>
+                  ) : (
+                    <View style={styles.mealMain}><View style={styles.unavailableIcon}><Ionicons name="restaurant-outline" size={20} color={colors.inkFaint} /></View><View style={styles.mealCopy}><Text style={styles.mealTitle}>Recipe unavailable</Text><Text style={styles.mealMeta}>This planned entry can still be moved or removed.</Text></View></View>
+                  )}
                   <Pressable
                     hitSlop={8}
                     onPress={() => remove(entry.id)}
@@ -743,23 +760,27 @@ export default function MealPlanScreen({ navigation, route }) {
                     {pendingEntryId === entry.id ? <ActivityIndicator size="small" color={colors.inkFaint} /> : <Ionicons name="remove-circle-outline" size={20} color={colors.inkFaint} />}
                   </Pressable>
                 </View>
-                <Pressable
-                  style={[styles.reminderChip, entry.reminder && styles.reminderChipOn]}
-                  onPress={() => { setReminderError(null); setReminderEntry(entry); }}
-                  disabled={mealPlanControlsDisabled}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Reminder for ${entry.isAvailable ? entry.recipe.title : 'unavailable recipe'}`}
-                  accessibilityState={{ disabled: mealPlanControlsDisabled }}
-                >
-                  <Ionicons name={entry.reminder ? 'notifications' : 'notifications-outline'} size={12} color={entry.reminder ? colors.onAccent : colors.inkFaint} />
-                  <Text style={[styles.reminderText, entry.reminder && styles.reminderTextOn]}>
-                    {entry.reminder?.localTime ? `Cook at ${entry.reminder.localTime}` : 'Set a cook reminder'}
-                  </Text>
-                </Pressable>
+                <View style={styles.mealActions}>
+                  <Pressable
+                    style={[styles.reminderChip, entry.reminder && styles.reminderChipOn]}
+                    hitSlop={{ top: 9, bottom: 9 }}
+                    onPress={() => { setReminderError(null); setReminderEntry(entry); }}
+                    disabled={mealPlanControlsDisabled}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Reminder for ${entry.isAvailable ? entry.recipe.title : 'unavailable recipe'}`}
+                    accessibilityState={{ disabled: mealPlanControlsDisabled }}
+                  >
+                    <Ionicons name={entry.reminder ? 'notifications' : 'notifications-outline'} size={12} color={entry.reminder ? colors.onAccent : colors.inkFaint} />
+                    <Text style={[styles.reminderText, entry.reminder && styles.reminderTextOn]}>
+                      {entry.reminder?.localTime ? `Cook at ${entry.reminder.localTime}` : 'Set a Cook Reminder'}
+                    </Text>
+                  </Pressable>
+                </View>
               </View>
             ))}
           </View>
-        ))}
+        );
+        })}
       </ScrollView> : null}
 
       {dragState ? (
@@ -780,7 +801,7 @@ export default function MealPlanScreen({ navigation, route }) {
 
       {plannedCount > 0 ? (
         <View style={[styles.ctaWrap, { paddingBottom: insets.bottom + spacing.lg }]}>
-          <Pressable style={styles.cta} onPress={addWeekToGroceries} disabled={addingGroceries || shoppingMutating}>
+          <Pressable style={styles.cta} onPress={addWeekToGroceries} disabled={addingGroceries || shoppingMutating} accessibilityRole="button" accessibilityLabel="Add planned recipes to Grocery List" accessibilityState={{ disabled: addingGroceries || shoppingMutating, busy: addingGroceries || shoppingMutating }}>
             {addingGroceries ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Ionicons name="cart-outline" size={16} color={colors.onAccent} />}
             <Text style={styles.ctaText}>{addingGroceries ? 'Adding recipes…' : 'Add planned recipes to Grocery List'}</Text>
           </Pressable>
@@ -808,48 +829,51 @@ export default function MealPlanScreen({ navigation, route }) {
 function makeStyles(colors) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.cream },
-    header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: spacing.xl, paddingBottom: spacing.sm },
+    header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: spacing.xl, paddingBottom: spacing.md },
     backBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.creamDeep, alignItems: 'center', justifyContent: 'center' },
     title: { fontFamily: typography.display.fontFamily, fontSize: 20, color: colors.ink },
     subtitle: { fontFamily: typography.body.fontFamily, fontSize: 12, color: colors.inkFaint, marginTop: 1 },
     clear: { fontFamily: typography.body.semibold, fontSize: 13, color: colors.error },
-    weekNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.md, paddingHorizontal: spacing.xl, paddingBottom: spacing.md },
+    weekNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.md, marginBottom: spacing.md },
     weekButton: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.creamDeep, alignItems: 'center', justifyContent: 'center' },
-    weekLabel: { minWidth: 170, textAlign: 'center', fontFamily: typography.body.semibold, fontSize: 14, color: colors.ink },
+    weekLabel: { textAlign: 'center', fontFamily: typography.body.semibold, fontSize: 14, color: colors.ink, minWidth: 160 },
     loading: { marginTop: spacing.xxl },
     errorCard: { marginHorizontal: spacing.xl, marginBottom: spacing.md, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.errorBg },
     errorText: { fontFamily: typography.body.fontFamily, fontSize: 12, color: colors.error, textAlign: 'center' },
     scroll: { paddingHorizontal: spacing.xl, paddingBottom: 110 },
     dragHint: { fontFamily: typography.body.fontFamily, fontSize: 11.5, color: colors.inkFaint, paddingHorizontal: spacing.xl, marginBottom: spacing.sm },
     daySection: { marginBottom: spacing.xl, borderRadius: radius.md },
-    dayDropZone: { borderWidth: 1, borderColor: colors.hairline, borderStyle: 'dashed', borderRadius: radius.md, padding: spacing.sm },
+    dayDropZone: { borderWidth: 1, borderColor: colors.hairline, borderStyle: 'dashed' },
     dayDropTarget: { borderWidth: 2, borderColor: colors.sageDeep, borderStyle: 'solid', backgroundColor: colors.sagePale },
     dayHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.sm },
+    dayHeadActions: { flexDirection: 'row', flexWrap: 'nowrap', flexShrink: 0, alignItems: 'center' },
+    dayHeadLeft: { gap: 2 },
     dayName: { fontFamily: typography.body.bold, fontSize: 11.5, letterSpacing: 1.1, textTransform: 'uppercase', color: colors.inkFaint },
-    dayDate: { fontFamily: typography.body.medium, fontSize: 13, color: colors.inkSoft, marginTop: 1 },
+    dayDate: { fontFamily: typography.body.medium, fontSize: 13, color: colors.inkSoft },
     addBtn: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.sagePale, alignItems: 'center', justifyContent: 'center' },
+    dayMove: { flexDirection: 'row', height: 32, marginRight: spacing.sm, paddingHorizontal: spacing.sm, alignItems: 'center', justifyContent: 'center', gap: 4, borderWidth: 1, borderColor: colors.hairline, borderRadius: radius.pill, backgroundColor: colors.paper },
+    dayMoveText: { fontFamily: typography.body.semibold, fontSize: 11, color: colors.sageDeep },
     emptyDay: { borderWidth: 1, borderColor: colors.hairline, borderStyle: 'dashed', borderRadius: radius.md, paddingVertical: 14, alignItems: 'center' },
     emptyText: { fontFamily: typography.body.fontFamily, fontSize: 12.5, color: colors.inkFaint },
     mealRow: { backgroundColor: colors.creamDeep, borderRadius: 12, padding: 8, marginBottom: 8 },
     highlight: { borderWidth: 2, borderColor: colors.sageDeep },
     dragSource: { opacity: 0.45 },
     mealTop: { flexDirection: 'row', alignItems: 'center' },
-    mealMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+    mealMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48 },
+    mealCopy: { flex: 1, paddingRight: 2 },
     thumb: { width: 48, height: 48, borderRadius: 10, backgroundColor: colors.paper },
     unavailableIcon: { width: 48, height: 48, borderRadius: 10, backgroundColor: colors.paper, alignItems: 'center', justifyContent: 'center' },
     mealTitle: { fontFamily: typography.body.semibold, fontSize: 13, color: colors.ink },
     mealMeta: { fontFamily: typography.body.fontFamily, fontSize: 11, color: colors.inkFaint, marginTop: 2 },
-    dragHandle: { width: 46, minHeight: 44, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center', gap: 1 },
-    dragText: { fontFamily: typography.body.semibold, fontSize: 10, color: colors.sageDeep },
+    dragHandle: { width: 32, minHeight: 44, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
     dragPreview: { position: 'absolute', top: 0, left: 0, zIndex: 20, elevation: 8, width: DRAG_PREVIEW_WIDTH, minHeight: 60, paddingHorizontal: spacing.md, borderWidth: 1, borderColor: colors.sageDeep, borderRadius: radius.md, backgroundColor: colors.paper, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     dragPreviewText: { flex: 1, fontFamily: typography.body.semibold, fontSize: 13, color: colors.ink },
-    reminderChip: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8, alignSelf: 'flex-start', minHeight: 44, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: colors.paper, borderWidth: 1, borderColor: colors.hairline },
+    mealActions: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
+    reminderChip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: colors.paper, borderWidth: 1, borderColor: colors.hairline, alignSelf: 'flex-start' },
     reminderChipOn: { backgroundColor: colors.sageDeep, borderColor: colors.sageDeep },
-    reminderText: { fontFamily: typography.body.medium, fontSize: 11, color: colors.inkFaint },
+    reminderText: { flexShrink: 1, fontFamily: typography.body.medium, fontSize: 11, color: colors.inkFaint },
     reminderTextOn: { color: colors.onAccent, fontFamily: typography.body.semibold },
-    move: { paddingHorizontal: 7, paddingVertical: 6, alignItems: 'center', gap: 1 },
-    moveText: { fontFamily: typography.body.semibold, fontSize: 10, color: colors.sageDeep },
-    remove: { padding: 6 },
+    remove: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
     ctaWrap: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: spacing.xl, paddingTop: spacing.md, backgroundColor: colors.cream, borderTopWidth: 1, borderTopColor: colors.hairline },
     cta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 52, borderRadius: radius.pill, backgroundColor: colors.sageDeep },
     ctaText: { fontFamily: typography.body.semibold, fontSize: 14, color: colors.onAccent },

@@ -185,7 +185,7 @@ function makeStyles(colors) {
     searchInput: { flex: 1, height: 42, fontFamily: typography.body.fontFamily, fontSize: 13, color: colors.ink },
     list: { flexGrow: 0, flexShrink: 1 },
     recipeRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: colors.hairline },
-    thumb: { width: 46, height: 46, borderRadius: 9, backgroundColor: colors.creamDeep },
+    thumb: { width: 46, height: 46, borderRadius: 10, backgroundColor: colors.creamDeep },
     recipeTitle: { fontFamily: typography.body.semibold, fontSize: 13, color: colors.ink },
     recipeMeta: { fontFamily: typography.body.fontFamily, fontSize: 11, color: colors.inkFaint, marginTop: 2 },
     dayRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.hairline },

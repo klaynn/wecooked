@@ -174,6 +174,24 @@ it('opens an available attached recipe with the exact authoritative RecipeDetail
   });
 });
 
+it('renders larger uniform feed tabs while preserving accessible touch targets and selected state', async () => {
+  const view = render(<CommunityScreen navigation={{ navigate: jest.fn() }} />);
+  const allTab = await view.findByLabelText('All Community posts');
+  const followingTab = view.getByLabelText('Following Community posts');
+  const flatten = require('react-native').StyleSheet.flatten;
+
+  expect(flatten(allTab.props.style)).toEqual(expect.objectContaining({ minWidth: 44, minHeight: 44 }));
+  expect(flatten(allTab.props.style).flex).toBeUndefined();
+  expect(flatten(allTab.props.children.props.style)).toEqual(expect.objectContaining({
+    minHeight: 42,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+  }));
+  expect(view.queryByText('See what other home cooks are making.')).toBeNull();
+  expect(allTab.props.accessibilityState).toEqual({ selected: true });
+  expect(followingTab.props.accessibilityState).toEqual({ selected: false });
+});
+
 it('opens ingredients with only a real Recipe ID while preserving View Recipe', async () => {
   const recipeId = '507f1f77bcf86cd799439099';
   const navigation = { navigate: jest.fn() };

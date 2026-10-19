@@ -74,10 +74,12 @@ export default function IngredientStudioScreen({ navigation, route }) {
   const [recipeIngredients, setRecipeIngredients] = useState(() => recipeIngredientsFromRoute(routeContext));
   const [ingredients, setIngredients] = useState([]);
   const [selected, setSelected] = useState(null);
+  const [expandedSubstitutionId, setExpandedSubstitutionId] = useState(null);
   const [searchLoading, setSearchLoading] = useState(asTab);
   const [pagination, setPagination] = useState(null);
   const [pageLoading, setPageLoading] = useState(false);
   const [pageError, setPageError] = useState(null);
+  const [pageErrorPage, setPageErrorPage] = useState(null);
   const pageBusyRef = useRef(false);
   const [searchError, setSearchError] = useState(null);
   const [searchNonce, setSearchNonce] = useState(0);
@@ -111,6 +113,7 @@ export default function IngredientStudioScreen({ navigation, route }) {
     setPagination(null);
     setSearchError(null);
     setPageError(null);
+    setPageErrorPage(null);
     setPageLoading(false);
   }, [asTab, routeContext]);
 
@@ -131,6 +134,7 @@ export default function IngredientStudioScreen({ navigation, route }) {
     setIngredients([]);
     setPagination(null);
     setPageError(null);
+    setPageErrorPage(null);
     setPageLoading(false);
     pageBusyRef.current = false;
     setSelected(null);
@@ -150,6 +154,7 @@ export default function IngredientStudioScreen({ navigation, route }) {
     setRecipeIngredients([]);
     setPagination(null);
     setPageError(null);
+    setPageErrorPage(null);
     setPageLoading(false);
     pageBusyRef.current = false;
     setSelected(null);
@@ -175,6 +180,7 @@ export default function IngredientStudioScreen({ navigation, route }) {
     setSelected(null);
     setPagination(null);
     setPageError(null);
+    setPageErrorPage(null);
     setPageLoading(false);
     pageBusyRef.current = false;
     setConfirmedEmptyQuery(null);
@@ -223,33 +229,37 @@ export default function IngredientStudioScreen({ navigation, route }) {
     setIngredients([]);
     setPagination(null);
     setPageError(null);
+    setPageErrorPage(null);
     clearSubstitutionState();
   };
 
-  const loadNextPage = async () => {
+  const loadPage = async (requestedPage) => {
     if (recipeMode || searchLoading || pageBusyRef.current || !pagination ||
-        pagination.page >= pagination.totalPages) return;
+        requestedPage < 1 || requestedPage > pagination.totalPages ||
+        (requestedPage === pagination.page && !pageError)) return;
     pageBusyRef.current = true;
     const generation = searchGeneration.current;
     const ownerId = authUserId;
-    const nextPage = pagination.page + 1;
     setPageLoading(true);
     setPageError(null);
+    setPageErrorPage(null);
     try {
-      const result = await searchIngredientsStrict({ search: query.trim() || undefined, limit: SEARCH_LIMIT, page: nextPage });
+      const result = await searchIngredientsStrict({ search: query.trim() || undefined, limit: SEARCH_LIMIT, page: requestedPage });
       if (generation !== searchGeneration.current || ownerId !== authOwnerRef.current) return;
-      setIngredients((current) => {
-        const ids = new Set(current.map((item) => item.id));
-        return [...current, ...result.ingredients.filter((item) => {
+      setIngredients(() => {
+        const ids = new Set();
+        return result.ingredients.filter((item) => {
           if (ids.has(item.id)) return false;
           ids.add(item.id);
           return true;
-        })];
+        });
       });
       setPagination(result.pagination);
+      setPageErrorPage(null);
     } catch (err) {
       if (generation === searchGeneration.current && ownerId === authOwnerRef.current) {
         setPageError(getIngredientErrorMessage(err));
+        setPageErrorPage(requestedPage);
       }
     } finally {
       if (generation === searchGeneration.current && ownerId === authOwnerRef.current) {
@@ -385,44 +395,56 @@ export default function IngredientStudioScreen({ navigation, route }) {
 
     return substitutionState.substitutes.map((substitution) => {
       const primaryContext = substitution.contexts[0] || 'Catalog';
+      const substitutionKey = substitution.id || substitution.substitute.id;
+      const expanded = expandedSubstitutionId === substitutionKey;
       return (
-        <Pressable
-          key={substitution.id || substitution.substitute.id}
-          style={styles.swapCard}
-          onPress={() =>
-            navigation.navigate('SwapDetail', {
-              sourceIngredient: selected,
-              substitution,
-            })
-          }
-          accessibilityRole="button"
-          accessibilityLabel={`View ${substitution.substitute.name} substitution details. Context: ${primaryContext}`}
-          accessibilityHint={`Opens substitution guidance for ${selected.name}`}
-        >
-          <View style={styles.swapIconWrap}>
-            <Ionicons name="swap-horizontal" size={22} color={colors.sageDeep} />
-          </View>
-          <View style={styles.swapBody}>
-            <View style={styles.swapHeaderRow}>
-              <Text style={styles.swapName}>{substitution.substitute.name}</Text>
-              <View style={styles.contextBadgeWrap}>
-                <Badge label={compactContextLabel(primaryContext)} tone="sage" />
+        <View key={substitutionKey} style={[styles.swapCard, expanded && styles.swapCardExpanded]}>
+          <Pressable
+            style={styles.swapCardInner}
+            onPress={() => setExpandedSubstitutionId(expanded ? null : substitutionKey)}
+            accessibilityRole="button"
+            accessibilityLabel={`${expanded ? 'Hide' : 'Show'} ${substitution.substitute.name} substitution details. Context: ${primaryContext}`}
+            accessibilityState={{ expanded }}
+          >
+            <View style={styles.swapTopRow}>
+              <View style={styles.swapIconWrap}>
+                <Ionicons name="nutrition-outline" size={24} color={colors.sageDeep} />
+              </View>
+              <View style={styles.swapBody}>
+                <View style={styles.swapHeaderRow}>
+                  <Text style={styles.swapName} numberOfLines={2}>{substitution.substitute.name}</Text>
+                  <View style={styles.contextBadgeWrap}>
+                    <Badge label={compactContextLabel(primaryContext)} tone="sage" />
+                  </View>
+                </View>
+                <Text style={styles.swapDesc} numberOfLines={expanded ? undefined : 2}>
+                  {substitution.notes || 'Catalog substitution option. Open for available guidance.'}
+                </Text>
               </View>
             </View>
-            <Text style={styles.swapDesc}>
-              {substitution.notes || 'Catalog substitution guidance is available.'}
-            </Text>
-            <View style={styles.guidanceRow}>
-              <Ionicons
-                name="information-circle-outline"
-                size={12}
-                color={colors.inkFaint}
-              />
-              <Text style={styles.guidanceText}>No quantity ratio is assumed</Text>
+            <View style={styles.swapCardFooter}>
+              <View style={styles.guidancePill}>
+                <Ionicons name="swap-horizontal" size={15} color={colors.sageDeep} />
+                <Text style={styles.guidanceText}>No quantity ratio is assumed</Text>
+              </View>
+              <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={colors.inkFaint} />
             </View>
-          </View>
-          <Ionicons name="chevron-forward" size={16} color={colors.inkFaint} />
-        </Pressable>
+          </Pressable>
+          {expanded ? (
+            <View style={styles.expandedSwapDetails}>
+              <Text style={styles.expandedSwapContext}>Catalog context: {primaryContext}</Text>
+              <Pressable
+                style={styles.swapDetailAction}
+                onPress={() => navigation.navigate('SwapDetail', { sourceIngredient: selected, substitution })}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${substitution.substitute.name} substitution guidance`}
+              >
+                <Text style={styles.swapDetailActionText}>View substitution guidance</Text>
+                <Ionicons name="chevron-forward" size={15} color={colors.sageDeep} />
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
       );
     });
   };
@@ -538,10 +560,29 @@ export default function IngredientStudioScreen({ navigation, route }) {
             </ScrollView>
           </>
         )}
-        {pageError ? <Pressable onPress={loadNextPage} accessibilityRole="button" accessibilityLabel="Retry ingredient page"><Text style={styles.searchErrorText}>{pageError} Tap to retry.</Text></Pressable> : null}
-        {pageLoading ? <ActivityIndicator accessibilityLabel="Loading more ingredients" color={colors.sageDeep} /> : null}
-        {pagination ? <Text style={styles.searchStatusText}>Page {pagination.page} of {pagination.totalPages} · {pagination.total} catalog ingredients</Text> : null}
-        {pagination && pagination.page < pagination.totalPages && !pageError ? <Pressable onPress={loadNextPage} disabled={pageLoading} accessibilityRole="button" accessibilityLabel="Load more ingredients"><Text style={styles.searchStatusText}>Load more ingredients</Text></Pressable> : null}
+        {pagination ? (
+          <View style={styles.pagination}>
+            <Pressable style={[styles.pageButton, (pagination.page <= 1 || pageLoading) && styles.pageButtonDisabled]}
+              onPress={() => loadPage(pagination.page - 1)} disabled={pagination.page <= 1 || pageLoading}
+              accessibilityRole="button" accessibilityLabel="Previous ingredient page"
+              accessibilityState={{ disabled: pagination.page <= 1 || pageLoading }}>
+              <Text style={styles.pageButtonText}>Previous</Text>
+            </Pressable>
+            <View style={styles.pageStatus} accessibilityLiveRegion="polite">
+              {pageLoading ? <ActivityIndicator size="small" color={colors.sageDeep} accessibilityLabel="Loading ingredient page" /> : null}
+              <Text style={styles.searchStatusText} accessibilityLabel={`Page ${pagination.page} of ${pagination.totalPages}`}>
+                Page {pagination.page} of {pagination.totalPages} · {pagination.total} ingredients
+              </Text>
+            </View>
+            <Pressable style={[styles.pageButton, (pagination.page >= pagination.totalPages || pageLoading) && styles.pageButtonDisabled]}
+              onPress={() => loadPage(pagination.page + 1)} disabled={pagination.page >= pagination.totalPages || pageLoading}
+              accessibilityRole="button" accessibilityLabel="Next ingredient page"
+              accessibilityState={{ disabled: pagination.page >= pagination.totalPages || pageLoading }}>
+              <Text style={styles.pageButtonText}>Next</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        {pageError ? <Pressable onPress={() => loadPage(pageErrorPage ?? pagination.page)} accessibilityRole="button" accessibilityLabel="Retry ingredient page" style={styles.pageRetry}><Text style={styles.searchErrorText}>{pageError} Tap to retry.</Text></Pressable> : null}
         </>
         ) : null}
         {recipeMode ? (
@@ -577,8 +618,7 @@ export default function IngredientStudioScreen({ navigation, route }) {
                 </View>
               </View>
               <View style={styles.selectedCopy}>
-                <Text style={styles.eyebrow}>SELECTED INGREDIENT</Text>
-                <Text style={styles.title}>Swaps for {selected.name}</Text>
+                <Text style={styles.title} numberOfLines={2}>Swaps for {selected.name}</Text>
                 <Text style={styles.subtitle}>
                   {substitutionStateIsCurrent && !substitutionState.loading && !substitutionState.error
                     ? `${substitutionState.substitutes.length} catalog ${substitutionState.substitutes.length === 1 ? 'option' : 'options'} · tap one for guidance`
@@ -587,7 +627,6 @@ export default function IngredientStudioScreen({ navigation, route }) {
               </View>
             </View>
 
-            <Text style={styles.sectionLabel}>Catalog Swaps</Text>
             {renderSubstitutions()}
           </>
         ) : (
@@ -643,9 +682,8 @@ function makeStyles(colors, shadow) {
       borderRadius: radius.pill,
       borderWidth: 1,
       borderColor: colors.hairline,
-      paddingHorizontal: spacing.lg,
-      height: 46,
-      marginBottom: spacing.sm,
+      paddingHorizontal: spacing.md,
+      height: 44,
     },
     searchInput: {
       flex: 1,
@@ -660,6 +698,7 @@ function makeStyles(colors, shadow) {
       fontSize: 10.5,
       letterSpacing: 1,
       color: colors.inkFaint,
+      marginTop: spacing.md,
       marginBottom: spacing.sm,
     },
     chipRow: { gap: spacing.sm, paddingRight: spacing.lg, paddingBottom: spacing.xs },
@@ -691,6 +730,12 @@ function makeStyles(colors, shadow) {
       fontSize: typography.sizes.sm,
       color: colors.inkSoft,
     },
+    pagination: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, paddingVertical: spacing.xs },
+    pageStatus: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs },
+    pageButton: { minHeight: 36, minWidth: 72, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.paper },
+    pageButtonDisabled: { opacity: 0.45 },
+    pageButtonText: { fontFamily: typography.body.medium, fontSize: typography.sizes.xs, color: colors.sageDeep },
+    pageRetry: { paddingVertical: spacing.xs },
     searchErrorText: {
       fontFamily: typography.body.medium,
       fontSize: typography.sizes.sm,
@@ -730,16 +775,13 @@ function makeStyles(colors, shadow) {
       marginBottom: spacing.lg,
     },
     heroCircleWrap: {
-      ...shadow.card,
       borderRadius: radius.md,
     },
     heroCircle: {
       width: 54,
       height: 54,
       borderRadius: radius.md,
-      borderWidth: 2,
-      borderColor: colors.paper,
-      backgroundColor: colors.sagePale,
+      backgroundColor: colors.creamDeep,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -759,29 +801,23 @@ function makeStyles(colors, shadow) {
     },
     subtitle: {
       fontFamily: typography.body.fontFamily,
-      fontSize: typography.sizes.sm,
+      fontSize: typography.sizes.xs,
       color: colors.inkSoft,
-      lineHeight: 18,
-    },
-    sectionLabel: {
-      alignSelf: 'flex-start',
-      fontFamily: typography.body.semibold,
-      fontSize: typography.sizes.lg,
-      color: colors.ink,
-      marginBottom: spacing.md,
+      lineHeight: 16,
     },
     swapCard: {
-      flexDirection: 'row',
-      alignItems: 'center',
       alignSelf: 'stretch',
       backgroundColor: colors.paper,
       borderRadius: radius.lg,
       borderWidth: 1,
       borderColor: colors.hairline,
       padding: spacing.md,
-      gap: spacing.md,
       marginBottom: spacing.sm,
+      minHeight: 44,
     },
+    swapCardExpanded: { borderColor: colors.sageDeep },
+    swapCardInner: { gap: spacing.sm },
+    swapTopRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
     swapIconWrap: {
       width: 46,
       height: 46,
@@ -793,10 +829,10 @@ function makeStyles(colors, shadow) {
     swapBody: { flex: 1 },
     swapHeaderRow: {
       flexDirection: 'row',
-      alignItems: 'center',
+      alignItems: 'flex-start',
       justifyContent: 'space-between',
       gap: spacing.sm,
-      marginBottom: 4,
+      marginBottom: spacing.xs,
     },
     contextBadgeWrap: {
       flexShrink: 1,
@@ -807,16 +843,35 @@ function makeStyles(colors, shadow) {
       flex: 1,
       fontFamily: typography.body.semibold,
       fontSize: typography.sizes.md,
+      lineHeight: 20,
       color: colors.ink,
     },
     swapDesc: {
       fontFamily: typography.body.fontFamily,
       fontSize: typography.sizes.sm,
       color: colors.inkSoft,
-      lineHeight: 18,
-      marginBottom: spacing.sm,
+      lineHeight: 19,
+      marginBottom: 0,
     },
-    guidanceRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    swapCardFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginTop: spacing.sm,
+    },
+    expandedSwapDetails: { marginTop: spacing.sm, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.hairline, gap: spacing.sm },
+    expandedSwapContext: { fontFamily: typography.body.fontFamily, fontSize: typography.sizes.xs, color: colors.inkSoft },
+    swapDetailAction: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.sm, borderRadius: radius.md, backgroundColor: colors.sagePale },
+    swapDetailActionText: { fontFamily: typography.body.semibold, fontSize: typography.sizes.sm, color: colors.sageDeep },
+    guidancePill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 5,
+      borderRadius: radius.pill,
+      backgroundColor: colors.sagePale,
+    },
     guidanceText: {
       fontFamily: typography.body.medium,
       fontSize: typography.sizes.xs,

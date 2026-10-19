@@ -6,6 +6,7 @@ const read = (rel) => fs.readFileSync(path.join(SRC, rel), 'utf8');
 const screen = read('screens/MealPlanScreen.js');
 const sheet = read('components/MealPlanSheet.js');
 const moveSheet = read('components/MealPlanMoveSheet.js');
+const reminderSheet = read('components/MealPlanReminderSheet.js');
 const service = read('api/mealPlanService.js');
 const dates = read('utils/mealPlanDates.js');
 const detail = read('screens/RecipeDetailScreen.js');
@@ -15,17 +16,52 @@ describe('MealPlan real backend integration', () => {
   it('keeps the pinned calendar and picker presentation around the real entry model', () => {
     expect(screen).toMatch(/Drag a meal's handle onto another day to move it\./);
     expect(screen).toMatch(/daySection: \{ marginBottom: spacing\.xl, borderRadius: radius\.md \}/);
+    expect(screen).toMatch(/header: \{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: spacing\.xl, paddingBottom: spacing\.md \}/);
     expect(screen).toMatch(/dayDate: \{ fontFamily: typography\.body\.medium, fontSize: 13/);
+    expect(screen).toMatch(/dayHeadLeft: \{ gap: 2 \}/);
+    expect(screen).toMatch(/dayHeadActions: \{ flexDirection: 'row', flexWrap: 'nowrap', flexShrink: 0, alignItems: 'center' \}/);
+    expect(screen).toMatch(/dayMove: \{[^\n]*marginRight: spacing\.sm/);
+    expect(screen).toMatch(/accessibilityLabel=\{`Move meals planned for \$\{day\.label\}`\}/);
+    expect(screen).toMatch(/<Text style=\{styles\.dayMoveText\}>Move<\/Text>/);
+    expect(screen).toMatch(/onPress=\{\(\) => openDayMove\(day\)\}/);
+    expect(screen).not.toMatch(/dayDateBadge/);
     expect(screen).toMatch(/<Text style=\{styles\.title\}>Meal Plan<\/Text>/);
     expect(screen).toMatch(/style=\{\[styles\.reminderChip, entry\.reminder && styles\.reminderChipOn\]\}/);
-    expect(screen).toMatch(/entry\.reminder\?\.localTime \? `Cook at \$\{entry\.reminder\.localTime\}` : 'Set a cook reminder'/);
+    expect(screen).toMatch(/entry\.reminder\?\.localTime \? `Cook at \$\{entry\.reminder\.localTime\}` : 'Set a Cook Reminder'/);
+    expect(screen).toMatch(/hitSlop=\{\{ top: 9, bottom: 9 \}\}/);
+    expect(screen).toMatch(/notifications-outline'\} size=\{12\}/);
+    expect(screen).toMatch(/reminderChip:\s*\{[^\n]*paddingHorizontal:\s*10, paddingVertical:\s*5/);
+    expect(screen).not.toMatch(/reminderChip:\s*\{[^\n]*flex:\s*1|reminderChip:\s*\{[^\n]*minHeight:\s*32/);
     expect(screen).toMatch(/onPress=\{\(\) => \{ setReminderError\(null\); setReminderEntry\(entry\); \}\}/);
     expect(sheet).toMatch(/maxHeight: '82%'/);
     expect(sheet).not.toMatch(/[^x]height: '82%'/);
-    expect(screen).toMatch(/weekButton: \{[^\n]*backgroundColor: colors\.creamDeep/);
-    expect(screen).toMatch(/weekLabel: \{[^\n]*fontSize: 14, color: colors\.ink \}/);
+    expect(screen).toMatch(/weekButton: \{ width: 32, height: 32, borderRadius: 16, backgroundColor: colors\.creamDeep/);
+    expect(screen).toMatch(/Choose meal plan week[\s\S]*Previous week[\s\S]*formatWeekRange\(days\)[\s\S]*Next week/);
+    expect(screen).not.toMatch(/weekCopy/);
+    expect(screen).not.toMatch(/weekOverline/);
+    expect(screen).toMatch(/weekLabel: \{[^\n]*fontSize: 14, color: colors\.ink, minWidth: 160/);
+    expect(screen).toMatch(/dayName: \{[^\n]*fontSize: 11\.5, letterSpacing: 1\.1/);
+    expect(screen).toMatch(/addBtn: \{ width: 28, height: 28, borderRadius: 14/);
+    expect(screen).toMatch(/mealRow: \{ backgroundColor: colors\.creamDeep, borderRadius: 12, padding: 8, marginBottom: 8 \}/);
+    expect(screen).toMatch(/thumb: \{ width: 48, height: 48, borderRadius: 10/);
+    expect(screen).toMatch(/mealTitle: \{[^\n]*fontSize: 13/);
+    expect(screen).toMatch(/emptyDay: \{[^\n]*paddingVertical: 14/);
+    expect(screen).toMatch(/mealActions: \{[^\n]*flexDirection: 'row'/);
+    expect(screen).toMatch(/mealActions: \{[^\n]*alignItems: 'center', gap: 6/);
+    expect(screen).toMatch(/ctaWrap: \{ position: 'absolute', left: 0, right: 0, bottom: 0[^\n]*backgroundColor: colors\.cream/);
     expect(sheet).toMatch(/done: \{[^\n]*height: 50,[^\n]*backgroundColor: colors\.creamDeep/);
+    expect(sheet).toMatch(/thumb: \{ width: 46, height: 46, borderRadius: 10/);
     expect(sheet).toMatch(/await createMealPlanEntry/);
+  });
+
+  it('styles server-backed reminder sheets with the teammate bottom-sheet treatment', () => {
+    expect(reminderSheet).toMatch(/styles\.grabber/);
+    expect(reminderSheet).toMatch(/backdrop: \{ \.\.\.StyleSheet\.absoluteFillObject, backgroundColor: colors\.overlay \}/);
+    expect(reminderSheet).toMatch(/sheet: \{ position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '90%'[^\n]*borderTopLeftRadius: radius\.xl/);
+    expect(reminderSheet).toMatch(/<ScrollView style=\{styles\.content\}[^>]*keyboardShouldPersistTaps="handled">/);
+    expect(reminderSheet).toMatch(/onSave\(localTime, timeZone\)/);
+    expect(reminderSheet).toMatch(/onRequestPermission/);
+    expect(reminderSheet).toMatch(/onManualRetry/);
   });
   it('fetches the selected Monday-Sunday range on focus and supports previous/next week', () => {
     expect(screen).toMatch(/useFocusEffect/);
@@ -101,7 +137,7 @@ describe('shopping-list and deferred boundaries', () => {
   });
 
   it('has no mock/local source, meal types, reminders, AI, or global context', () => {
-    for (const source of [screen, sheet, moveSheet]) {
+    for (const source of [screen, sheet, moveSheet, reminderSheet]) {
       expect(source).not.toMatch(/AsyncStorage|MealPlanContext|useMealPlan|mockData|TimePickerSheet|expo-notifications/);
       expect(source).not.toMatch(/mealType|breakfast|lunch|dinner|generate plan|auto-plan/i);
     }
@@ -113,7 +149,7 @@ describe('shopping-list and deferred boundaries', () => {
   });
 
   it('Meal Plan sources keep server authority and avoid local persistence, slots, and mock recipes', () => {
-    for (const source of [screen, moveSheet, service]) {
+    for (const source of [screen, moveSheet, reminderSheet, service]) {
       expect(source).not.toMatch(/AsyncStorage|mock(?:Recipe|Data)|Date\.UTC|86400000/i);
       expect(source).not.toMatch(/mealType|expo-notifications/i);
     }
@@ -132,7 +168,7 @@ describe('MOBILE-MEAL3 frozen drag contract', () => {
     expect(screen).toMatch(/testID=\{`meal-plan-drag-\$\{entry\.id\}`\}/);
     expect(screen).toMatch(/accessibilityRole="button"/);
     expect(screen).toMatch(/accessibilityState=\{\{ disabled \}\}/);
-    expect(screen).toMatch(/dragHandle: \{ width: 46, minHeight: 44/);
+    expect(screen).toMatch(/dragHandle: \{ width: 32, minHeight: 44/);
     expect(screen).toMatch(/disabled=\{status !== 'ready'/);
     expect(screen).not.toMatch(/GestureHandler|Draggable|Reanimated/);
   });
@@ -166,7 +202,7 @@ describe('MOBILE-MEAL3 frozen drag contract', () => {
     expect(screen).toMatch(/styles\.dayDropTarget/);
     expect(screen).toMatch(/scrollEnabled=\{dragState\?\.phase !== 'dragging'\}/);
     expect(screen).toMatch(/accessibilityHint="Drag to another day in this week\. Use Move to choose another week\."/);
-    expect(screen).toMatch(/<Text style=\{styles\.moveText\}>Move<\/Text>/);
+    expect(screen).toMatch(/openDayMove\(day\)/);
     expect(moveSheet).toMatch(/shiftWeek\(date, -1\)/);
     expect(moveSheet).toMatch(/shiftWeek\(date, 1\)/);
   });

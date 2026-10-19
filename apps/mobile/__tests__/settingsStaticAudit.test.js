@@ -46,7 +46,7 @@ describe('Settings appearance uses the real ThemeContext', () => {
     expect(options).toMatch(/id: 'system'/);
   });
 
-  it('gives each segmented option a distinct 48dp minimum pressable area', () => {
+  it('keeps 48dp segment touch targets while using the teammate compact visible fill', () => {
     const segment = region('segment: {', 'segmentActive:');
     const width = Number(segment.match(/minWidth:\s*(\d+)/)?.[1]);
     const height = Number(segment.match(/minHeight:\s*(\d+)/)?.[1]);
@@ -55,6 +55,9 @@ describe('Settings appearance uses the real ThemeContext', () => {
     expect(segment).toMatch(/flex: 1/);
     expect(segment).toMatch(/alignItems: 'center'/);
     expect(segment).toMatch(/justifyContent: 'center'/);
+    const face = region('segmentFace: {', 'segmentActive:');
+    expect(face).toMatch(/paddingVertical:\s*spacing\.sm/);
+    expect(face).toMatch(/borderRadius:\s*radius\.md/);
     const row = region('segmentRow: {', 'segment: {');
     expect(row).toMatch(/gap: 4/);
     const appearance = region('APPEARANCE_OPTIONS.map', '</View>');
@@ -123,6 +126,25 @@ describe('Settings rows map exactly to live destinations', () => {
   it('labels the heading and every generated navigation row', () => {
     expect(code).toMatch(/accessibilityRole="header">Settings/);
     expect(code).toMatch(/accessibilityRole="button"[\s\S]*?accessibilityLabel=\{item\.label\}/);
+  });
+});
+
+describe('Settings presentation follows the teammate account screen', () => {
+  it('keeps its title, groups, cards, rows, and icon containers in the reference hierarchy', () => {
+    expect(code).toMatch(/Manage your account preferences and culinary profile\./);
+    expect(code).toMatch(/groupTitle: \{[\s\S]*?fontSize: 10,[\s\S]*?color: colors\.inkFaint,[\s\S]*?letterSpacing: 1,[\s\S]*?marginBottom: spacing\.sm/);
+    expect(code).toMatch(/card: \{[\s\S]*?backgroundColor: colors\.paper,[\s\S]*?borderRadius: radius\.lg,[\s\S]*?borderWidth: 1,[\s\S]*?borderColor: colors\.hairline/);
+    expect(code).toMatch(/row: \{[\s\S]*?flexDirection: 'row',[\s\S]*?alignItems: 'center',[\s\S]*?gap: spacing\.md,[\s\S]*?padding: spacing\.md/);
+    expect(code).toMatch(/iconWrap: \{[\s\S]*?width: 34,[\s\S]*?height: 34,[\s\S]*?borderRadius: 10,[\s\S]*?backgroundColor: colors\.sagePale/);
+    expect(code).toMatch(/rowSub: \{[\s\S]*?fontSize: typography\.sizes\.xs,[\s\S]*?color: colors\.inkFaint/);
+    expect(code).toMatch(/chevron-forward" size=\{17\} color=\{colors\.inkFaint\}/);
+    expect(code).not.toMatch(/AiSettings|apiKey|API key/i);
+  });
+
+  it('keeps the real V1 System choice and confirmed logout outside reference-only rows', () => {
+    expect(code).toMatch(/id: 'system', label: 'System'/);
+    expect(code).toMatch(/style=\{styles\.logoutBtn\}/);
+    expect(code).toMatch(/onPress: \(\) => signOut\(\)/);
   });
 });
 

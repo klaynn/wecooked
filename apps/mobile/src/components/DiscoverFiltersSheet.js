@@ -14,6 +14,7 @@ import { radius, spacing, typography } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
 import { searchIngredientsStrict } from '../api/ingredientService';
 import { getIngredientErrorMessage } from '../api/ingredientErrors';
+import { DISCOVER_SORT_OPTIONS } from '../api/recipeOptions';
 import {
   DIETARY_OPTIONS,
   DIFFICULTY_OPTIONS,
@@ -222,12 +223,12 @@ export default function DiscoverFiltersSheet({ visible, appliedFilters, onCancel
     setPrepError(result.prepError);
     if (!result.filters) return;
     clearIngredientSearch();
-    onApply({ ...result.filters, sort: appliedFilters.sort });
+    onApply(result.filters);
   };
 
   const reset = () => {
     clearIngredientSearch();
-    setDraft(draftFromFilters({ sort: appliedFilters.sort }));
+    setDraft(draftFromFilters({}));
     setPrepError(null);
   };
 
@@ -462,6 +463,14 @@ export default function DiscoverFiltersSheet({ visible, appliedFilters, onCancel
                   </>
                 )}
               </View>
+
+              <ChoiceGroup
+                label="Sort"
+                options={DISCOVER_SORT_OPTIONS}
+                value={draft.sort}
+                onChange={(sort) => setDraft((current) => ({ ...current, sort }))}
+                styles={styles}
+              />
 
             </View>
 

@@ -11,6 +11,7 @@ jest.mock('react-native', () => {
   }
   return {
     AccessibilityInfo: { setAccessibilityFocus: jest.fn() },
+    Alert: { alert: jest.fn() },
     ActivityIndicator: host('ActivityIndicator'),
     Animated: { ValueXY, View: host('AnimatedView') },
     findNodeHandle: () => 1,
@@ -102,11 +103,13 @@ jest.mock('../src/utils/mealPlanShopping', () => ({
 }));
 
 const { act, cleanup, fireEvent, render, waitFor, within } = require('@testing-library/react-native');
+const mockAlert = require('react-native').Alert.alert;
 const {
   getMealPlan,
   moveMealPlanEntry,
   removeMealPlanEntry,
 } = require('../src/api/mealPlanService');
+const { addPlannedRecipesToShoppingList } = require('../src/utils/mealPlanShopping');
 const {
   dateKeyFromLocalDate,
   formatDayDate,
@@ -156,6 +159,47 @@ it('shows the server reminder time in the pinned chip and opens its existing she
   expect(view.getByText('Meal reminder')).toBeOnTheScreen();
 });
 
+it('presents the reference reminder chip and opens the real reminder sheet for the selected meal', async () => {
+  const { view } = await renderLoaded([entry()]);
+  expect(view.getByText('Set a Cook Reminder')).toBeOnTheScreen();
+  fireEvent.press(view.getByLabelText('Reminder for Chicken Adobo'));
+  expect(view.getByText('Meal reminder')).toBeOnTheScreen();
+  expect(view.getByText('Chicken Adobo')).toBeOnTheScreen();
+});
+
+it('places Move beside the day plus and preserves the existing reminder action', async () => {
+  const { view } = await renderLoaded([entry()]);
+  const reminder = view.getByLabelText('Reminder for Chicken Adobo');
+  fireEvent.press(reminder);
+  expect(view.getByText('Meal reminder')).toBeOnTheScreen();
+  fireEvent.press(view.getByText('Close'));
+  const moveButton = view.getByLabelText('Move meals planned for Monday');
+  const addButton = view.getByLabelText('Add recipe to Monday');
+  const actionRow = view.getByTestId(`meal-plan-day-actions-${currentWeek()[0].dateKey}`);
+  expect(actionRow.props.style).toEqual(expect.objectContaining({ flexDirection: 'row', flexWrap: 'nowrap', flexShrink: 0 }));
+  expect(React.Children.toArray(actionRow.props.children).map((child) => child.props.accessibilityLabel)).toEqual([
+    'Move meals planned for Monday', 'Add recipe to Monday',
+  ]);
+  fireEvent.press(moveButton);
+  expect(view.getByLabelText('Move meal')).toBeOnTheScreen();
+  expect(view.getByText('Current plan')).toBeOnTheScreen();
+  expect(view.getAllByText('Chicken Adobo').length).toBeGreaterThan(0);
+});
+
+it('keeps week navigation, weekday groups, and the anchored grocery action available', async () => {
+  const days = currentWeek();
+  addPlannedRecipesToShoppingList.mockResolvedValue({ recipeIds: [], succeeded: 0, failed: 0 });
+  const { view } = await renderLoaded([entry()]);
+  expect(view.getByLabelText('Choose meal plan week')).toBeOnTheScreen();
+  expect(view.getByText(/^[A-Z][a-z]{2} \d{1,2} – [A-Z][a-z]{2} \d{1,2}, \d{4}$/)).toBeOnTheScreen();
+  expect(view.getByLabelText('Previous week')).toBeEnabled();
+  expect(view.getByLabelText('Next week')).toBeEnabled();
+  expect(within(view.getByTestId(`meal-plan-day-${days[0].dateKey}`)).getByText(formatDayDate(days[0].date))).toBeOnTheScreen();
+  const groceries = view.getByLabelText('Add planned recipes to Grocery List');
+  fireEvent.press(groceries);
+  await waitFor(() => expect(addPlannedRecipesToShoppingList).toHaveBeenCalled());
+});
+
 async function renderLoaded(entries = [entry()]) {
   getMealPlan.mockResolvedValue(entries);
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
@@ -165,7 +209,14 @@ async function renderLoaded(entries = [entry()]) {
 }
 
 function openMove(view, label = 'Move Chicken Adobo') {
-  fireEvent.press(view.getByLabelText(label));
+  const mealTitle = label.replace(/^Move /, '');
+  const sourceLabel = mealTitle.includes('unavailable recipe') ? 'Recipe unavailable' : mealTitle;
+  const sourceDay = currentWeek().find((day) => within(view.getByTestId(`meal-plan-day-${day.dateKey}`)).queryByText(sourceLabel));
+  fireEvent.press(view.getByLabelText(`Move meals planned for ${sourceDay.label}`));
+  if (!view.queryByLabelText('Move meal')) {
+    const moveChoices = mockAlert.mock.calls.at(-1)[2];
+    act(() => moveChoices.find((action) => action.text.includes(mealTitle)).onPress());
+  }
   return view.getByLabelText('Move meal');
 }
 
@@ -219,14 +270,13 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-it('opens an entry-specific sheet with current/selected semantics and disables the same date', async () => {
+it('opens the move sheet for that day and keeps the same-date move disabled', async () => {
   const { view } = await renderLoaded();
   const button = openMove(view);
   expect(button.props.accessibilityState).toEqual({ disabled: true, busy: false });
   expect(moveMealPlanEntry).not.toHaveBeenCalled();
-  const selected = view.getByLabelText(/Selected$/);
+  const selected = view.getByLabelText(/^Monday,/);
   expect(selected.props.accessibilityState.selected).toBe(true);
-  expect(view.getByLabelText(/Current date/)).toBeOnTheScreen();
   const sourceDate = localDate(...entry().dateKey.split('-').map(Number).map((value, index) => index === 1 ? value - 1 : value));
   expect(view.getByText('Moving from')).toBeOnTheScreen();
   expect(view.getAllByText(sourceDate.toLocaleDateString(undefined, {
@@ -261,7 +311,7 @@ it('drags in-week with exact id/version, one submit, pessimistic source visibili
     expectedUpdatedAt: '2026-09-14T08:30:00.000Z',
   });
   expect(within(view.getByTestId(`meal-plan-day-${days[0].dateKey}`)).getByText('Chicken Adobo')).toBeOnTheScreen();
-  expect(within(view.getByTestId(`meal-plan-day-${days[0].dateKey}`)).getByLabelText('Move Chicken Adobo')).toBeDisabled();
+  expect(view.getByLabelText('Move meals planned for Monday')).toBeDisabled();
   expect(view.getByTestId('meal-plan-drag-entry-1')).toBeDisabled();
   expect(view.getByTestId('meal-plan-scroll').props.scrollEnabled).toBe(true);
   releaseDrag(view, 1);
@@ -389,7 +439,7 @@ it('allows only one active drag and blocks conflicting Meal Plan controls', asyn
   const secondHandle = view.getByTestId('meal-plan-drag-entry-2');
   expect(secondHandle).toBeDisabled();
   expect(secondHandle.props.onMoveShouldSetResponder({}, dragPoint(0))).toBe(false);
-  expect(view.getByLabelText('Move Chicken Adobo')).toBeDisabled();
+  expect(view.getByLabelText('Move meals planned for Monday')).toBeDisabled();
   expect(view.getByLabelText('Remove Chicken Adobo')).toBeDisabled();
   expect(view.getByLabelText('Add recipe to Tuesday')).toBeDisabled();
   expect(view.getByLabelText('Next week')).toBeDisabled();
@@ -617,7 +667,7 @@ it('replaces only the submitted entry id when a sibling has the same recipeId', 
   moveMealPlanEntry.mockResolvedValue(returned);
   const { view } = await renderLoaded([entry(), sibling]);
   const monday = view.getByTestId(`meal-plan-day-${days[0].dateKey}`);
-  fireEvent.press(within(monday).getByLabelText('Move Chicken Adobo'));
+  openMove(view);
   expect(view.getByLabelText('Move meal')).toBeOnTheScreen();
   fireEvent.press(view.getByLabelText(/^Tuesday,/));
   fireEvent.press(view.getByLabelText('Move meal'));
@@ -666,7 +716,7 @@ it('retains the source, reports stale state, refetches once, and never auto-retr
   moveMealPlanEntry.mockRejectedValue({ kind: 'stale', message: 'We refreshed before the request completed.' });
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
   const view = render(<MealPlanScreen navigation={navigation} />);
-  await waitFor(() => expect(view.getByLabelText('Move Chicken Adobo')).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByText('Chicken Adobo')).toBeOnTheScreen());
   openMove(view);
   fireEvent.press(view.getByLabelText(/^Tuesday,/));
   fireEvent.press(view.getByLabelText('Move meal'));
@@ -684,7 +734,7 @@ it('keeps stale reload failure truthful and exposes the existing retry path', as
   moveMealPlanEntry.mockRejectedValue({ kind: 'stale', message: 'stale' });
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
   const view = render(<MealPlanScreen navigation={navigation} />);
-  await waitFor(() => expect(view.getByLabelText('Move Chicken Adobo')).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByText('Chicken Adobo')).toBeOnTheScreen());
   openMove(view);
   fireEvent.press(view.getByLabelText(/^Tuesday,/));
   fireEvent.press(view.getByLabelText('Move meal'));
@@ -714,7 +764,7 @@ it('ignores a late move response after the displayed week changes', async () => 
   moveMealPlanEntry.mockReturnValue(request.promise);
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
   const view = render(<MealPlanScreen navigation={navigation} />);
-  await waitFor(() => expect(view.getByLabelText('Move Chicken Adobo')).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByText('Chicken Adobo')).toBeOnTheScreen());
   openMove(view);
   fireEvent.press(view.getByLabelText(/^Tuesday,/));
   fireEvent.press(view.getByLabelText('Move meal'));
@@ -742,7 +792,7 @@ it('ignores a late stale refetch for week A after week B becomes current', async
   moveMealPlanEntry.mockRejectedValue({ kind: 'stale', message: 'stale' });
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
   const view = render(<MealPlanScreen navigation={navigation} />);
-  await waitFor(() => expect(view.getByLabelText('Move Chicken Adobo')).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByText('Chicken Adobo')).toBeOnTheScreen());
   openMove(view);
   fireEvent.press(view.getByLabelText(/^Tuesday,/));
   fireEvent.press(view.getByLabelText('Move meal'));
@@ -803,7 +853,7 @@ it('ignores a late move response after the authenticated account changes', async
   moveMealPlanEntry.mockReturnValue(request.promise);
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
   const view = render(<MealPlanScreen navigation={navigation} />);
-  await waitFor(() => expect(view.getByLabelText('Move Chicken Adobo')).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByText('Chicken Adobo')).toBeOnTheScreen());
   openMove(view);
   fireEvent.press(view.getByLabelText(/^Tuesday,/));
   fireEvent.press(view.getByLabelText('Move meal'));

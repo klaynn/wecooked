@@ -10,7 +10,6 @@ import {
   TAB_BAR_PILL_VERTICAL_PADDING,
   tabBarBottomOffset,
 } from '../navigation/tabBarLayout';
-import PlusMenu from './PlusMenu';
 
 // UI-FINAL1 pill appearance follows WECOOKEDD @ 4ffd47d (src/components/TabBar.js).
 // The transparent absolute wrapper overlays every tab screen; each tab's scroll
@@ -18,7 +17,7 @@ import PlusMenu from './PlusMenu';
 //
 // Visual layout: [Home] [Community] [chef] [Swaps] [Profile]
 //   - four real tabs (see MainTabs.js), two on each side
-//   - the centre chef icon is a Pressable, NOT a tab route: it opens <PlusMenu>
+//   - the centre chef icon is a Pressable, NOT a tab route: it opens Assistant
 //
 // `name` is the REGISTERED route name and must match a <Tab.Screen name> in
 // MainTabs.js exactly — navigation targets route names, never React Navigation
@@ -36,7 +35,6 @@ export default function TabBar({ state, navigation }) {
   const insets = useSafeAreaInsets();
   const styles = makeStyles(colors);
   const activeRouteName = state.routeNames[state.index];
-  const [menuOpen, setMenuOpen] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const tabScale = useRef(new Animated.Value(1)).current;
 
@@ -93,17 +91,16 @@ export default function TabBar({ state, navigation }) {
         {left.map(renderTab)}
         <Pressable
           style={styles.plus}
-          onPress={() => setMenuOpen(true)}
+          onPress={() => navigation.navigate('Assistant')}
           accessibilityRole="button"
-          accessibilityLabel="Quick actions"
-          accessibilityHint="Opens Ask the Chef and Meal Plan"
+          accessibilityLabel="Ask the Chef"
+          accessibilityHint="Opens the chef assistant"
         >
           <MaterialCommunityIcons name="chef-hat" size={23} color={colors.ink} />
         </Pressable>
         {right.map(renderTab)}
       </Animated.View>
 
-      <PlusMenu visible={menuOpen} onClose={() => setMenuOpen(false)} navigation={navigation} />
     </View>
   );
 }

@@ -79,6 +79,21 @@ describe('TopBar Saved/bookmark affordance is opt-in, not global', () => {
     expect(notificationControl[0]).toMatch(/accessibilityLabel=\{`Notifications, \$\{unreadCount\} unread`\}/);
   });
 
+  it('matches the teammate flat warm-fill buttons while preserving their touch targets', () => {
+    expect(code).toMatch(/style=\{styles\.actionButton\}/);
+    expect(code.match(/style=\{styles\.actionButton\}/g)).toHaveLength(3);
+    expect(code).toMatch(/actionButton:\s*\{[\s\S]*?width:\s*36[\s\S]*?height:\s*36[\s\S]*?borderRadius:\s*18[\s\S]*?backgroundColor:\s*colors\.creamDeep/);
+    expect(code).toMatch(/bellCluster:\s*\{[^}]*gap:\s*8/);
+    expect(code).not.toMatch(/warmActionShadow|shadowColor/);
+    const bell = code.match(/<Pressable\b(?=[^>]*onPress=\{pressBell\})[^>]*>/);
+    expect(bell?.[0]).toMatch(/style=\{styles\.actionButton\}/);
+    expect(code).toMatch(/onPress=\{onSavedPress\}[\s\S]*?hitSlop=\{6\}/);
+    expect(code).toMatch(/onPress=\{onShoppingPress\}[\s\S]*?hitSlop=\{6\}/);
+    expect(bell?.[0]).toMatch(/hitSlop=\{3\}/);
+    expect(code).toMatch(/shoppingBadge:\s*\{[\s\S]*?top:\s*-4[\s\S]*?right:\s*-4[\s\S]*?height:\s*16/);
+    expect(code).toMatch(/bellDot:\s*\{[\s\S]*?top:\s*8[\s\S]*?right:\s*9[\s\S]*?backgroundColor:\s*colors\.stone[\s\S]*?borderColor:\s*colors\.creamDeep/);
+  });
+
   it('holds no auth/session state or navigation reset of its own', () => {
     expect(code).not.toMatch(/useAuth\(/);
     expect(code).not.toMatch(/navigation\s*\.\s*reset\s*\(/);

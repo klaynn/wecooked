@@ -4,9 +4,58 @@ const { api } = require('../src/api/client');
 const {
   getRecipe, listRecipes, parseRecipeNutrition,
   listSmartCollections, getSmartCollection, SMART_COLLECTION_DEFINITIONS,
+  getRecipeTimeEstimate, parseRecipeTimeEstimate,
 } = require('../src/api/recipeService');
 
 beforeEach(() => jest.clearAllMocks());
+
+const timeRequest = { recipeId: '507f1f77bcf86cd799439099', servings: 8, baseServings: 4, expectedUpdatedAt: '2026-10-14T00:00:00.000Z' };
+function timeDto(overrides = {}) {
+  return { schemaVersion: 1, policyVersion: 'serving-time-v1', recipeId: timeRequest.recipeId,
+    recipeUpdatedAt: timeRequest.expectedUpdatedAt, baseServings: 4, selectedServings: 8,
+    source: 'heuristic_v1', isEstimated: true, reason: null,
+    prepTimeMinutes: 25, cookTimeMinutes: 40, totalTimeMinutes: 65,
+    capacityCaveat: 'Cook time uses the base recipe. Extra batches or equipment limits may change actual time.', ...overrides };
+}
+
+it.each([
+  [4, 4, 15, 40, 55, 'authored_baseline'], [4, 2, 15, 40, 55, 'authored_baseline'],
+  [4, 8, 25, 40, 65, 'heuristic_v1'], [4, 8, 0, 30, 30, 'heuristic_v1'],
+  [9, 21, 25, 40, 65, 'heuristic_v1'], [99, 100, 6, 3, 9, 'heuristic_v1'],
+  [4, 8, 25, 80, 105, 'reviewed_batch_v1'],
+])('preserves backend agreement fixture %s to %s with no client formula', async (baseServings, servings, prepTimeMinutes, cookTimeMinutes, totalTimeMinutes, source) => {
+  const dto = timeDto({ baseServings, selectedServings: servings, prepTimeMinutes, cookTimeMinutes, totalTimeMinutes, source,
+    isEstimated: source !== 'authored_baseline', capacityCaveat: source === 'authored_baseline' ? null : 'Equipment capacity applies.' });
+  api.get.mockResolvedValueOnce({ timeEstimate: dto });
+  await expect(getRecipeTimeEstimate(timeRequest.recipeId, { ...timeRequest, baseServings, servings })).resolves.toEqual(dto);
+  expect(api.get).toHaveBeenCalledWith(`/recipes/${timeRequest.recipeId}/time-estimate`, { query: { servings, expectedUpdatedAt: timeRequest.expectedUpdatedAt } });
+});
+
+it.each(['unsupported_input', 'ratio_limit', 'total_limit', 'moderator_disabled', 'invalid_policy'])('preserves server unavailability %s without fallback arithmetic', async (reason) => {
+  const dto = timeDto({ source: 'unavailable', isEstimated: false, reason, prepTimeMinutes: null, cookTimeMinutes: null, totalTimeMinutes: null, capacityCaveat: null });
+  api.get.mockResolvedValueOnce({ timeEstimate: dto });
+  await expect(getRecipeTimeEstimate(timeRequest.recipeId, timeRequest)).resolves.toEqual(dto);
+});
+
+it.each([
+  { recipeId: 'aaaaaaaaaaaaaaaaaaaaaaaa' }, { recipeUpdatedAt: '2026-10-15T00:00:00Z' },
+  { selectedServings: 9 }, { schemaVersion: 2 }, { policyVersion: 'other' }, { baseServings: 3 },
+  { totalTimeMinutes: 66 }, { prepTimeMinutes: '25' }, { totalTimeMinutes: Infinity },
+  { source: 'authored_baseline', isEstimated: false }, { isEstimated: false }, { staffId: 'private' },
+  { capacityCaveat: 7 }, { reason: 'unsupported_input' },
+])('rejects malformed or mismatched estimate %#', (change) => {
+  expect(() => parseRecipeTimeEstimate(timeDto(change), timeRequest)).toThrow(expect.objectContaining({ code: 'RECIPE_TIME_ESTIMATE_MALFORMED' }));
+});
+
+it('keeps the disabled gate as an error and rejects unsupported requests before transport', async () => {
+  api.get.mockRejectedValueOnce(Object.assign(new Error('Disabled'), { code: 'SERVING_TIME_ESTIMATES_DISABLED' }));
+  await expect(getRecipeTimeEstimate(timeRequest.recipeId, timeRequest)).rejects.toMatchObject({ code: 'SERVING_TIME_ESTIMATES_DISABLED' });
+  api.get.mockClear();
+  for (const options of [{ servings: 0 }, { servings: 101 }, { servings: 1.5 }, { expectedUpdatedAt: null }]) {
+    await expect(getRecipeTimeEstimate(timeRequest.recipeId, { ...timeRequest, ...options })).rejects.toMatchObject({ code: 'RECIPE_TIME_ESTIMATE_MALFORMED' });
+  }
+  expect(api.get).not.toHaveBeenCalled();
+});
 
 function nutrition(overrides = {}) {
   return {

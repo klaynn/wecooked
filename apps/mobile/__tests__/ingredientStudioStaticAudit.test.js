@@ -3,6 +3,7 @@ const path = require('path');
 const vm = require('vm');
 
 const FILE = path.join(__dirname, '../src/screens/IngredientStudioScreen.js');
+const DETAIL_FILE = path.join(__dirname, '../src/screens/SwapDetailScreen.js');
 const raw = fs.readFileSync(FILE, 'utf8');
 const code = raw
   .replace(/\/\*[\s\S]*?\*\//g, '')
@@ -248,8 +249,18 @@ describe('Ingredient Studio real catalog integration', () => {
     expect(code).toMatch(/No ingredients listed for this recipe/);
     expect(code).toMatch(/disabled=\{!ingredient\.id\}/);
     expect(code).toMatch(/accessibilityLabel="Browse all ingredients"/);
-    expect(code).toMatch(/pagination\.page < pagination\.totalPages/);
+    expect(code).toMatch(/pagination\.page >= pagination\.totalPages/);
     expect(code).toMatch(/pageBusyRef\.current/);
+    expect(code).toMatch(/const loadPage = async \(requestedPage\)/);
+    expect(code).toMatch(/page: requestedPage/);
+    expect(code).toMatch(/setPagination\(result\.pagination\)/);
+    expect(code).toMatch(/accessibilityLabel="Previous ingredient page"/);
+    expect(code).toMatch(/accessibilityLabel="Next ingredient page"/);
+    expect(code).toMatch(/setPageErrorPage\(requestedPage\)/);
+    expect(code).toMatch(/loadPage\(pageErrorPage \?\? pagination\.page\)/);
+    expect(code).toMatch(/accessibilityState=\{\{ disabled: pagination\.page <= 1 \|\| pageLoading \}\}/);
+    expect(code).toMatch(/Page \{pagination\.page\} of \{pagination\.totalPages\} · \{pagination\.total\} ingredients/);
+    expect(code).not.toMatch(/Load more ingredients/);
   });
   it('places the compact pinned Browse all banner directly below the header', () => {
     const header = code.indexOf('<TopBar', code.indexOf('export default function IngredientStudioScreen'));
@@ -339,7 +350,7 @@ describe('Ingredient Studio real catalog integration', () => {
     expect(renderer).toMatch(/substitution\.contexts\[0\]/);
     expect(renderer).toMatch(/substitution\.notes/);
     expect(renderer).toMatch(
-      /navigation\.navigate\('SwapDetail', \{\s*sourceIngredient: selected,\s*substitution,\s*\}\)/
+      /navigation\.navigate\('SwapDetail', \{ sourceIngredient: selected, substitution \}\)/
     );
   });
 
@@ -372,7 +383,11 @@ describe('Ingredient Studio real catalog integration', () => {
     expect(renderer).toMatch(/const primaryContext = substitution\.contexts\[0\] \|\| 'Catalog'/);
     expect(renderer).toMatch(/label=\{compactContextLabel\(primaryContext\)\}/);
     expect(renderer).toMatch(/accessibilityLabel=\{`[^`]*Context: \$\{primaryContext\}`\}/);
-    expect(renderer).toMatch(/sourceIngredient: selected,\s*substitution,/);
+    expect(renderer).toMatch(/navigation\.navigate\('SwapDetail', \{ sourceIngredient: selected, substitution \}\)/);
+    expect(renderer).toMatch(/expandedSubstitutionId === substitutionKey/);
+    expect(renderer).toMatch(/substitution\.notes \|\|/);
+    expect(renderer).toMatch(/No quantity ratio is assumed/);
+    expect(renderer).toMatch(/View substitution guidance/);
     expect(compactLabel).toMatch(/context\.slice\(0, COMPACT_CONTEXT_MAX_LENGTH - 1\)/);
     expect(code).toMatch(/contextBadgeWrap: \{\s*flexShrink: 1,\s*maxWidth: '42%',\s*overflow: 'hidden'/);
   });
@@ -381,8 +396,23 @@ describe('Ingredient Studio real catalog integration', () => {
     expect(code).toMatch(/substitutionStateIsCurrent && !substitutionState\.loading && !substitutionState\.error/);
     expect(code).toMatch(/substitutionState\.substitutes\.length} catalog/);
     expect(code).toMatch(/: 'Live catalog ingredient'/);
+    expect(code).toMatch(/subtitle: \{[\s\S]*?fontSize: typography\.sizes\.xs,[\s\S]*?lineHeight: 16/);
+    expect(code).not.toMatch(/Catalog Swaps|styles\.sectionLabel|sectionLabel:/);
     expect(code).toMatch(/heroCircle: \{\s*width: 54,\s*height: 54/);
     expect(code).toMatch(/swapIconWrap: \{\s*width: 46,\s*height: 46/);
+  });
+
+  it('keeps substitution detail grounded in catalog fields and the existing shopping action', () => {
+    const detail = fs.readFileSync(DETAIL_FILE, 'utf8');
+
+    expect(detail).toMatch(/sourceName \|\| 'No ingredient selected'/);
+    expect(detail).toMatch(/substituteName \|\| 'No substitute selected'/);
+    expect(detail).toMatch(/substitution\?\.contexts\?\.length/);
+    expect(detail).toMatch(/substitution\?\.notes \|\|/);
+    expect(detail).toMatch(/onPress=\{\(\) => setPickerVisible\(true\)\}/);
+    expect(detail).toMatch(/lockedIngredient=\{hasCatalogResult \? \{ id: substituteId, name: substituteName \} : null\}/);
+    expect(detail).toMatch(/No replacement ratio, confidence score, or automatic recipe conversion is assumed/);
+    expect(detail).not.toMatch(/Molecular|COOKING SCIENCE|Coagulation Temp|pH Level/);
   });
 
   it('distinguishes affirmative unsupported claims from truthful limitations', () => {

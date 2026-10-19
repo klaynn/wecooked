@@ -158,12 +158,53 @@ describe('Two-factor authentication is a real enrollment flow, never a fake togg
   });
 });
 
-describe('Account deletion and biometric lock are absent from the teammate screen and are not fabricated here', () => {
-  it('never renders a delete-account or biometric-lock control the teammate screen does not have', () => {
+describe('real account deactivation remains available without fabricated biometric controls', () => {
+  it('keeps the explicit deactivation confirmation and preserves the real AuthContext action', () => {
+    expect(code).toMatch(/DEACTIVATE ACCOUNT/);
+    expect(code).toMatch(/value=\{deactivateConfirmation\}/);
+    expect(code).toMatch(/deactivateConfirmation !== 'DEACTIVATE'/);
+    expect(code).toMatch(/await deactivate\(\)/);
     expect(code).not.toMatch(/[Dd]elete [Aa]ccount/);
     expect(code).not.toMatch(/deleteAccount/i);
     expect(code).not.toMatch(/[Bb]iometric/);
     expect(code).not.toMatch(/LocalAuthentication/);
+  });
+});
+
+describe('Security forms use the teammate open form layout with individual input borders', () => {
+  it('does not nest account forms in extra outlined cards', () => {
+    expect(code).toMatch(/EMAIL CHANGE<\/Text>\s*<View style=\{styles\.card\}>\s*<View style=\{styles\.emailSummary\}>/);
+    expect(code).toMatch(/styles\.emailSummary[\s\S]*?Cancel request[\s\S]*?<\/View>\s*<\/View>\s*<Input label="New Email"/);
+    expect(code).toMatch(/CHANGE PASSWORD<\/Text>\s*<Input/);
+    expect(code).toMatch(/DEACTIVATE ACCOUNT<\/Text>\s*<Text style=\{\[styles\.rowSub, styles\.deactivationCopy\]\}>/);
+    expect(code).not.toMatch(/styles\.formCard|styles\.passwordCard/);
+    expect(code).toMatch(/card:\s*\{[\s\S]*?borderWidth:\s*1[\s\S]*?borderColor:\s*colors\.hairline/);
+    expect(code).toMatch(/EMAIL VERIFICATION<\/Text>[\s\S]*?<View style=\{styles\.card\}>/);
+    expect(code).toMatch(/LINKED ACCOUNTS<\/Text>[\s\S]*?<View style=\{styles\.card\}>/);
+  });
+
+  it('keeps the authenticated email in a compact read-only summary with concise secondary help', () => {
+    expect(code).toMatch(/<View style=\{styles\.emailSummaryContent\}>\s*<Text style=\{styles\.emailSummaryLabel\}>Current email<\/Text>\s*<Text style=\{styles\.emailSummaryValue\}>\{user\?\.email\}<\/Text>/);
+    expect(code).toMatch(/emailSummaryContent:\s*\{[^}]*alignSelf: 'stretch'/);
+    expect(code).toMatch(/emailSummaryValue:\s*\{[^}]*alignSelf: 'stretch'[^}]*textAlign: 'left'/);
+    expect(code).toMatch(/<Text style=\{styles\.emailSummaryValue\}>\{user\?\.email\}<\/Text>/);
+    expect(code).toMatch(/fontSize: 11, color: colors\.inkSoft, lineHeight: 15/);
+    expect(code).toMatch(/Email changes require your current WeCooked password\. Google-only accounts cannot change email here\./);
+    expect(code).not.toMatch(/Current email[\s\S]{0,250}user\?\.email[\s\S]{0,180}Accounts that sign in only/);
+  });
+});
+
+describe('Security keeps the final password action clear of the iPhone home indicator and keyboard', () => {
+  it('adds the live bottom safe-area inset to scroll content and adjusts the scroll viewport for the keyboard', () => {
+    expect(raw).toMatch(/import \{ useSafeAreaInsets \} from 'react-native-safe-area-context'/);
+    expect(code).toMatch(/const insets = useSafeAreaInsets\(\)/);
+    expect(code).toMatch(/contentContainerStyle=\{\[styles\.scroll, \{ paddingBottom: insets\.bottom \+ spacing\.xxxl \}\]\}/);
+    expect(code).toMatch(/automaticallyAdjustKeyboardInsets/);
+    expect(code).toMatch(/keyboardShouldPersistTaps="handled"/);
+    expect(code).toMatch(/title="Change Password"[\s\S]*?onPress=\{handleChangePassword\}/);
+    expect(code).toMatch(/sectionAfterCard: \{ marginTop: spacing\.xxl \}/);
+    expect(code).toMatch(/disabled=\{pwSaving\}[\s\S]*?style=\{\{ marginTop: spacing\.xxl \}\}/);
+    expect(code).toMatch(/<Text style=\{\[styles\.groupTitle, \{ marginTop: spacing\.md \}\]\}>EMAIL VERIFICATION/);
   });
 });
 
@@ -214,7 +255,7 @@ describe('ACCOUNT2 account mutations are owner, operation, and generation fenced
 
 describe('ACCOUNT2 provider-only email-change copy', () => {
   it('does not claim a Google-only account can add a password in this release', () => {
-    expect(code).toMatch(/Accounts that sign in only\s+with Google cannot change their email in WeCooked\./);
+    expect(code).toMatch(/Email changes require your current WeCooked password\. Google-only accounts cannot change email here\./);
     const messages = read('api/errorMessages.js');
     expect(messages).toMatch(/account has no WeCooked password/);
     expect(messages).not.toMatch(/Add a WeCooked password before changing/);

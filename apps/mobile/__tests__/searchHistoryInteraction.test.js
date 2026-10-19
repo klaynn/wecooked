@@ -37,6 +37,7 @@ jest.mock('react-native', () => {
 const { View } = require('react-native');
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
 jest.mock('react-native-svg', () => ({
   __esModule: true,
   default: 'Svg',
@@ -61,6 +62,10 @@ jest.mock('../src/components/TopBar', () => 'TopBar');
 jest.mock('../src/components/RecipeImage', () => 'RecipeImage');
 jest.mock('../src/components/FavoriteHeart', () => 'FavoriteHeart');
 jest.mock('../src/components/DiscoverFiltersSheet', () => 'DiscoverFiltersSheet');
+jest.mock('../src/assets/categories/breakfast.jpg', () => 'breakfast-asset');
+jest.mock('../src/assets/categories/lunch.jpg', () => 'lunch-asset');
+jest.mock('../src/assets/categories/dinner.jpg', () => 'dinner-asset');
+jest.mock('../src/assets/categories/snack.jpg', () => 'snack-asset');
 jest.mock('../src/api/recipeService', () => ({ listRecipes: jest.fn() }));
 jest.mock('../src/api/recipeErrors', () => ({
   getRecipeErrorMessage: jest.fn(() => 'Recipe request failed.'),
@@ -244,7 +249,8 @@ it('synchronizes the mounted real Dashboard and Search consumers through one pro
   });
   const dashboard = within(view.getByTestId('real-dashboard'));
   const search = within(view.getByTestId('real-search'));
-  expect(dashboard.getByText('Dashboard Pick')).toBeOnTheScreen();
+  // The featured hero text is intentionally hidden from accessibility (the Pressable carries the label).
+  expect(dashboard.getByText('Dashboard Pick', { includeHiddenElements: true })).toBeOnTheScreen();
   const trendingOrder = dashboard.getAllByText(/^Trending (Zeta|Alpha)$/).map((row) => row.props.children);
   const searchOrder = search.getAllByText(/^Search (Zeta|Alpha)$/).map((row) => row.props.children);
   const assertTrendingOrder = (order) => expect(order).toEqual(['Trending Zeta', 'Trending Alpha']);

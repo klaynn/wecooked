@@ -9,7 +9,6 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { typography, spacing, radius } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
@@ -19,6 +18,7 @@ import { useShoppingList } from '../context/ShoppingListContext';
 import TopBar from '../components/TopBar';
 import RecipeImage from '../components/RecipeImage';
 import FavoriteHeart from '../components/FavoriteHeart';
+import HomeFeaturedCarousel from '../components/HomeFeaturedCarousel';
 import { listRecipes } from '../api/recipeService';
 import { getRecipeErrorMessage } from '../api/recipeErrors';
 import { categoryLabel, RECIPE_CATEGORIES, difficultyLabel } from '../api/recipeOptions';
@@ -31,14 +31,14 @@ import { tabBarScrollClearance } from '../navigation/tabBarLayout';
 //
 // PRESENTATION comes from the audited teammate Dashboard (commit bae924b): time-of-day
 // greeting, search + filter affordance, recent-search chips, a rotating
-// daily-pick hero, a browse row, and a horizontal recipe rail.
+// daily-pick carousel, Browse Recipes row, and horizontal recipe rail.
 //
 // DATA + ROUTES stay ours and are NOT regressed:
 //   - recipes come from the Express REST API via `listRecipes` (debounced,
 //     generation-guarded search + a "latest" fetch). No mockData, no fake
 //     loading, no local recipe arrays.
-//   - recipe cards keep the real `FavoriteHeart` (Favorites API) and
-//     `RecipeImage` (backend `imageUrl` + the existing bundled fallback).
+//   - recipe result rows keep the real `FavoriteHeart` (Favorites API), and
+//     all recipe/category images use `RecipeImage` with a bundled fallback.
 //   - navigation uses OUR route names/params: RecipeDetail takes
 //     `{ recipeSource:'api', recipeId, initialRecipe }`; every Dashboard ->
 //     Discover jump goes through `openDiscover(key)` which ALWAYS passes an
@@ -54,9 +54,8 @@ import { tabBarScrollClearance } from '../navigation/tabBarLayout';
 //
 // Teammate parts that need a backend we don't have yet are represented
 // honestly, never faked:
-//   - The browse row uses canonical Recipe categories. Production imagery
-//     remains deferred pending approval of four asset paths.
-//   - "Today's Pick" is a deterministic daily rotation FROM the real latest
+//   - The browse row uses canonical Recipe categories and owner-provided images.
+//   - "Today's Pick" is a deterministic daily selection FROM the real latest
 //     recipes — not a curated/editorial "featured" flag (the backend has none).
 //   - the notifications bell stays the shared TopBar affordance (a real
 //     notifications feed is M9).
@@ -70,14 +69,15 @@ const LATEST_LIMIT = 8;
 const SEARCH_LIMIT = 20;
 const TRENDING_LIMIT = 6;
 
-// Canonical recipe categories from the shared API contract. Image-backed
-// Home cards await four provenance-approved production assets.
+// Canonical recipe categories from the shared API contract and owner-provided assets.
 const BROWSE_SHORTCUTS = RECIPE_CATEGORIES.map((key) => ({
   key,
   label: categoryLabel(key),
-  icon: {
-    breakfast: 'sunny-outline', lunch: 'restaurant-outline',
-    dinner: 'moon-outline', snack: 'cafe-outline',
+  image: {
+    breakfast: require('../assets/categories/breakfast.jpg'),
+    lunch: require('../assets/categories/lunch.jpg'),
+    dinner: require('../assets/categories/dinner.jpg'),
+    snack: require('../assets/categories/snack.jpg'),
   }[key],
 }));
 
@@ -141,6 +141,39 @@ export default function DashboardScreen({ navigation }) {
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState(null);
   const [searchNonce, setSearchNonce] = useState(0);
+  const featuredLayoutRef = useRef(null);
+  const homeScrollMetricsRef = useRef({ offset: 0, viewportHeight: 0 });
+  const featuredVisibilitySetterRef = useRef(null);
+
+  const updateFeaturedVisibility = useCallback(() => {
+    const layout = featuredLayoutRef.current;
+    const { offset, viewportHeight } = homeScrollMetricsRef.current;
+    if (!layout || viewportHeight <= 0 || !featuredVisibilitySetterRef.current) return;
+    const visible = layout.y + layout.height > offset && layout.y < offset + viewportHeight;
+    featuredVisibilitySetterRef.current(visible);
+  }, []);
+
+  const handleHomeScroll = useCallback((event) => {
+    const { y } = event.nativeEvent.contentOffset;
+    const { height } = event.nativeEvent.layoutMeasurement;
+    homeScrollMetricsRef.current = { offset: y, viewportHeight: height };
+    updateFeaturedVisibility();
+  }, [updateFeaturedVisibility]);
+
+  const handleHomeScrollLayout = useCallback((event) => {
+    homeScrollMetricsRef.current.viewportHeight = event.nativeEvent.layout.height;
+    updateFeaturedVisibility();
+  }, [updateFeaturedVisibility]);
+
+  const handleFeaturedLayout = useCallback((layout) => {
+    featuredLayoutRef.current = layout;
+    updateFeaturedVisibility();
+  }, [updateFeaturedVisibility]);
+
+  const registerFeaturedVisibilityHandler = useCallback((setter) => {
+    featuredVisibilitySetterRef.current = setter;
+    updateFeaturedVisibility();
+  }, [updateFeaturedVisibility]);
 
   // Monotonic request generations — a slower earlier response is discarded once
   // a newer request (query change / retry / unmount) supersedes it.
@@ -277,9 +310,21 @@ export default function DashboardScreen({ navigation }) {
     return latest[featureIndexForToday(latest.length)];
   }, [latest]);
 
+  const featuredRecipes = useMemo(() => {
+    if (!feature || latest.length === 0) return [];
+    const startIndex = latest.findIndex((recipe) => recipe.id === feature.id);
+    const slideCount = Math.min(5, latest.length);
+    return Array.from(
+      { length: slideCount },
+      (_unused, offset) => latest[(startIndex + offset) % latest.length]
+    );
+  }, [feature, latest]);
+
+  const featuredRecipeIds = useMemo(() => new Set(featuredRecipes.map((recipe) => recipe.id)), [featuredRecipes]);
+
   const rail = useMemo(
-    () => (feature ? latest.filter((r) => r.id !== feature.id) : latest),
-    [latest, feature]
+    () => (feature ? latest.filter((recipe) => !featuredRecipeIds.has(recipe.id)) : latest),
+    [featuredRecipeIds, latest, feature]
   );
 
   const renderErrorBlock = (message, onRetry) => (
@@ -321,7 +366,7 @@ export default function DashboardScreen({ navigation }) {
         accessibilityRole="button"
         accessibilityLabel={`Open ${recipe.title}`}
       >
-        <RecipeImage source={recipe.imageUrl} style={styles.railImage} />
+        <RecipeImage source={recipe.imageUrl} style={styles.railImage} resizeMode="cover" />
         <Text style={styles.railTitle} numberOfLines={1}>
           {recipe.title}
         </Text>
@@ -329,7 +374,6 @@ export default function DashboardScreen({ navigation }) {
           {metaLine(recipe)}
         </Text>
       </Pressable>
-      <FavoriteHeart recipe={recipe} size={15} variant="overlay" style={styles.railHeart} />
     </View>
   );
 
@@ -341,13 +385,12 @@ export default function DashboardScreen({ navigation }) {
         accessibilityRole="button"
         accessibilityLabel={`Open ${recipe.title}`}
       >
-        <RecipeImage source={recipe.imageUrl} style={styles.railImage} />
+        <RecipeImage source={recipe.imageUrl} style={styles.railImage} resizeMode="cover" />
         <Text style={styles.railTitle} numberOfLines={1}>{recipe.title}</Text>
         <Text style={styles.railMeta} numberOfLines={1}>
           {`★ ${recipe.ratingSummary.averageRating.toFixed(1)} · ${recipe.ratingSummary.ratingCount}`}
         </Text>
       </Pressable>
-      <FavoriteHeart recipe={recipe} size={15} variant="overlay" style={styles.railHeart} />
     </View>
   );
 
@@ -376,7 +419,7 @@ export default function DashboardScreen({ navigation }) {
   const renderBrowse = () => (
     <>
       <View style={styles.eyebrowRow}>
-        <Text style={styles.eyebrow}>Browse</Text>
+        <Text style={styles.eyebrow}>Browse Recipes</Text>
         <Pressable hitSlop={8} onPress={() => openCategory('')} accessibilityRole="button" accessibilityLabel="See all recipe categories">
           <Text style={styles.linkText}>See all</Text>
         </Pressable>
@@ -390,13 +433,42 @@ export default function DashboardScreen({ navigation }) {
             accessibilityRole="button"
             accessibilityLabel={`Browse ${shortcut.label} recipes`}
           >
-            <View style={styles.browseIcon}>
-              <Ionicons name={shortcut.icon} size={21} color={colors.sageDeep} />
-            </View>
+            <RecipeImage source={shortcut.image} style={styles.browseImage} resizeMode="cover" />
             <Text style={styles.browseLabel}>{shortcut.label}</Text>
           </Pressable>
         ))}
       </ScrollView>
+    </>
+  );
+
+  const renderTrending = () => (
+    <>
+      <View style={styles.eyebrowRow}>
+        <Text style={styles.eyebrow}>Trending Meals</Text>
+        <Pressable
+          hitSlop={8}
+          onPress={() => navigation.navigate('Trending')}
+          accessibilityRole="button"
+          accessibilityLabel="Open Trending Meals"
+        >
+          <Text style={styles.linkText}>See all</Text>
+        </Pressable>
+      </View>
+      {trendingLoading && trending.length === 0 ? (
+        renderLoadingBlock('Loading Trending Meals…')
+      ) : shouldBlockRecipeFailure(trendingError, trending, { background: true }) ? (
+        renderErrorBlock(trendingError, loadTrending)
+      ) : trending.length === 0 ? (
+        renderEmptyBlock('No rated recipes yet.')
+      ) : (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={[styles.railRow, { paddingBottom: spacing.xxl }]}
+        >
+          {trending.map(renderTrendingCard)}
+        </ScrollView>
+      )}
     </>
   );
 
@@ -411,6 +483,9 @@ export default function DashboardScreen({ navigation }) {
         shoppingCount={uncheckedShoppingCount}
       />
       <ScrollView
+        onLayout={handleHomeScrollLayout}
+        onScroll={handleHomeScroll}
+        scrollEventThrottle={100}
         contentContainerStyle={[styles.scroll, { paddingBottom: tabBarScrollClearance(insets.bottom) }]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -510,65 +585,27 @@ export default function DashboardScreen({ navigation }) {
           </View>
         ) : (
           <>
-            <View style={styles.eyebrowRow}>
-              <Text style={styles.eyebrow}>Trending Meals</Text>
-              <Pressable
-                hitSlop={8}
-                onPress={() => navigation.navigate('Trending')}
-                accessibilityRole="button"
-                accessibilityLabel="Open Trending Meals"
-              >
-                <Text style={styles.linkText}>See all</Text>
-              </Pressable>
-            </View>
-            {trendingLoading && trending.length === 0 ? (
-              renderLoadingBlock('Loading Trending Meals…')
-            ) : shouldBlockRecipeFailure(trendingError, trending, { background: true }) ? (
-              renderErrorBlock(trendingError, loadTrending)
-            ) : trending.length === 0 ? (
-              renderEmptyBlock('No rated recipes yet.')
-            ) : (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.railRow}
-              >
-                {trending.map(renderTrendingCard)}
-              </ScrollView>
-            )}
-
-            {/* Today's Pick — a daily rotation from the real latest recipes. */}
+            {/* Today's Pick — a daily selection from the real latest recipes. */}
             {latestLoading && latest.length === 0 ? (
-              <>{renderLoadingBlock()}{renderBrowse()}</>
+              <>{renderLoadingBlock()}</>
             ) : shouldBlockRecipeFailure(latestError, latest, { background: true }) ? (
-              <>{renderErrorBlock(latestError, loadLatest)}{renderBrowse()}</>
+              <>{renderErrorBlock(latestError, loadLatest)}</>
             ) : feature ? (
+              <HomeFeaturedCarousel
+                key={featuredRecipes.map((recipe) => recipe.id).join('|')}
+                recipes={featuredRecipes}
+                onOpenRecipe={openRecipe}
+                navigation={navigation}
+                onLayoutPosition={handleFeaturedLayout}
+                registerVisibilityHandler={registerFeaturedVisibilityHandler}
+              />
+            ) : (
+              <>{renderEmptyBlock('No recipes yet.')}</>
+            )}
+            {renderBrowse()}
+            {renderTrending()}
+            {feature ? (
               <>
-                <Pressable style={styles.hero} onPress={() => openRecipe(feature)} accessibilityRole="button" accessibilityLabel={`Open ${feature.title}`}>
-                  <RecipeImage source={feature.imageUrl} style={styles.heroImage} />
-                  <Svg style={styles.heroScrim} width="100%" height="100%" pointerEvents="none" accessible={false}>
-                    <Defs>
-                      <SvgLinearGradient id="dashboardHeroScrim" x1="0%" y1="0%" x2="0%" y2="100%">
-                        <Stop offset="0%" stopColor="#12160e" stopOpacity={0} />
-                        <Stop offset="100%" stopColor="#12160e" stopOpacity={0.92} />
-                      </SvgLinearGradient>
-                    </Defs>
-                    <Rect width="100%" height="100%" fill="url(#dashboardHeroScrim)" />
-                  </Svg>
-                  <Text style={styles.heroEyebrow}>TODAY'S PICK</Text>
-                  <View style={styles.heroTextWrap}>
-                    <Text style={styles.heroTitle} numberOfLines={2}>
-                      {feature.title}
-                    </Text>
-                    <Text style={styles.heroMeta}>{metaLine(feature)}</Text>
-                  </View>
-                  <View style={styles.heroPlay}>
-                    <Ionicons name="play" size={14} color={colors.onAccent} />
-                  </View>
-                </Pressable>
-
-                {renderBrowse()}
-
                 <View style={styles.eyebrowRow}>
                   <Text style={styles.eyebrow}>Latest recipes</Text>
                   <Pressable hitSlop={8} onPress={() => openDiscover()}>
@@ -587,9 +624,7 @@ export default function DashboardScreen({ navigation }) {
                   </ScrollView>
                 )}
               </>
-            ) : (
-              <>{renderEmptyBlock('No recipes yet.')}{renderBrowse()}</>
-            )}
+            ) : null}
           </>
         )}
       </ScrollView>
@@ -610,7 +645,7 @@ function makeStyles(colors) {
       fontFamily: typography.body.fontFamily,
       fontSize: typography.sizes.base,
       color: colors.inkSoft,
-      marginTop: spacing.md,
+      marginTop: spacing.lg,
     },
     greeting: {
       fontFamily: typography.display.fontFamily,
@@ -634,7 +669,7 @@ function makeStyles(colors) {
     searchInput: {
       flex: 1,
       fontFamily: typography.body.fontFamily,
-      fontSize: typography.sizes.base,
+      fontSize: 13,
       color: colors.ink,
       outlineStyle: 'none',
     },
@@ -680,7 +715,7 @@ function makeStyles(colors) {
     },
     eyebrow: {
       fontFamily: typography.body.bold,
-      fontSize: typography.sizes.xs,
+      fontSize: 11.5,
       letterSpacing: 1.1,
       textTransform: 'uppercase',
       color: colors.inkFaint,
@@ -688,7 +723,7 @@ function makeStyles(colors) {
     linkText: {
       fontFamily: typography.body.medium,
       fontSize: typography.sizes.sm,
-      color: colors.sageDeep,
+      color: colors.stone,
     },
 
     sectionHeaderRow: {
@@ -703,67 +738,17 @@ function makeStyles(colors) {
       color: colors.ink,
     },
 
-    hero: {
-      borderRadius: 20,
-      overflow: 'hidden',
-      height: 190,
-      backgroundColor: colors.creamDeep,
-      marginBottom: spacing.xxl,
-    },
-    heroImage: { ...StyleSheet.absoluteFillObject, width: '100%', height: '100%' },
-    heroScrim: {
-      ...StyleSheet.absoluteFillObject,
-    },
-    heroEyebrow: {
-      position: 'absolute',
-      left: spacing.lg,
-      top: spacing.md,
-      fontFamily: typography.body.bold,
-      fontSize: 10.5,
-      letterSpacing: 1.2,
-      color: colors.stone,
-    },
-    heroTextWrap: { position: 'absolute', left: spacing.lg, right: 68, bottom: spacing.md },
-    heroTitle: {
-      fontFamily: typography.display.fontFamily,
-      fontSize: 21,
-      lineHeight: 25,
-      color: '#FAF9F6',
-    },
-    heroMeta: {
-      fontFamily: typography.body.fontFamily,
-      fontSize: typography.sizes.sm,
-      color: 'rgba(250,249,246,0.85)',
-      marginTop: 6,
-    },
-    heroPlay: {
-      position: 'absolute',
-      right: spacing.lg,
-      bottom: spacing.lg,
-      width: 42,
-      height: 42,
-      borderRadius: 21,
-      backgroundColor: colors.sageDeep,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-
-    browseRow: { gap: spacing.lg, paddingBottom: spacing.xxl, paddingRight: spacing.md },
+    browseRow: { gap: 18, paddingBottom: spacing.xxl },
     browseChip: {
       alignItems: 'center',
       justifyContent: 'center',
-      gap: spacing.sm,
-      width: 78,
+      gap: 8,
+      width: 64,
     },
-    browseIcon: {
-      width: 62,
-      height: 62,
-      borderRadius: 31,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: colors.paper,
-      borderWidth: 1,
-      borderColor: colors.hairline,
+    browseImage: {
+      width: 64,
+      height: 64,
+      borderRadius: 32,
     },
     browseLabel: {
       fontFamily: typography.body.medium,
@@ -771,9 +756,9 @@ function makeStyles(colors) {
       color: colors.inkSoft,
     },
 
-    railRow: { gap: spacing.md, paddingBottom: spacing.xl, paddingRight: spacing.md },
+    railRow: { gap: 18, paddingBottom: spacing.xxl },
     railCard: {
-      width: 88,
+      width: 84,
       alignItems: 'center',
     },
     railMain: {
@@ -786,59 +771,45 @@ function makeStyles(colors) {
       borderRadius: 38,
       backgroundColor: colors.creamDeep,
     },
-    railHeart: {
-      position: 'absolute',
-      top: -2,
-      right: 2,
-      width: 26,
-      height: 26,
-      borderRadius: 13,
-      backgroundColor: 'rgba(255,255,255,0.92)',
-    },
     railTitle: {
       fontFamily: typography.body.semibold,
       fontSize: typography.sizes.sm,
       color: colors.ink,
-      marginTop: spacing.sm,
+      marginTop: spacing.xs,
       lineHeight: 16,
       textAlign: 'center',
     },
     railMeta: {
       fontFamily: typography.body.fontFamily,
-      fontSize: typography.sizes.xs,
+      fontSize: 10.5,
       color: colors.inkFaint,
-      marginTop: 3,
+      marginTop: spacing.xs,
       textAlign: 'center',
     },
 
     searchSection: { marginTop: spacing.xs },
-    resultList: { gap: spacing.md },
+    resultList: { gap: 10 },
     resultRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: spacing.sm,
-      padding: spacing.sm,
-      borderRadius: radius.md,
-      borderWidth: 1,
-      borderColor: colors.hairline,
-      backgroundColor: colors.paper,
+      gap: spacing.md,
     },
     resultMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
     resultThumb: {
       width: 56,
       height: 56,
-      borderRadius: radius.md,
+      borderRadius: 10,
       backgroundColor: colors.creamDeep,
     },
     resultTextWrap: { flex: 1 },
     resultTitle: {
       fontFamily: typography.body.semibold,
-      fontSize: typography.sizes.base,
+      fontSize: 13.5,
       color: colors.ink,
     },
     resultMeta: {
       fontFamily: typography.body.fontFamily,
-      fontSize: typography.sizes.xs,
+      fontSize: 11.5,
       color: colors.inkFaint,
       marginTop: 3,
     },

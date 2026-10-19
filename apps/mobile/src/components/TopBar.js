@@ -80,8 +80,8 @@ export default function TopBar({
             {onSavedPress && (
               <Pressable
                 onPress={onSavedPress}
-                hitSlop={10}
-                style={styles.savedBtn}
+                hitSlop={6}
+                style={styles.actionButton}
                 accessibilityRole="button"
                 accessibilityLabel="Saved recipes"
               >
@@ -91,8 +91,8 @@ export default function TopBar({
             {onShoppingPress && (
               <Pressable
                 onPress={onShoppingPress}
-                hitSlop={10}
-                style={styles.shoppingBtn}
+                hitSlop={6}
+                style={styles.actionButton}
                 accessibilityRole="button"
                 accessibilityLabel={shoppingLabel}
               >
@@ -114,7 +114,8 @@ export default function TopBar({
             )}
             <Pressable
               onPress={pressBell}
-              hitSlop={10}
+              hitSlop={3}
+              style={styles.actionButton}
               accessibilityRole="button"
               accessibilityLabel={`Notifications, ${unreadCount} unread`}
             >
@@ -180,31 +181,23 @@ function makeStyles(colors) {
     finalHeader: { paddingHorizontal: spacing.xl },
     side: { width: 34, alignItems: 'center' },
     edgeSpacer: { width: 60 },
-    bellCluster: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    savedBtn: {
-      width: 28,
-      height: 28,
-      borderRadius: 14,
-      backgroundColor: colors.sagePale,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    shoppingBtn: {
-      width: 28,
-      height: 28,
-      borderRadius: 14,
-      backgroundColor: colors.sagePale,
+    bellCluster: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    actionButton: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: colors.creamDeep,
       alignItems: 'center',
       justifyContent: 'center',
     },
     shoppingBadge: {
       position: 'absolute',
-      top: -7,
-      right: -9,
-      minWidth: 17,
-      height: 17,
-      paddingHorizontal: 4,
-      borderRadius: 9,
+      top: -4,
+      right: -4,
+      minWidth: 16,
+      height: 16,
+      paddingHorizontal: 3,
+      borderRadius: 8,
       backgroundColor: colors.sageDeep,
       alignItems: 'center',
       justifyContent: 'center',
@@ -227,14 +220,14 @@ function makeStyles(colors) {
     brandHome: { fontFamily: typography.display.fontFamilyItalic, fontSize: 22 },
     bellDot: {
       position: 'absolute',
-      top: -1,
-      right: -2,
+      top: 8,
+      right: 9,
       width: 7,
       height: 7,
       borderRadius: 4,
-      backgroundColor: colors.sageDeep,
+      backgroundColor: colors.stone,
       borderWidth: 1.5,
-      borderColor: colors.cream,
+      borderColor: colors.creamDeep,
     },
     title: {
       fontFamily: typography.body.semibold,

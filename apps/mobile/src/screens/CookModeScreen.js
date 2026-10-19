@@ -12,11 +12,15 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import Svg, { Circle } from 'react-native-svg';
 import { usePreventRemove } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { typography, spacing, radius } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
 import RecipeImage from '../components/RecipeImage';
+import SubstitutionsSheet from '../components/SubstitutionsSheet';
+import { isCanonicalIngredientId } from '../api/substitutionService';
+import { getRecipeTimeEstimate } from '../api/recipeService';
 import { notify } from '../utils/alert';
 import { useCookHistory } from '../context/CookHistoryContext';
 import { useAuth } from '../context/AuthContext';
@@ -24,8 +28,9 @@ import { getCookHistoryErrorMessage } from '../api/cookHistoryErrors';
 import { authoredSpiceLevels, matchingCookingTimer, selectedCookingIngredients } from '../utils/cookingSelection';
 import {
   clampCookStepIndex,
-  cookModeIngredientChecklist,
+  cookModeIngredientUsages,
   cookModeSteps,
+  formatMinutes,
 } from '../utils/recipe';
 import {
   COOK_TIMER_STATES,
@@ -44,6 +49,15 @@ const IDLE_TIMER = Object.freeze({
 
 const TIMER_INPUT_LIMITS = Object.freeze({ hours: 1, minutes: 2, seconds: 2 });
 
+// Presentation only. Available choices and complete ingredient lists come from cookingSelection.
+const SPICE_PRESENTATION = Object.freeze({
+  none: { label: 'None', flames: 0, hint: 'The authored no-heat ingredient list.' },
+  mild: { label: 'Mild', flames: 1, hint: 'Just a gentle background warmth.' },
+  medium: { label: 'Medium', flames: 2, hint: 'A balanced kick.' },
+  hot: { label: 'Hot', flames: 3, hint: 'Bold and fiery — bring water.' },
+  extra_hot: { label: 'Extra Hot', flames: 4, hint: 'Bold, intense heat.' },
+});
+
 export default function CookModeScreen({ navigation, route }) {
   const { status, user, sessionIdentity } = useAuth();
   const params = route.params || {};
@@ -57,6 +71,28 @@ export default function CookModeScreen({ navigation, route }) {
   return <CookModeSession key={`${sessionKey}:${selectionKey}`} navigation={navigation} route={route} />;
 }
 
+function useServingTimeEstimate(recipe, servings, enabled) {
+  const [state, setState] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const requested = enabled && Number.isSafeInteger(recipe.servings) && servings > recipe.servings
+    && /^[a-f\d]{24}$/i.test(recipe.id || '') && Number.isFinite(Date.parse(recipe.updatedAt));
+  const key = JSON.stringify([recipe.id, recipe.updatedAt, servings, requested, attempt]);
+  const identity = useRef({ key });
+  if (identity.current.key !== key) identity.current = { key };
+  useEffect(() => {
+    if (!requested) return undefined;
+    const owner = identity.current;
+    let cancelled = false;
+    setState({ owner, phase: 'loading' });
+    getRecipeTimeEstimate(recipe.id, { servings, expectedUpdatedAt: recipe.updatedAt, baseServings: recipe.servings })
+      .then((result) => { if (!cancelled && identity.current === owner) setState({ owner, phase: 'ready', result }); })
+      .catch((error) => { if (!cancelled && identity.current === owner) setState({ owner, phase: 'error', error }); });
+    return () => { cancelled = true; };
+  }, [key]);
+  const current = requested && state?.owner === identity.current ? state : { phase: requested ? 'loading' : 'idle' };
+  return { ...current, retry: () => setAttempt((value) => value + 1) };
+}
+
 function CookModeSession({ navigation, route }) {
   const params = route.params || {};
   const recipe = params.recipe || {};
@@ -65,6 +101,8 @@ function CookModeSession({ navigation, route }) {
   // mock recipes (ids like "r1") never carry this flag and can never be
   // tracked — there is no backend identity for them to attach an event to.
   const isApiRecipe = params.recipeSource === 'api';
+  const canSelectSubstitutes = isApiRecipe && typeof recipe.id === 'string' && !!recipe.id
+    && typeof recipe.updatedAt === 'string' && Number.isFinite(Date.parse(recipe.updatedAt));
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const styles = makeStyles(colors);
@@ -284,17 +322,131 @@ function CookModeSession({ navigation, route }) {
       ? params.servings
       : baseServings;
   const spiceLevels = authoredSpiceLevels(recipe);
-  const cookSpiceLevel = spiceLevels.length > 0
+  const initialSpiceLevel = spiceLevels.length > 0
     ? (params.spiceLevel === undefined ? spiceLevels[0] : params.spiceLevel) : null;
+  const [cookSpiceLevel, setCookSpiceLevel] = useState(initialSpiceLevel);
   const selectedIngredients = selectedCookingIngredients(recipe, cookSpiceLevel);
   const checklist = useMemo(
-    () => cookModeIngredientChecklist(recipe, cookServings, params.ingredients, selectedIngredients),
-    [recipe, cookServings, params.ingredients, selectedIngredients]
+    () => cookModeIngredientUsages(recipe, cookServings, params.ingredients, selectedIngredients, cookSpiceLevel),
+    [recipe, cookServings, params.ingredients, selectedIngredients, cookSpiceLevel]
   );
 
   const [phase, setPhase] = useState('prep');
+  const [immersive, setImmersive] = useState(false);
   const [checked, setChecked] = useState({});
   const [stepIndex, setStepIndex] = useState(0);
+  const [substitutions, setSubstitutions] = useState({});
+  const defaultTimeComposition = selectedIngredients === recipe.ingredients
+    && cookSpiceLevel === (recipe.cooking?.defaultSpiceLevel ?? null) && Object.keys(substitutions).length === 0;
+  const timeEstimate = useServingTimeEstimate(recipe, cookServings, isApiRecipe && defaultTimeComposition);
+  const [substitutionRequest, setSubstitutionRequest] = useState(null);
+  const activeSubstitutionRef = useRef(null);
+  const substitutionSequenceRef = useRef(0);
+  const spicePromptRef = useRef(null);
+  const gatherRef = useRef(null);
+  gatherRef.current = { phase, checklist, checked, substitutions, cookSpiceLevel };
+
+  const explicitBaseTime = [recipe.prepTimeMinutes, recipe.cookTimeMinutes]
+    .every((value) => Number.isSafeInteger(value) && value >= 0 && value <= 1440);
+  const estimatedTime = defaultTimeComposition && timeEstimate.result?.isEstimated ? timeEstimate.result : null;
+  const timeSummary = isApiRecipe ? (
+    <View style={styles.timeSummary} accessibilityLiveRegion="polite">
+      <Text style={styles.timeSummaryText}>
+        {estimatedTime ? `ESTIMATED: ${formatMinutes(estimatedTime.totalTimeMinutes)} for ${cookServings} servings`
+          : explicitBaseTime ? `Base time: ${formatMinutes(recipe.prepTimeMinutes + recipe.cookTimeMinutes)}` : 'Base time unavailable'}
+      </Text>
+      <Text style={styles.timeSummaryText}>
+        {!defaultTimeComposition ? 'Time for the modified ingredients is unavailable. Base time describes the default recipe.'
+          : estimatedTime ? `Prep ${formatMinutes(estimatedTime.prepTimeMinutes)} · Cook ${formatMinutes(estimatedTime.cookTimeMinutes)}. ${estimatedTime.capacityCaveat || ''}`
+            : cookServings > baseServings ? timeEstimate.phase === 'loading' ? 'Loading selected-serving time estimate…'
+              : timeEstimate.error?.code === 'RECIPE_STALE' ? 'Recipe changed. Reopen recipe details for a current estimate.'
+                : 'Selected-serving estimate unavailable. Base time describes the authored recipe.'
+              : 'Authored recipe time. Step timers use their own durations.'}
+      </Text>
+      {defaultTimeComposition && timeEstimate.phase === 'error' && timeEstimate.error?.code !== 'SERVING_TIME_ESTIMATES_DISABLED' && (
+        <Pressable onPress={timeEstimate.retry} accessibilityRole="button" accessibilityLabel="Retry time estimate" style={styles.timeRetry}>
+          <Text style={styles.timeSummaryText}>Retry time estimate</Text>
+        </Pressable>
+      )}
+    </View>
+  ) : null;
+
+  const closeSubstitutionFinder = (request = activeSubstitutionRef.current) => {
+    if (activeSubstitutionRef.current !== request) return;
+    activeSubstitutionRef.current = null;
+    if (mountedRef.current) setSubstitutionRequest(null);
+  };
+
+  const openSubstitutionFinder = (ingredient, index) => {
+    const current = gatherRef.current;
+    if (!mountedRef.current || !canSelectSubstitutes || spicePromptRef.current || current.phase !== 'prep' || current.checked[index]
+      || current.checklist[index]?.usageKey !== ingredient.usageKey || !isCanonicalIngredientId(ingredient.ingredientId)) return;
+    if (activeSubstitutionRef.current?.usageKey === ingredient.usageKey) return;
+    const request = { usageKey: ingredient.usageKey, index, ingredient, sequence: ++substitutionSequenceRef.current };
+    activeSubstitutionRef.current = request;
+    setSubstitutionRequest(request);
+  };
+
+  const confirmSubstitution = (request, selection) => {
+    const current = gatherRef.current;
+    if (!mountedRef.current || spicePromptRef.current || activeSubstitutionRef.current !== request || current.phase !== 'prep'
+      || current.checked[request.index] || current.checklist[request.index]?.usageKey !== request.usageKey
+      || selection.substitution.source.id.toLowerCase() !== request.ingredient.ingredientId.toLowerCase()
+      || !isCanonicalIngredientId(selection.substitution.substitute.id)) return;
+    const next = { ...current.substitutions, [request.usageKey]: selection };
+    gatherRef.current.substitutions = next;
+    setSubstitutions(next);
+    closeSubstitutionFinder(request);
+  };
+
+  const revertSubstitution = (usageKey, replacement) => {
+    if (!mountedRef.current || gatherRef.current.substitutions[usageKey] !== replacement) return;
+    closeSubstitutionFinder();
+    const next = { ...gatherRef.current.substitutions };
+    delete next[usageKey];
+    gatherRef.current.substitutions = next;
+    setSubstitutions(next);
+  };
+
+  const updateChecked = (next) => {
+    if (!mountedRef.current) return;
+    gatherRef.current.checked = next;
+    setChecked(next);
+    closeSubstitutionFinder();
+  };
+
+  const changeSpiceLevel = (level) => {
+    const current = gatherRef.current;
+    if (!mountedRef.current || current.phase !== 'prep' || !spiceLevels.includes(level)
+      || current.cookSpiceLevel === level || spicePromptRef.current) return;
+    const prompt = { from: current.cookSpiceLevel };
+    const needsConfirmation = Object.keys(current.substitutions).length > 0;
+    const cancel = () => { if (spicePromptRef.current === prompt) spicePromptRef.current = null; };
+    const apply = () => {
+      if (!mountedRef.current || (needsConfirmation && spicePromptRef.current !== prompt)
+        || gatherRef.current.cookSpiceLevel !== prompt.from || gatherRef.current.phase !== 'prep') return;
+      spicePromptRef.current = null;
+      closeSubstitutionFinder();
+      gatherRef.current.cookSpiceLevel = level;
+      gatherRef.current.checked = {};
+      gatherRef.current.substitutions = {};
+      setCookSpiceLevel(level);
+      setChecked({});
+      setSubstitutions({});
+    };
+    if (!needsConfirmation) { apply(); return; }
+    spicePromptRef.current = prompt;
+    const message = 'Changing spice level clears your session substitutions and ingredient checklist.';
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(message)) apply();
+      else cancel();
+    } else {
+      Alert.alert('Change spice level?', message, [
+        { text: 'Keep current spice', style: 'cancel', onPress: cancel },
+        { text: 'Change spice and clear substitutions', style: 'destructive', onPress: apply },
+      ], { cancelable: true, onDismiss: cancel });
+    }
+  };
 
   const safeStepIndex = clampCookStepIndex(stepIndex, steps.length);
   const step = steps[safeStepIndex] || null;
@@ -303,12 +455,15 @@ function CookModeSession({ navigation, route }) {
   const allChecked = checklist.length > 0 && gathered === checklist.length;
 
   const toggleAll = () => {
-    setChecked(allChecked ? {} : Object.fromEntries(checklist.map((_, index) => [index, true])));
+    updateChecked(allChecked ? {} : Object.fromEntries(checklist.map((_, index) => [index, true])));
   };
 
   const startCooking = () => {
     if (steps.length === 0) return;
+    closeSubstitutionFinder();
+    spicePromptRef.current = null;
     setStepIndex(0);
+    setImmersive(false);
     setPhase('cook');
   };
 
@@ -372,6 +527,10 @@ function CookModeSession({ navigation, route }) {
       colors={colors}
       styles={styles}
       timer={timer}
+      step={step}
+      immersive={phase === 'cook' && immersive}
+      onOpenImmersive={phase === 'cook' ? () => setImmersive(true) : undefined}
+      onCloseImmersive={() => setImmersive(false)}
       input={timerInput}
       error={timerError}
       onChangeInput={updateTimerInput}
@@ -408,8 +567,6 @@ function CookModeSession({ navigation, route }) {
           onBack={() => navigation.goBack()}
         />
 
-        {timerPanel}
-
         <ScrollView
           style={styles.flex}
           contentContainerStyle={styles.prepScroll}
@@ -422,33 +579,93 @@ function CookModeSession({ navigation, route }) {
             {checklist.length} ready
           </Text>
 
+          {timeSummary}
+          {spiceLevels.length > 0 && (
+            <View style={styles.spiceCard}>
+              <View style={styles.spiceHead}>
+                <Text style={styles.spiceTitle}>Spice level</Text>
+                <Text style={styles.spiceValue}>{SPICE_PRESENTATION[cookSpiceLevel]?.label}</Text>
+              </View>
+              <View style={styles.flamePicker}>
+                {spiceLevels.map((level) => {
+                  const presentation = SPICE_PRESENTATION[level];
+                  const active = cookSpiceLevel === level;
+                  const lit = presentation.flames > 0
+                    && presentation.flames <= SPICE_PRESENTATION[cookSpiceLevel]?.flames;
+                  return (
+                    <Pressable
+                      key={level}
+                      style={styles.flameBtn}
+                      onPress={() => changeSpiceLevel(level)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Spice level ${level.replace('_', ' ')}`}
+                      accessibilityState={{ selected: active }}
+                    >
+                      <Ionicons
+                        name={lit ? 'flame' : 'flame-outline'}
+                        size={26}
+                        color={lit ? colors.favorite : colors.inkSoft}
+                        importantForAccessibility="no-hide-descendants"
+                        accessibilityElementsHidden
+                      />
+                      <Text style={[styles.flameLabel, active && styles.flameLabelOn]}>
+                        {presentation.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Text style={styles.spiceHint}>{SPICE_PRESENTATION[cookSpiceLevel]?.hint}</Text>
+            </View>
+          )}
+
           <View style={styles.checkList}>
             {checklist.map((ingredient, index) => {
               const isChecked = !!checked[index];
+              const replacement = substitutions[ingredient.usageKey];
+              const displayName = replacement ? replacement.substitution.substitute.name : ingredient.name;
+              const displayQty = replacement
+                ? (replacement.quantityConfirmed ? `${replacement.quantity} ${replacement.unit}` : 'Quantity not confirmed')
+                : ingredient.qty;
               return (
-                <Pressable
-                  key={`${ingredient.name}-${index}`}
-                  style={styles.checkRow}
-                  onPress={() =>
-                    setChecked((current) => ({ ...current, [index]: !current[index] }))
-                  }
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: isChecked }}
-                >
-                  <View style={[styles.checkbox, isChecked && styles.checkboxOn]}>
-                    {isChecked && (
-                      <Ionicons name="checkmark" size={13} color={colors.onAccent} />
-                    )}
-                  </View>
-                  <Text style={[styles.checkName, isChecked && styles.checkStruck]}>
-                    {ingredient.name}
-                  </Text>
-                  {!!ingredient.qty && (
-                    <Text style={[styles.checkQty, isChecked && styles.checkStruck]}>
-                      {ingredient.qty}
+                <View key={ingredient.usageKey} style={styles.checkUsage}>
+                  <Pressable
+                    style={styles.checkRow}
+                    onPress={() => updateChecked({ ...gatherRef.current.checked, [index]: !gatherRef.current.checked[index] })}
+                    accessibilityRole="checkbox"
+                    accessibilityLabel={`${displayName}, ingredient ${index + 1}`}
+                    accessibilityState={{ checked: isChecked }}
+                  >
+                    <View style={[styles.checkbox, isChecked && styles.checkboxOn]}>
+                      {isChecked && (
+                        <Ionicons name="checkmark" size={13} color={colors.onAccent} />
+                      )}
+                    </View>
+                    <Text style={[styles.checkName, isChecked && styles.checkStruck]}>
+                      {displayName}
                     </Text>
+                    {!!displayQty && (
+                      <Text style={[styles.checkQty, isChecked && styles.checkStruck]}>
+                        {displayQty}
+                      </Text>
+                    )}
+                  </Pressable>
+                  {replacement && (
+                    <View style={styles.substitutionDetails}>
+                      <Text style={styles.substitutedLabel}>Substituted · {replacement.quantityConfirmed ? 'User-confirmed amount (unverified)' : 'Guidance only; quantity unconfirmed'}</Text>
+                      <Text style={styles.originalUsage}>Original: {ingredient.name}{ingredient.qty ? ` · ${ingredient.qty}` : ''}</Text>
+                      <Pressable style={styles.substitutionAction} onPress={() => revertSubstitution(ingredient.usageKey, replacement)} accessibilityRole="button" accessibilityLabel={`Revert to original, ingredient ${index + 1}`}>
+                        <Text style={styles.substitutionActionText}>Revert to original</Text>
+                      </Pressable>
+                    </View>
                   )}
-                </Pressable>
+                  {!isChecked && canSelectSubstitutes && isCanonicalIngredientId(ingredient.ingredientId) && (
+                    <Pressable style={styles.substitutionAction} onPress={() => openSubstitutionFinder(ingredient, index)} accessibilityRole="button" accessibilityLabel={`Find substitute for ${ingredient.name}, ingredient ${index + 1}`}>
+                      <Ionicons name="swap-horizontal" size={16} color={colors.sageDeep} />
+                      <Text style={styles.substitutionActionText}>Find substitute</Text>
+                    </Pressable>
+                  )}
+                </View>
               );
             })}
 
@@ -459,6 +676,7 @@ function CookModeSession({ navigation, route }) {
               <Text style={styles.emptyText}>No cooking steps are available for this recipe.</Text>
             )}
           </View>
+          {timerPanel}
         </ScrollView>
 
         <View style={[styles.prepFooter, { paddingBottom: insets.bottom + spacing.lg }]}>
@@ -481,6 +699,17 @@ function CookModeSession({ navigation, route }) {
             <Text style={styles.startText}>Start cooking</Text>
           </Pressable>
         </View>
+        {substitutionRequest && (
+          <SubstitutionsSheet
+            key={substitutionRequest.sequence}
+            visible
+            selectionKey={substitutionRequest.usageKey}
+            ingredient={{ id: substitutionRequest.ingredient.ingredientId, name: substitutionRequest.ingredient.name }}
+            originalUsage={substitutionRequest.ingredient}
+            onClose={() => closeSubstitutionFinder(substitutionRequest)}
+            onConfirmSelection={(selection) => confirmSubstitution(substitutionRequest, selection)}
+          />
+        )}
       </View>
     );
   }
@@ -494,8 +723,6 @@ function CookModeSession({ navigation, route }) {
         styles={styles}
         onBack={() => navigation.goBack()}
       />
-
-      {timerPanel}
 
       <View style={styles.dotsRow}>
         {steps.map((item, index) => (
@@ -519,18 +746,30 @@ function CookModeSession({ navigation, route }) {
       <View style={styles.normal}>
         <ScrollView
           style={styles.flex}
-          contentContainerStyle={styles.stepScroll}
+          contentContainerStyle={immersive ? styles.immersive : styles.stepScroll}
           showsVerticalScrollIndicator={false}
         >
-          <RecipeImage
-            source={recipe.imageUrl ?? recipe.image}
-            style={styles.stepPhoto}
-            resizeMode="cover"
-          />
-
-          <Text style={styles.stepEyebrow}>Step {step.order}</Text>
-          <Text style={styles.instruction}>{step.text}</Text>
-
+          {immersive ? (
+            timerPanel
+          ) : (
+            <>
+              <Pressable
+                onPress={() => setImmersive(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Open immersive timer"
+              >
+                <RecipeImage
+                  source={recipe.imageUrl ?? recipe.image}
+                  style={styles.stepPhoto}
+                  resizeMode="cover"
+                />
+              </Pressable>
+              {timeSummary}
+              <Text style={styles.stepEyebrow}>Step {step.order}</Text>
+              <Text style={styles.instruction}>{step.text}</Text>
+              {timerPanel}
+            </>
+          )}
         </ScrollView>
 
         <View style={[styles.btnRow, { paddingBottom: insets.bottom + spacing.lg }]}>
@@ -554,6 +793,10 @@ function CookTimerPanel({
   colors,
   styles,
   timer,
+  step,
+  immersive,
+  onOpenImmersive,
+  onCloseImmersive,
   input,
   error,
   onChangeInput,
@@ -568,19 +811,55 @@ function CookTimerPanel({
   const stateLabel = timer.status === COOK_TIMER_STATES.COMPLETED
     ? 'Timer complete'
     : `Timer ${timer.status.toLowerCase()}, ${display} remaining`;
+  const fraction = timer.durationMs > 0
+    ? Math.min(1, Math.max(0, timer.remainingMs / timer.durationMs)) : 0;
 
   return (
-    <View style={styles.timerPanel} accessibilityLabel="Cook timer">
-      <View style={styles.timerHeadingRow}>
-        <Ionicons
-          name="time-outline"
-          size={18}
-          color={colors.stone}
-          importantForAccessibility="no-hide-descendants"
-          accessibilityElementsHidden
-        />
-        <Text style={styles.timerHeading}>Cook timer</Text>
-      </View>
+    <View style={[styles.timerPanel, immersive && styles.timerPanelImmersive]} accessibilityLabel="Cook timer">
+      {immersive ? (
+        <>
+          <Pressable
+            style={styles.ringWrap}
+            onPress={onCloseImmersive}
+            accessibilityRole="button"
+            accessibilityLabel="Back to cooking step"
+            accessibilityHint={stateLabel}
+          >
+            <Svg width={220} height={220} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <Circle cx={110} cy={110} r={100} stroke={colors.sagePale} strokeWidth={10} fill="none" />
+              <Circle
+                testID="cook-timer-progress"
+                cx={110} cy={110} r={100}
+                stroke={colors.sageDeep} strokeWidth={10} fill="none"
+                strokeLinecap="round"
+                strokeDasharray={`${fraction * 2 * Math.PI * 100} ${2 * Math.PI * 100}`}
+                transform="rotate(-90 110 110)"
+              />
+            </Svg>
+            <View style={styles.ringCenter}>
+              <Text style={styles.ringTime} accessibilityLabel={stateLabel}>{display}</Text>
+              <Text style={[styles.ringCaption, timer.status === COOK_TIMER_STATES.COMPLETED && styles.timerDone]}>
+                {timer.status === COOK_TIMER_STATES.COMPLETED ? 'DONE' : timer.status === COOK_TIMER_STATES.IDLE ? 'READY' : timer.status}
+              </Text>
+            </View>
+          </Pressable>
+          <View style={styles.immersiveText}>
+            <Text style={styles.stepTitleSm}>Step {step.order}</Text>
+            <Text style={styles.instructionSm}>{step.text}</Text>
+          </View>
+        </>
+      ) : (
+        <View style={styles.timerHeadingRow}>
+          <Ionicons
+            name="time-outline"
+            size={18}
+            color={colors.stone}
+            importantForAccessibility="no-hide-descendants"
+            accessibilityElementsHidden
+          />
+          <Text style={styles.timerHeading}>Cook timer</Text>
+        </View>
+      )}
 
       {timer.status === COOK_TIMER_STATES.IDLE ? (
         <>
@@ -638,9 +917,21 @@ function CookTimerPanel({
         </>
       ) : (
         <>
-          <Text style={styles.timerReadout} accessibilityLabel={stateLabel}>
-            {timer.status === COOK_TIMER_STATES.COMPLETED ? 'Timer complete' : display}
-          </Text>
+          {!immersive && (
+            <Pressable
+              style={styles.timerReadoutButton}
+              onPress={onOpenImmersive}
+              accessible={!!onOpenImmersive}
+              accessibilityRole={onOpenImmersive ? 'button' : undefined}
+              accessibilityLabel={onOpenImmersive ? 'Expand cook timer' : undefined}
+              accessibilityHint={stateLabel}
+            >
+              <Ionicons name={timer.status === COOK_TIMER_STATES.COMPLETED ? 'checkmark-circle' : 'time-outline'} size={16} color={colors.stone} />
+              <Text style={[styles.timerReadout, timer.status === COOK_TIMER_STATES.COMPLETED && styles.timerDone]} accessibilityLabel={stateLabel}>
+                {timer.status === COOK_TIMER_STATES.COMPLETED ? 'Timer complete' : display}
+              </Text>
+            </Pressable>
+          )}
           <View style={styles.timerActions}>
             {timer.status === COOK_TIMER_STATES.RUNNING && (
               <Pressable
@@ -672,6 +963,11 @@ function CookTimerPanel({
             </Pressable>
           </View>
         </>
+      )}
+      {immersive && (
+        <Pressable style={styles.timerBackButton} onPress={onCloseImmersive} accessibilityRole="button" accessibilityLabel="Show cooking step">
+          <Text style={styles.timerSecondaryText}>Back to step</Text>
+        </Pressable>
       )}
     </View>
   );
@@ -745,6 +1041,34 @@ function makeStyles(colors) {
       fontSize: 12.5,
       color: colors.inkFaint,
     },
+    spiceCard: {
+      marginTop: spacing.lg,
+      padding: spacing.md,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: colors.hairline,
+      backgroundColor: colors.paper,
+    },
+    spiceHead: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      marginBottom: spacing.md,
+    },
+    spiceTitle: { fontFamily: typography.body.bold, fontSize: 13, color: colors.ink },
+    spiceValue: { fontFamily: typography.body.semibold, fontSize: 12, color: colors.favorite },
+    flamePicker: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.xs },
+    flameBtn: { flexGrow: 1, flexBasis: 48, minWidth: 48, minHeight: 48, alignItems: 'center', gap: 4, paddingVertical: 2 },
+    flameLabel: { fontFamily: typography.body.medium, fontSize: 9.5, color: colors.inkSoft, textAlign: 'center' },
+    flameLabelOn: { fontFamily: typography.body.bold, color: colors.ink },
+    spiceHint: {
+      fontFamily: typography.body.fontFamily,
+      fontSize: 11.5,
+      color: colors.inkSoft,
+      marginTop: spacing.md,
+    },
     checkList: {
       marginTop: spacing.lg,
       borderTopWidth: 1,
@@ -755,9 +1079,13 @@ function makeStyles(colors) {
       alignItems: 'center',
       gap: 12,
       paddingVertical: 13,
-      borderBottomWidth: 1,
-      borderBottomColor: colors.hairline,
     },
+    checkUsage: { borderBottomWidth: 1, borderBottomColor: colors.hairline },
+    substitutionDetails: { paddingLeft: 34 },
+    substitutedLabel: { fontFamily: typography.body.semibold, fontSize: 12, color: colors.inkSoft },
+    originalUsage: { fontFamily: typography.body.fontFamily, fontSize: 12, lineHeight: 18, color: colors.inkSoft, marginTop: spacing.xs },
+    substitutionAction: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.sm },
+    substitutionActionText: { fontFamily: typography.body.semibold, fontSize: 13, color: colors.inkSoft },
     checkbox: {
       width: 22,
       height: 22,
@@ -876,14 +1204,22 @@ function makeStyles(colors) {
       color: colors.inkSoft,
     },
     timerPanel: {
-      marginHorizontal: spacing.xl,
-      marginBottom: spacing.sm,
-      padding: spacing.md,
-      borderWidth: 1,
-      borderColor: colors.hairline,
-      borderRadius: radius.lg,
-      backgroundColor: colors.creamDeep,
+      marginTop: 18,
+      marginBottom: spacing.md,
     },
+    timerPanelImmersive: { alignSelf: 'stretch', alignItems: 'center', marginTop: 0, marginBottom: 0 },
+    immersive: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.xxl, gap: spacing.xxl },
+    ringWrap: { width: 220, height: 220, alignItems: 'center', justifyContent: 'center' },
+    ringCenter: { position: 'absolute', alignItems: 'center' },
+    timeSummary: { marginVertical: spacing.sm },
+    timeSummaryText: { fontFamily: typography.body.regular, fontSize: 12, lineHeight: 18, color: colors.inkSoft },
+    timeRetry: { minWidth: 48, minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start' },
+    ringTime: { fontFamily: typography.display.fontFamily, fontSize: 40, fontVariant: ['tabular-nums'], color: colors.ink },
+    ringCaption: { fontFamily: typography.body.fontFamily, fontSize: 11, letterSpacing: 1.1, color: colors.inkSoft, marginTop: 4 },
+    immersiveText: { alignItems: 'center', maxWidth: 300, marginTop: spacing.xxl },
+    stepTitleSm: { fontFamily: typography.display.fontFamily, fontSize: 19, color: colors.ink, textAlign: 'center' },
+    instructionSm: { fontFamily: typography.body.fontFamily, fontSize: 13, color: colors.inkSoft, textAlign: 'center', marginTop: 8 },
+    timerBackButton: { minHeight: 48, justifyContent: 'center' },
     timerHeadingRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -891,7 +1227,7 @@ function makeStyles(colors) {
     },
     timerHeading: {
       fontFamily: typography.body.semibold,
-      fontSize: 13,
+      fontSize: 14,
       color: colors.ink,
     },
     timerInputs: {
@@ -932,21 +1268,23 @@ function makeStyles(colors) {
       color: colors.error || '#9b2c2c',
       textAlign: 'center',
     },
+    timerReadoutButton: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, alignSelf: 'flex-start' },
     timerReadout: {
-      marginTop: spacing.sm,
       fontFamily: typography.display.fontFamily,
-      fontSize: 28,
-      color: colors.ink,
-      textAlign: 'center',
+      fontSize: 22,
+      fontVariant: ['tabular-nums'],
+      color: colors.inkSoft,
     },
+    timerDone: { color: colors.success },
     timerActions: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       justifyContent: 'center',
       gap: 10,
-      marginTop: spacing.sm,
+      marginTop: spacing.md,
     },
     timerPrimaryButton: {
-      minHeight: 42,
+      minHeight: 48,
       minWidth: 110,
       paddingHorizontal: spacing.md,
       borderRadius: radius.pill,
@@ -957,7 +1295,7 @@ function makeStyles(colors) {
       marginTop: spacing.sm,
     },
     timerSecondaryButton: {
-      minHeight: 42,
+      minHeight: 48,
       minWidth: 100,
       paddingHorizontal: spacing.md,
       borderRadius: radius.pill,

@@ -190,7 +190,7 @@ export default function SavedScreen({ navigation }) {
         );
       }
       if (favoritesCover.length === 1) {
-        return <RecipeImage source={favoritesCover[0].recipe.imageUrl} style={styles.coverFull} />;
+        return <RecipeImage source={favoritesCover[0].recipe.imageUrl} style={styles.coverFull} resizeMode="cover" />;
       }
       return (
         <View style={styles.coverGrid}>
@@ -199,6 +199,7 @@ export default function SavedScreen({ navigation }) {
               key={entry.recipe.id}
               source={entry.recipe.imageUrl}
               style={styles.coverQuad}
+              resizeMode="cover"
             />
           ))}
         </View>
@@ -224,12 +225,12 @@ export default function SavedScreen({ navigation }) {
       );
     }
     if (covers.length === 1) {
-      return <RecipeImage source={covers[0]} style={styles.coverFull} />;
+      return <RecipeImage source={covers[0]} style={styles.coverFull} resizeMode="cover" />;
     }
     return (
       <View style={styles.coverGrid}>
         {covers.slice(0, 4).map((url, index) => (
-          <RecipeImage key={`${item.id}-${index}`} source={url} style={styles.coverQuad} />
+          <RecipeImage key={`${item.id}-${index}`} source={url} style={styles.coverQuad} resizeMode="cover" />
         ))}
       </View>
     );
@@ -457,7 +458,8 @@ function makeStyles(colors) {
     gridRow: { justifyContent: 'space-between', marginBottom: 14 },
     card: { width: '47.5%' },
     cardImg: {
-      height: 96,
+      width: '100%',
+      aspectRatio: 1.5,
       borderRadius: 14,
       backgroundColor: colors.creamDeep,
       overflow: 'hidden',
@@ -465,7 +467,7 @@ function makeStyles(colors) {
       justifyContent: 'center',
     },
     coverFull: { width: '100%', height: '100%' },
-    coverGrid: { width: '100%', height: '100%', flexDirection: 'row', flexWrap: 'wrap' },
+    coverGrid: { width: '100%', height: '100%', flexDirection: 'row', flexWrap: 'wrap', alignContent: 'stretch' },
     coverQuad: { width: '50%', height: '50%' },
     cardTitle: {
       fontFamily: typography.body.semibold,

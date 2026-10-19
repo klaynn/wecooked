@@ -5,8 +5,8 @@
 //
 //     Home | Community | (+) | Swaps | Profile
 //
-// where the centre "+" is a raised action button in <TabBar> that opens
-// <PlusMenu> — NOT a Tab.Screen / navigation route.
+// where the centre chef action in <TabBar> opens Ask the Chef directly — NOT a
+// Tab.Screen / navigation route.
 //
 // The mobile workspace has no RN renderer (see jest.config.js), so the
 // invariants are encoded as source assertions. "Forbidden" checks run against a
@@ -78,18 +78,16 @@ describe('TabBar — centre action, not a route', () => {
     expect(tabNames).toEqual(['Home', 'Community', 'Swaps', 'Profile']);
   });
 
-  it('renders the centre chef icon as a Pressable that opens PlusMenu via local state', () => {
-    expect(tabBar).toMatch(/import PlusMenu from '\.\/PlusMenu'/);
-    expect(tabBar).toMatch(/const \[menuOpen, setMenuOpen\] = useState\(false\)/);
-    expect(tabBar).toMatch(/onPress=\{\(\) => setMenuOpen\(true\)\}/);
+  it('renders the centre chef icon as a Pressable that opens Ask the Chef directly', () => {
+    expect(tabBar).not.toMatch(/import PlusMenu/);
+    expect(tabBar).toMatch(/onPress=\{\(\) => navigation\.navigate\('Assistant'\)\}/);
     expect(tabBar).toMatch(/<MaterialCommunityIcons name="chef-hat"/);
-    expect(tabBar).toMatch(/<PlusMenu\s+visible=\{menuOpen\}/);
+    expect(tabBar).not.toMatch(/<PlusMenu/);
   });
 
-  it('never navigates to a "+"/Assistant/MealPlan route from the centre button', () => {
-    // The only navigate() in TabBar is the per-tab press.
+  it('navigates the centre button to Assistant and tab buttons to their registered names', () => {
     const targets = [...tabBar.matchAll(/navigation\.navigate\(([^)]*)\)/g)].map((m) => m[1].trim());
-    expect(targets).toEqual(['tab.name']);
+    expect(targets).toEqual(['tab.name', "'Assistant'"]);
   });
 
   it('tab press targets a REGISTERED route name, never a route-instance key', () => {
@@ -132,7 +130,7 @@ describe('TabBar — centre action, not a route', () => {
     expect(tabBar).toMatch(/minWidth: 50/);
     expect(tabBar).toMatch(/height: TAB_BAR_ITEM_HEIGHT/);
     expect(tabBar).toMatch(/hitSlop=\{6\}/);
-    expect(tabBar).toMatch(/accessibilityLabel="Quick actions"/);
+    expect(tabBar).toMatch(/accessibilityLabel="Ask the Chef"/);
   });
 
   it('derives last-row clearance from the actual pill geometry for all four tabs', () => {

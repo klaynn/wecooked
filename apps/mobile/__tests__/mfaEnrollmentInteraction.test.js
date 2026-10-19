@@ -14,6 +14,7 @@ jest.mock('react-native', () => {
   };
 });
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('../src/components/TopBar', () => ({ __esModule: true, default: () => null }));
 jest.mock('../src/components/Input', () => ({
   __esModule: true,

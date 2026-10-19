@@ -126,6 +126,19 @@ function renderSearch(routeParams = {}) {
   return { view, navigation };
 }
 
+function openFilterPanel(view) {
+  const toggle = view.UNSAFE_getAllByType('Pressable').find((node) =>
+    node.props.accessibilityLabel?.startsWith('Filters, ')
+  );
+  if (!toggle?.props.accessibilityState?.expanded) fireEvent.press(toggle);
+}
+
+function selectSort(view, label) {
+  openFilterPanel(view);
+  fireEvent.press(view.getByLabelText(`Sort: ${label}`));
+  fireEvent.press(view.getByLabelText('Apply recipe filters'));
+}
+
 function renderSheet(overrides = {}) {
   const props = {
     visible: true,
@@ -171,7 +184,7 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-it('renders the Search shell and eight visible sort controls in the one list header', async () => {
+it('keeps sort controls collapsed until Filters is opened', async () => {
   listRecipes.mockResolvedValueOnce(page([]));
   const { view } = renderSearch();
   await waitFor(() => expect(listRecipes).toHaveBeenCalledTimes(1));
@@ -179,6 +192,8 @@ it('renders the Search shell and eight visible sort controls in the one list hea
   expect(view.UNSAFE_getByType('TopBar').props.variant).toBe('discover');
   expect(view.UNSAFE_getByType('TopBar').props.transparent).toBe(true);
   expect(view.getByLabelText('Search recipes').props.placeholder).toBe('Search recipes...');
+  expect(view.queryByLabelText('Sort: Title: A-Z')).toBeNull();
+  fireEvent.press(view.getByLabelText('Filters, none active'));
   for (const label of [
     'Sort: Title: A-Z', 'Sort: Title: Z-A', 'Sort: Newest added',
     'Sort: Oldest added', 'Sort: Prep time: low to high', 'Sort: Prep time: high to low',
@@ -202,7 +217,7 @@ it('starts with a collapsed accessible filter panel and available refresh/pagina
   await waitFor(() => expect(listRecipes).toHaveBeenLastCalledWith({ sort: 'titleAsc', page: 1, limit: 20 }));
   fireEvent.press(view.getByLabelText('Filters, none active'));
   expect(view.getByLabelText('Filters, none active').props.accessibilityState.expanded).toBe(true);
-  for (const label of ['Region', 'Category', 'Dietary', 'Total time', 'Maximum prep minutes', 'Ingredient']) {
+  for (const label of ['Region', 'Category', 'Difficulty', 'Dietary', 'Total time', 'Maximum prep minutes', 'Ingredient', 'Sort']) {
     expect(view.getByText(label)).toBeOnTheScreen();
   }
   expect(view.queryByText(/Vibe|Craving/)).toBeNull();
@@ -226,6 +241,29 @@ it('keeps all 18 regions in a bounded chooser and stages selection until Apply',
   expect(props.onApply).toHaveBeenCalledWith(expect.objectContaining({ region: REGION_OPTIONS[18].value }));
 });
 
+it('Reset restores every filter and sort to defaults before Apply', () => {
+  const { props, view } = renderSheet({ appliedFilters: { difficulty: 'hard', sort: 'newest' } });
+  expect(view.getByLabelText('Sort: Newest added').props.accessibilityState.selected).toBe(true);
+  fireEvent.press(view.getByLabelText('Dietary: Vegan'));
+  fireEvent.press(view.getByLabelText('Sort: Top Rated'));
+  fireEvent.press(view.getByLabelText('Reset recipe filters'));
+  expect(view.getByLabelText('Difficulty: Any').props.accessibilityState.selected).toBe(true);
+  expect(view.getByLabelText('Dietary: Vegan').props.accessibilityState.checked).toBe(false);
+  expect(view.getByLabelText('Sort: Title: A-Z').props.accessibilityState.selected).toBe(true);
+  expect(props.onApply).not.toHaveBeenCalled();
+  fireEvent.press(view.getByLabelText('Apply recipe filters'));
+  expect(props.onApply).toHaveBeenCalledWith({ sort: 'titleAsc' });
+});
+
+it('Cancel closes the filter panel without applying staged sort or filters', () => {
+  const { props, view } = renderSheet({ appliedFilters: { sort: 'titleAsc' } });
+  fireEvent.press(view.getByLabelText('Difficulty: Hard'));
+  fireEvent.press(view.getByLabelText('Sort: Newest added'));
+  fireEvent.press(view.getByLabelText('Close recipe filters'));
+  expect(props.onCancel).toHaveBeenCalledTimes(1);
+  expect(props.onApply).not.toHaveBeenCalled();
+});
+
 it('renders only real card metadata and preserves the separate favorite and API route', async () => {
   const item = { ...recipe('photo', 'Long recipe title'), imageUrl: 'https://example.com/recipe.jpg', cookTimeMinutes: 20 };
   listRecipes.mockResolvedValueOnce(page([item]));
@@ -244,10 +282,12 @@ it('prevents blank-query Relevance without substituting a different server sort'
   listRecipes.mockResolvedValueOnce(page([]));
   const { view } = renderSearch();
   await waitFor(() => expect(listRecipes).toHaveBeenCalledTimes(1));
+  openFilterPanel(view);
   fireEvent.press(view.getByLabelText('Sort: Relevance'));
+  fireEvent.press(view.getByLabelText('Apply recipe filters'));
   expect(view.getByText('Enter a search term to sort by Relevance.')).toBeOnTheScreen();
   expect(listRecipes).toHaveBeenCalledTimes(1);
-  expect(view.getByLabelText('Sort: Title: A-Z').props.accessibilityState.selected).toBe(true);
+  expect(view.getByLabelText('Sorted by Title: A-Z')).toBeOnTheScreen();
 });
 
 it('sends current search, all filters, and Relevance in one authoritative request', async () => {
@@ -259,7 +299,7 @@ it('sends current search, all filters, and Relevance in one authoritative reques
   await waitFor(() => expect(listRecipes).toHaveBeenLastCalledWith({
     search: 'adobo', sort: 'titleAsc', page: 1, limit: 20,
   }));
-  fireEvent.press(view.getByLabelText('Sort: Relevance'));
+  selectSort(view, 'Relevance');
   await waitFor(() => expect(listRecipes).toHaveBeenLastCalledWith({
     search: 'adobo', sort: 'relevance', page: 1, limit: 20,
   }));
@@ -271,7 +311,7 @@ it('requests Top Rated and renders the server page without local reordering', as
     .mockResolvedValueOnce(page([recipe('low', 'Server First'), recipe('high', 'Server Second')]));
   const { view } = renderSearch();
   await waitFor(() => expect(listRecipes).toHaveBeenCalledTimes(1));
-  fireEvent.press(view.getByLabelText('Sort: Top Rated'));
+  selectSort(view, 'Top Rated');
   await view.findByText('Server First');
   expect(listRecipes).toHaveBeenLastCalledWith({ sort: 'topRated', page: 1, limit: 20 });
   const labels = view.UNSAFE_getAllByType('Pressable')
@@ -354,7 +394,7 @@ it('restarts already-debounced A when unsettled B is reverted before debounce', 
   expect(view.getByText('Replacement A')).toBeOnTheScreen();
 });
 
-it('preserves unapplied narrowing edits when sort changes while filters are expanded', async () => {
+it('stages sort with narrowing filters until Apply and closes the panel afterward', async () => {
   listRecipes.mockResolvedValue(page([]));
   const { view } = renderSearch();
   await waitFor(() => expect(listRecipes).toHaveBeenCalledTimes(1));
@@ -363,11 +403,12 @@ it('preserves unapplied narrowing edits when sort changes while filters are expa
   fireEvent.press(view.getByLabelText('Difficulty: Hard'));
   expect(view.getByLabelText('Difficulty: Hard').props.accessibilityState).toEqual({ selected: true });
   fireEvent.press(view.getByLabelText('Sort: Newest added'));
-  await waitFor(() => expect(listRecipes).toHaveBeenLastCalledWith({ sort: 'newest', page: 1, limit: 20 }));
   expect(view.getByLabelText('Difficulty: Hard').props.accessibilityState).toEqual({ selected: true });
+  expect(listRecipes).toHaveBeenCalledTimes(1);
 
   fireEvent.press(view.getByLabelText('Apply recipe filters'));
   await waitFor(() => expect(listRecipes).toHaveBeenLastCalledWith({ difficulty: 'hard', sort: 'newest', page: 1, limit: 20 }));
+  expect(view.queryByLabelText('Sort: Newest added')).toBeNull();
 });
 
 it('invalidates A immediately when B is typed before B debounce fires', async () => {
@@ -753,7 +794,7 @@ it('preserves sort through screen Clear while clearing query and narrowing filte
   listRecipes.mockResolvedValue(page([]));
   const { view } = renderSearch();
   await waitFor(() => expect(listRecipes).toHaveBeenCalledTimes(1));
-  fireEvent.press(view.getByLabelText('Sort: Newest added'));
+  selectSort(view, 'Newest added');
   await waitFor(() => expect(listRecipes).toHaveBeenLastCalledWith({ sort: 'newest', page: 1, limit: 20 }));
   fireEvent.press(view.getByLabelText('Filters, none active'));
   fireEvent.press(view.getByLabelText('Difficulty: Hard'));

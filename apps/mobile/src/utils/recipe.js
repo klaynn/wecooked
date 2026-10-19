@@ -137,13 +137,20 @@ export function cookModeSteps(recipe) {
 // ingredient usage. The fallback strings preserve the existing route contract
 // for compatibility. Scaling is display-only and never mutates the recipe.
 export function cookModeIngredientChecklist(recipe, selectedServings, fallbackLines = [], selectedEntries = null) {
+  return cookModeIngredientUsages(recipe, selectedServings, fallbackLines, selectedEntries)
+    .map(({ name, qty }) => ({ name, qty }));
+}
+
+// Identity follows the authored usage index, before invalid rows are filtered.
+// Canonical ingredient identity alone cannot distinguish repeated usages.
+export function cookModeIngredientUsages(recipe, selectedServings, fallbackLines = [], selectedEntries = null, spiceLevel = null) {
   const entries = Array.isArray(selectedEntries) ? selectedEntries
     : Array.isArray(recipe && recipe.ingredients) ? recipe.ingredients : [];
   const baseServings = Number(recipe && recipe.servings);
   const displayServings = Number(selectedServings);
 
   const structured = entries
-    .map((entry) => {
+    .map((entry, usageIndex) => {
       if (!entry || !entry.ingredient || !entry.ingredient.name) return null;
 
       let name = entry.ingredient.name;
@@ -160,7 +167,12 @@ export function cookModeIngredientChecklist(recipe, selectedServings, fallbackLi
           .join(' ');
       }
 
-      return { name, qty };
+      return {
+        name,
+        qty,
+        ingredientId: typeof entry.ingredient.id === 'string' ? entry.ingredient.id.trim() : null,
+        usageKey: JSON.stringify([recipe?.id ?? null, recipe?.updatedAt ?? null, spiceLevel, usageIndex]),
+      };
     })
     .filter(Boolean);
 
@@ -169,7 +181,12 @@ export function cookModeIngredientChecklist(recipe, selectedServings, fallbackLi
 
   return (Array.isArray(fallbackLines) ? fallbackLines : [])
     .filter((line) => typeof line === 'string' && line.trim().length > 0)
-    .map((line) => ({ name: line, qty: '' }));
+    .map((line, index) => ({
+      name: line,
+      qty: '',
+      ingredientId: null,
+      usageKey: JSON.stringify([recipe?.id ?? null, recipe?.updatedAt ?? null, spiceLevel, `legacy:${index}`]),
+    }));
 }
 
 export function clampCookStepIndex(index, stepCount) {

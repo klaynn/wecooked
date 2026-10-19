@@ -10,6 +10,8 @@ import {
   ActivityIndicator,
   AccessibilityInfo,
   BackHandler,
+  Modal,
+  Keyboard,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { typography, spacing, radius } from '../theme/theme';
@@ -35,7 +37,7 @@ const REGISTRATION_PASSWORD_TOO_LONG = 'Password is too long. Please shorten it.
 const REGISTRATION_UNSUPPORTED_CHARACTERS =
   "Some characters aren't supported. Please choose different characters.";
 const REGISTRATION_PASSWORD_MESSAGES = new Map([
-  [NEW_PASSWORD_ERROR_MESSAGES.MIN_CHARS, `Use ${PASSWORD_MIN_CHARS}+ characters in your password.`],
+  [NEW_PASSWORD_ERROR_MESSAGES.MIN_CHARS, `Use at least ${PASSWORD_MIN_CHARS} characters in your password.`],
   [NEW_PASSWORD_ERROR_MESSAGES.UPPERCASE, 'Add an uppercase letter to your password.'],
   [NEW_PASSWORD_ERROR_MESSAGES.LOWERCASE, 'Add a lowercase letter to your password.'],
   [NEW_PASSWORD_ERROR_MESSAGES.DIGIT, 'Add a number to your password.'],
@@ -49,6 +51,7 @@ function registrationPasswordMessage(message) {
 }
 
 function registrationPasswordError(value) {
+  if (value.length === 0) return 'Password is required.';
   const errors = validateNewPassword(value);
   const firstError = errors.includes(NEW_PASSWORD_ERROR_MESSAGES.MAX_BYTES)
     ? NEW_PASSWORD_ERROR_MESSAGES.MAX_BYTES
@@ -123,6 +126,7 @@ export default function RegisterScreen({ navigation }) {
   const [fieldErrors, setFieldErrors] = useState({});
   const [legalAcknowledged, setLegalAcknowledged] = useState(false);
   const [legalError, setLegalError] = useState(null);
+  const [legalDocument, setLegalDocument] = useState(null);
   const inFlightRef = useRef(false);
 
   // The SAME hook, and therefore the same real flow, that Login uses: there is
@@ -163,9 +167,10 @@ export default function RegisterScreen({ navigation }) {
 
   const openLegal = (route) => {
     if (inFlightRef.current) return;
-    // A stack push keeps this Register instance and its in-progress form.
-    navigation.navigate(route);
+    Keyboard.dismiss();
+    setLegalDocument(route);
   };
+  const closeLegal = () => setLegalDocument(null);
 
   const toggleLegalAcknowledgement = () => {
     setLegalAcknowledged((current) => !current);
@@ -297,7 +302,7 @@ export default function RegisterScreen({ navigation }) {
               setPassword(value);
               setFieldErrors((current) => ({ ...current, password: null }));
             }}
-            placeholder="At least 8 characters"
+            placeholder="Use at least 8 characters"
             secureTextEntry
             autoCapitalize="none"
             autoCorrect={false}
@@ -314,6 +319,7 @@ export default function RegisterScreen({ navigation }) {
                 onPress={toggleLegalAcknowledgement}
                 disabled={busy}
                 style={styles.legalCheckboxTarget}
+                hitSlop={8}
                 accessibilityRole="checkbox"
                 accessibilityLabel="I acknowledge the Terms & Conditions and Privacy Policy"
                 accessibilityState={{ checked: legalAcknowledged, disabled: busy }}
@@ -323,31 +329,31 @@ export default function RegisterScreen({ navigation }) {
                   {legalAcknowledged && <Text style={styles.legalCheckmark}>✓</Text>}
                 </View>
               </Pressable>
-              <View style={styles.legalCopy}>
-                <Text style={styles.legalAcknowledgement}>I agree to the</Text>
-                <View style={styles.legalLinks}>
-                  <Pressable
-                    onPress={() => openLegal('Terms')}
-                    disabled={busy}
-                    style={styles.legalLinkTarget}
-                    accessibilityRole="link"
-                    accessibilityLabel="Terms & Conditions"
-                    accessibilityState={{ disabled: busy }}
-                  >
-                    <Text style={styles.legalLink}>Terms & Conditions</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => openLegal('Privacy')}
-                    disabled={busy}
-                    style={styles.legalLinkTarget}
-                    accessibilityRole="link"
-                    accessibilityLabel="Privacy Policy"
-                    accessibilityState={{ disabled: busy }}
-                  >
-                    <Text style={styles.legalLink}>Privacy Policy</Text>
-                  </Pressable>
-                </View>
-              </View>
+              <Text style={styles.legalAcknowledgement}>
+                I agree to the{' '}
+                <Text
+                  onPress={() => openLegal('Terms')}
+                  disabled={busy}
+                  style={styles.legalLink}
+                  accessibilityRole="link"
+                  accessibilityLabel="Terms & Conditions"
+                  accessibilityState={{ disabled: busy }}
+                >
+                  Terms & Conditions
+                </Text>
+                {' and\u00a0'}
+                <Text
+                  onPress={() => openLegal('Privacy')}
+                  disabled={busy}
+                  style={styles.legalLink}
+                  accessibilityRole="link"
+                  accessibilityLabel="Privacy Policy"
+                  accessibilityState={{ disabled: busy }}
+                >
+                  Privacy Policy
+                </Text>
+                .
+              </Text>
             </View>
             {legalError && (
               <Text style={styles.legalError} accessibilityLiveRegion="polite">
@@ -426,7 +432,30 @@ export default function RegisterScreen({ navigation }) {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+      {legalDocument && (
+        <RegistrationLegalSheet document={legalDocument} onClose={closeLegal} />
+      )}
     </View>
+  );
+}
+
+function RegistrationLegalSheet({ document, onClose }) {
+  // Reuse the existing policy text and back control without unmounting the form.
+  const PolicyScreen = document === 'Terms'
+    ? require('./TermsScreen').default
+    : require('./PrivacyScreen').default;
+  return (
+    <Modal
+      visible
+      animationType="slide"
+      presentationStyle="pageSheet"
+      allowSwipeDismissal
+      onRequestClose={onClose}
+    >
+      <View style={{ flex: 1 }} accessibilityViewIsModal>
+        <PolicyScreen navigation={{ goBack: onClose }} />
+      </View>
+    </Modal>
   );
 }
 
@@ -470,34 +499,37 @@ function makeStyles(colors, isDark) {
     legalSection: { marginTop: spacing.sm },
     legalConsentRow: {
       flexDirection: 'row',
-      alignItems: 'center',
+      alignItems: 'flex-start',
       gap: spacing.xs,
     },
-    legalCheckboxTarget: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+    legalCheckboxTarget: { width: 24, minHeight: 24, paddingTop: 3, alignItems: 'center', justifyContent: 'flex-start' },
     legalCheckbox: {
-      width: 24,
-      height: 24,
-      borderWidth: 2,
-      borderRadius: radius.sm,
-      borderColor: colors.sageDeep,
+      width: typography.sizes.sm,
+      height: typography.sizes.sm,
+      borderWidth: 1.25,
+      borderRadius: 3,
+      borderColor: isDark ? '#FFFFFF' : '#000000',
+      opacity: 0.45,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    legalCheckboxChecked: { backgroundColor: colors.sageDeep },
-    legalCheckmark: { color: colors.onAccent, fontFamily: typography.body.bold, fontSize: 16 },
+    legalCheckboxChecked: { backgroundColor: colors.sageDeep, borderColor: colors.sageDeep, opacity: 1 },
+    legalCheckmark: { color: colors.onAccent, fontFamily: typography.body.bold, fontSize: 10, lineHeight: typography.sizes.sm },
     legalAcknowledgement: {
       fontFamily: typography.body.fontFamily,
-      fontSize: typography.sizes.base,
-      color: colors.ink,
+      fontSize: typography.sizes.sm,
+      lineHeight: 18,
+      color: colors.inkSoft,
+      flex: 1,
+      flexShrink: 1,
     },
-    legalCopy: { flex: 1 },
-    legalLinks: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.md },
-    legalLinkTarget: { minHeight: 48, justifyContent: 'center' },
     legalLink: {
       fontFamily: typography.body.semibold,
-      fontSize: typography.sizes.base,
-      color: isDark ? colors.sage : colors.sageDeep,
+      fontSize: typography.sizes.sm,
+      lineHeight: 18,
+      color: isDark ? colors.sage : colors.textSecondary,
       textDecorationLine: 'underline',
+      flexShrink: 1,
     },
     legalError: {
       fontFamily: typography.body.medium,

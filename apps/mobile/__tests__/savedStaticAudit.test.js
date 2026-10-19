@@ -52,7 +52,7 @@ describe('Saved keeps Favorites, smart collections, and user Collections server-
     expect(savedCode).toMatch(/numColumns=\{2\}/);
     expect(savedCode).toMatch(/My Collections/);
     expect(savedCode).toMatch(/accessibilityLabel="Grocery list"/);
-    expect(raw).toMatch(/cardImg: \{[\s\S]*?height: 96,[\s\S]*?borderRadius: 14/);
+    expect(raw).toMatch(/cardImg: \{[\s\S]*?width: '100%',[\s\S]*?aspectRatio: 1\.5,[\s\S]*?borderRadius: 14/);
     expect(raw).toMatch(/gridRow: \{ justifyContent: 'space-between', marginBottom: 14 \}/);
     expect(savedCode).toMatch(/item\.type === 'smart' && \(!smartTrusted \|\| smartStatus !== 'ready'\)/);
   });
@@ -113,6 +113,7 @@ describe('Saved keeps Favorites, smart collections, and user Collections server-
     expect(raw).toMatch(/import RecipeImage from '\.\.\/components\/RecipeImage'/);
     expect(code).toMatch(/source=\{(favoritesCover\[0\]|entry)\.recipe\.imageUrl\}/);
     expect(code).toMatch(/covers\[0\]/);
+    expect(code.match(/resizeMode="cover"/g)).toHaveLength(4);
     expect(code).not.toMatch(/https?:\/\//);
     expect(code).not.toMatch(/unsplash|picsum|pravatar|gmanews/i);
     expect(code).not.toMatch(/\{\s*uri:\s*require\(/);
