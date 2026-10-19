@@ -57,3 +57,13 @@ Owner direction recorded: keep **Bitwarden Secrets Manager** as the intended pro
 - `MFA_ENROLLMENT_ENABLED` stays false until the actor-attribution check and the provider-backed run pass.
 
 **Fallback if the SDK proves unusable:** the same resolver interface can be backed by AWS KMS/Secrets Manager with CloudTrail (see the options table); only the adapter file changes.
+
+## Implemented — 2026-10-19 (owner direction: "I just need a working SEC2 … remove over-engineering")
+
+The owner directed a simple, working implementation. The SDK path above was **not** taken; no dependency was added. Instead:
+- `apps/api/src/modules/auth/mfa-key-resolver.js` builds the eight-method resolver from **one environment secret, `MFA_KEYS`** (JSON: per-purpose `current` id plus base64 32-byte keys; older ids stay valid for rotation). It validates everything once at startup (shape, 32-byte keys, ids, uniqueness across purposes, not the JWT secret) and never logs key material.
+- `apps/api/src/server.js` configures the resolver at startup when `MFA_KEYS` is set; the existing guard still refuses `MFA_ENROLLMENT_ENABLED=true` without it.
+- With Bitwarden Secrets Manager, store the JSON as the secret `MFA_KEYS` and start the API with `bws run -- npm start`; the machine-account read of that secret is what Bitwarden's event log (type 2100, Teams plan) records. `.env.example` documents the generator one-liner.
+- Tests: `mfa-key-resolver.test.js` (8) and an end-to-end enrollment + confirmation in `mfa-enrollment.test.js` using the real resolver.
+
+**Verified:** the above tests pass offline. **Not verified / not claimed:** a run against a real Bitwarden organization; that a machine-account read is logged with that account as actor (Teams trial); isolated-Mongo rate-limit QA and the device flow. `MFA_ENROLLMENT_ENABLED` stays false until the owner has generated `MFA_KEYS`, set the flags and run the device check.

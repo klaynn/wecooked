@@ -266,3 +266,28 @@ test('rate-limit, key-decryption and CAS loss persist safe failure markers after
   await assert.rejects(eventFailure.service.disableFactor(context, eventFailure.proof()), { code: 'MFA_SECURITY_STORE_UNAVAILABLE' });
   assert.equal(eventFailure.state().user.sessionGeneration, 3);
 });
+
+test('enrollment and confirmation work end to end with keys from the real MFA_KEYS resolver', async () => {
+  const crypto = require('node:crypto');
+  const { createMfaKeyResolver } = require('../src/modules/auth/mfa-key-resolver');
+  const part = (id) => ({ current: id, keys: { [id]: crypto.randomBytes(32).toString('base64') } });
+  const resolver = createMfaKeyResolver(JSON.stringify({ token: part('tok-1'), encryption: part('enc-1'),
+    recovery: part('rec-1'), rate: part('rate-1') }));
+  const h = harness();
+  const service = createMfaManagementService({ ...h.dependencies, keys: resolver });
+
+  const started = await service.startEnrollment(context);
+  const pending = h.state().user.mfa.pending;
+  assert.equal(pending.keyId, 'enc-1');
+  const seed = decryptSecret({ encrypted: encryptedEnvelope(pending), key: await resolver.getEncryptionKey(pending.keyId),
+    userId, factorVersion: h.state().user.mfa.factorVersion + 1, purpose: pending.purpose });
+  const code = generateCode(seed, +initialTime); seed.fill(0);
+
+  const confirmed = await service.confirmEnrollment(context, started.enrollmentId, code);
+  assert.equal(confirmed.enabled, true);
+  assert.equal(confirmed.recoveryCodes.length, 10);
+  const stored = JSON.stringify(h.state().user.mfa);
+  assert.ok(stored.includes('rec-1'), 'recovery verifiers record the resolver key version');
+  assert.ok(stored.includes('enc-1'), 'the active factor records the resolver encryption key id');
+  assert.ok(!JSON.stringify(h.state()).includes(started.totp.secret));
+});

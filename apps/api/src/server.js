@@ -28,6 +28,15 @@ async function start() {
   // other schema-declared indexes Mongoose still manages on its own.
   await verifyRequiredIndexes({ mfaRolloutEnabled: env.mfa.rolloutEnabled });
 
+  // MFA keys arrive as one secret (MFA_KEYS) from the deployment secret store.
+  // A malformed secret throws here, at startup, never during a login.
+  if (process.env.MFA_KEYS) {
+    const { createMfaKeyResolver } = require('./modules/auth/mfa-key-resolver');
+    require('./modules/auth/auth.service').configureMfaKeyResolver(
+      createMfaKeyResolver(process.env.MFA_KEYS, { forbiddenSecrets: [process.env.JWT_ACCESS_SECRET] })
+    );
+  }
+
   // Fail closed: new enrollment needs the key custody adapter. Without it an
   // enrolled account could never complete login, so refuse to serve instead.
   if (env.mfa.enrollmentEnabled && !require('./modules/auth/auth.service').hasMfaKeyResolver()) {
