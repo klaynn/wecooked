@@ -70,11 +70,17 @@ export default function MfaChallengeScreen() {
 // Navigator screenLayout: while AuthContext holds a pending challenge (never an authenticated
 // session) every logged-out screen is replaced by the challenge, so the route list and the single
 // isLoggedIn gate in RootNavigator stay unchanged and no guest screen is reachable mid-challenge.
-export function MfaScreenLayout({ children }) {
+function MfaGate({ children }) {
   const { mfaChallenge, recoveryCodes, isLoggedIn } = useAuth();
   // One-time recovery codes (enrollment) take over every logged-out screen until acknowledged or dismissed.
   if (recoveryCodes && !isLoggedIn) return <MfaRecoveryCodesScreen />;
   return mfaChallenge && !isLoggedIn ? <MfaChallengeScreen /> : children;
+}
+// React Navigation calls a screenLayout as a plain function inside the navigator render (once per route),
+// so it must not use hooks itself: the hook count would change whenever the number of routes changes.
+// The hooks live in MfaGate, which React renders as a real component.
+export function MfaScreenLayout({ children }) {
+  return <MfaGate>{children}</MfaGate>;
 }
 const styles = StyleSheet.create({ page: { flex: 1, padding: 28, paddingTop: 72, gap: 20 },
   title: { fontSize: 26, fontWeight: '700' }, input: { padding: 16, borderWidth: 1, borderRadius: 12, fontSize: 20 },

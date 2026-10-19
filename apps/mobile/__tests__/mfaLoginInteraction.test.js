@@ -432,6 +432,16 @@ test('RootNavigator wires MfaScreenLayout as the single navigator screenLayout w
   expect(source).not.toMatch(/name="MfaChallenge"/);
 });
 
+test('MfaScreenLayout is hook-free so the navigator can call it as a plain function once per route', () => {
+  // React Navigation invokes screenLayout inside the navigator render, not as a component. A hook here
+  // changes the navigator hook count whenever the route count changes ("order of Hooks" error).
+  const { MfaScreenLayout } = require('../src/screens/MfaChallengeScreen');
+  expect(() => MfaScreenLayout({ children: null })).not.toThrow();
+  const source = require('fs').readFileSync(require('path').join(__dirname, '../src/screens/MfaChallengeScreen.js'), 'utf8');
+  const body = source.match(/export function MfaScreenLayout[\s\S]*?\n\}/)[0];
+  expect(body).not.toMatch(/\buse[A-Z]/);
+});
+
 async function openChallengeScreen() {
   const view = await provider(true); api.post.mockResolvedValueOnce(pending());
   await act(async () => { await currentAuth.signIn(credentials); });
