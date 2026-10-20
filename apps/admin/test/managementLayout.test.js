@@ -18,13 +18,20 @@ const pageFiles = [
 test('every management page places the shared pagination before its results table', () => {
   for (const file of pageFiles) {
     const contents = source(file);
+    // Substitutions loads one bounded list and filters it in the page, so it has no numbered pager.
+    if (file === 'SubstitutionsTab.jsx') {
+      assert.ok(contents.includes('wc-management-page'), `${file} uses the management page system`);
+      assert.ok(contents.includes('wc-swp-layout'), `${file} renders its results layout`);
+      continue;
+    }
     // The cursor-based audit viewer owns its own results navigation instead of the numbered pager.
     const pagination = Math.max(contents.lastIndexOf('<ManagementPagination'),
       contents.lastIndexOf('<nav className="wc-audit-pagination"'));
     const standardTable = contents.lastIndexOf('<div className="wc-table-wrap"');
+    // Recipes presents results as a list + preview layout instead of a table.
     const table = standardTable >= 0
       ? standardTable
-      : contents.lastIndexOf('<div className="wc-audit-table-wrap"');
+      : Math.max(contents.lastIndexOf('<div className="wc-audit-table-wrap"'), contents.lastIndexOf('<div className="wc-rcp2-layout"'), contents.lastIndexOf('<ul className="wc-ing2-grid"'), contents.lastIndexOf('<div className="wc-usr2-layout"'), contents.lastIndexOf('<div className="wc-stf2-layout"'));
 
     assert.ok(contents.includes('wc-management-page'), `${file} uses the management page system`);
     assert.ok(pagination >= 0, `${file} renders shared pagination`);
@@ -52,8 +59,9 @@ test('management headers and controls use the compact utility density', () => {
 
 test('recipe actions retain the existing role gate', () => {
   const recipes = source('RecipesTab.jsx');
-  assert.match(recipes, /!canWrite && <span className="wc-pill active">Read-only<\/span>/);
+  assert.match(recipes, /!canWrite && <span className="wc-rcp2-readonly">.*Read-only<\/span>/s);
   assert.match(recipes, /canWrite && <button type="button" className="wc-btn-primary[^"]*"[^>]*>.*Add recipe/s);
-  assert.match(recipes, /canWrite \? .* : 'View'/s);
-  assert.match(recipes, /\{canWrite && \(recipe\.isActive/);
+  assert.match(recipes, /\{canWrite && <button type="button" className="wc-btn-secondary" onClick=\{\(\) => open\(selected\)\}/);
+  assert.match(recipes, /\{canWrite && \(selected\.isActive/);
+  assert.match(recipes, /modal && !canWrite && <RecipeDetailsModal/);
 });

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  Search, Users, AlertCircle, Check,
-  Ban, RotateCcw,
+  Search, Users, AlertCircle, ShieldCheck, ArrowRight,
 } from 'lucide-react';
 import { ApiError } from './apiClient.js';
+import { loadAnalyticsOverview } from './AnalyticsOverview.jsx';
 import { listUsers, updateUser } from './userApi.js';
 import { adminMutationSafety, adminMutationSafetyMessage, AdminMutationSafetyError } from './adminMutationSafety.js';
 import {
@@ -146,13 +146,13 @@ function useUsers(onListForbidden) {
     };
   }, [filters, nonce, onListForbidden]);
 
-  return { filters, patchFilters, ...state, reload };
+  return { filters, patchFilters, ...state, nonce, reload };
 }
 
 // ---------------------------------------------------------------------------
 // Tab
 // ---------------------------------------------------------------------------
-export default function UsersTab({ currentUserId, onAuthorityLost }) {
+export default function UsersTab({ currentUserId, onAuthorityLost, onNavigate }) {
   const safety = useSyncExternalStore(adminMutationSafety.subscribe,
     adminMutationSafety.getSnapshot, adminMutationSafety.getServerSnapshot);
   const mutationBlocked = safety !== 'ready';
@@ -166,7 +166,9 @@ export default function UsersTab({ currentUserId, onAuthorityLost }) {
     if (typeof authorityLostRef.current === 'function') authorityLostRef.current();
   }, []);
 
-  const { filters, patchFilters, items, pagination, loading, error, reload } = useUsers(notifyAuthorityLost);
+  const { filters, patchFilters, items, pagination, loading, error, nonce, reload } = useUsers(notifyAuthorityLost);
+  const [overview, setOverview] = useState({ total: null, active: null, suspended: null, week: null });
+  const [selectedId, setSelectedId] = useState(null);
 
   const [confirm, setConfirm] = useState(null); // { id, action } | null
   const [rowError, setRowError] = useState(null); // { id, message } | null
@@ -182,6 +184,48 @@ export default function UsersTab({ currentUserId, onAuthorityLost }) {
       patchFilters({ page: Math.max(pagination.totalPages, 1) });
     }
   }, [filters.page, loading, pagination, patchFilters]);
+
+  // Header totals use the server's own counts (one-row reads) and the fixed Analytics 7-day figure,
+  // so no user records are pulled into the page just to be counted. They start after the first
+  // page of results; any total that cannot be read stays unknown ("—") instead of becoming zero.
+  const hasLoaded = pagination !== null;
+  useEffect(() => {
+    if (!hasLoaded) return undefined;
+    let active = true;
+    const total = (settled) => {
+      const value = settled.status === 'fulfilled' ? settled.value?.pagination?.total : null;
+      return Number.isSafeInteger(value) && value >= 0 ? value : null;
+    };
+    Promise.allSettled([
+      listUsers({ limit: 1 }),
+      listUsers({ status: 'active', limit: 1 }),
+      listUsers({ status: 'suspended', limit: 1 }),
+      loadAnalyticsOverview(),
+    ]).then(([all, activeUsers, suspended, analytics]) => {
+      if (!active) return;
+      const week = analytics.status === 'fulfilled' && analytics.value.status === 'ready'
+        ? analytics.value.data.periods.days7.accountsRegistered : null;
+      setOverview({ total: total(all), active: total(activeUsers), suspended: total(suspended), week });
+    });
+    return () => { active = false; };
+  }, [nonce, hasLoaded]);
+
+  const shown = (value) => (value == null ? '—' : value);
+  const stats = [
+    [shown(overview.total), 'users in total'],
+    [shown(overview.active), 'can sign in'],
+    [shown(overview.suspended), 'suspended'],
+    [shown(overview.week), 'joined in 7 days'],
+  ];
+  const statusTabs = [
+    ['', 'All', shown(overview.total)],
+    ['active', 'Active', shown(overview.active)],
+    ['suspended', 'Suspended', shown(overview.suspended)],
+  ];
+  const selected = items.find((u) => u.id === selectedId) || items[0] || null;
+  const pageOffset = ((filters.page || 1) - 1) * PAGE_LIMIT;
+  const hueOf = (text = '') => [...text].reduce((total, char) => (total * 31 + char.charCodeAt(0)) % 360, 11);
+  const initialsOf = (name = '') => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join('') || '?';
 
   const hasFilters = Boolean(filters.search || filters.role || filters.status);
   const anyBusy = Boolean(busyRowId) || mutationBlocked;
@@ -228,60 +272,8 @@ export default function UsersTab({ currentUserId, onAuthorityLost }) {
     setConfirm({ id: userId, action: actionKey });
   };
 
-  const renderActions = (user, isSelf) => {
-    if (isSelf) {
-      // Self row: no status action (UX only — backend ADMIN_CANNOT_MODIFY_SELF
-      // is authoritative). The "You" chip is on the name cell.
-      return <span className="wc-usr-muted">—</span>;
-    }
-    if (rowError && rowError.id === user.id) {
-      return (
-        <div className="wc-confirm-row">
-          <span style={{ color: 'var(--clay)' }}>{rowError.message}</span>
-          <button className="wc-confirm-no" onClick={() => setRowError(null)}>Dismiss</button>
-        </div>
-      );
-    }
-    if (confirm && confirm.id === user.id) {
-      const action = ACTIONS[confirm.action];
-      const busy = busyRowId === user.id;
-      return (
-        <div className="wc-usr-confirm">
-          <div className="wc-usr-confirm-q">{action.verb}?</div>
-          <div className="wc-usr-confirm-note">{action.note}</div>
-          <div className="wc-confirm-row">
-            <button
-              className="wc-confirm-yes"
-              disabled={busy || mutationBlocked}
-              onClick={() => runAction(user, confirm.action)}
-            >
-              {busy ? 'Working…' : 'Confirm'}
-            </button>
-            <button className="wc-confirm-no" disabled={busy} onClick={() => setConfirm(null)}>
-              Cancel
-            </button>
-          </div>
-        </div>
-      );
-    }
-    const statusAction = user.status === 'suspended' ? 'reactivate' : 'suspend';
-    return (
-      <div className="wc-row-actions">
-        <button
-          className={`wc-icon-btn ${statusAction === 'suspend' ? 'danger' : ''}`}
-          disabled={anyBusy}
-          title={ACTIONS[statusAction].verb}
-          aria-label={`${ACTIONS[statusAction].verb} — ${user.name}`}
-          onClick={() => openConfirm(user.id, statusAction)}
-        >
-          {statusAction === 'suspend' ? <Ban size={15} /> : <RotateCcw size={15} />}
-        </button>
-      </div>
-    );
-  };
-
   return (
-    <div className="wc-management-page">
+    <div className="wc-management-page wc-usr2">
       <style>{`
         .wc-usr-filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
         .wc-usr-select {
@@ -330,71 +322,47 @@ export default function UsersTab({ currentUserId, onAuthorityLost }) {
         .wc-usr-hint { font-size: 11.5px; color: var(--stone); padding: 10px 4px 0; line-height: 1.4; }
       `}</style>
 
-      <div className="wc-topbar">
-        <h1>Users</h1>
-        <div className="wc-topbar-actions wc-usr-filters">
-          <button className="wc-btn-secondary" onClick={reload} disabled={loading}>Refresh</button>
-          <div className="wc-search">
-            <Search size={15} />
-            <input
-              placeholder="Search name or email…"
-              value={filters.search}
-              onChange={(e) => patchFilters({ search: e.target.value })}
-              aria-label="Search users by name or email"
-            />
-          </div>
-          <select
-            className="wc-usr-select"
-            value={filters.role}
-            onChange={(e) => patchFilters({ role: e.target.value })}
-            aria-label="Filter by role"
-          >
-            {USER_ROLE_FILTERS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-          <select
-            className="wc-usr-select"
-            value={filters.status}
-            onChange={(e) => patchFilters({ status: e.target.value })}
-            aria-label="Filter by status"
-          >
-            {USER_STATUS_FILTERS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-          <select
-            className="wc-usr-select"
-            value={filters.sort}
-            onChange={(e) => patchFilters({ sort: e.target.value })}
-            aria-label="Sort users"
-          >
-            {USER_SORTS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
+      <header className="wc-usr2-head">
+        <div className="wc-usr2-head-copy">
+          <p className="wc-usr2-eyebrow">Management</p>
+          <h1>Users</h1>
+          <p>Everyone who uses the WeCooked app. Pick a user to see their account and decide whether they can sign in.</p>
         </div>
-      </div>
+      </header>
 
-      {mutationBlocked && <div className="wc-usr-error" role="alert">{adminMutationSafetyMessage(safety)}</div>}
+      <dl className="wc-usr2-stats">
+        {stats.map(([value, label]) => <div key={label}><dd>{value}</dd><dt>{label}</dt></div>)}
+      </dl>
+
+      <div className="wc-usr2-toolbar">
+        <div className="wc-search">
+          <Search size={15} aria-hidden="true" />
+          <input placeholder="Find a user by name or email" value={filters.search}
+            onChange={(e) => patchFilters({ search: e.target.value })} aria-label="Search users by name or email" />
+        </div>
+        <div className="wc-usr2-tabs" role="group" aria-label="Account status">
+          {statusTabs.map(([value, label, count]) => <button key={label} type="button" aria-pressed={filters.status === value}
+            onClick={() => patchFilters({ status: value })}>{label} <span>{count}</span></button>)}
+        </div>
+        <select className="wc-usr-select" value={filters.role} onChange={(e) => patchFilters({ role: e.target.value })} aria-label="Filter by role">
+          {USER_ROLE_FILTERS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+        <select className="wc-usr-select" value={filters.sort} onChange={(e) => patchFilters({ sort: e.target.value })} aria-label="Sort users">
+          {USER_SORTS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+        <button type="button" className="wc-btn-secondary" disabled={loading} onClick={reload}>Refresh</button>
+      </div>
 
       {notice && (
         <div className="wc-usr-error">
           <AlertCircle size={15} /> {notice}
-          <button
-            className="wc-btn-secondary"
-            style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: 12 }}
-            onClick={() => setNotice(null)}
-          >
-            Dismiss
-          </button>
+          <button className="wc-btn-secondary" style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: 12 }} onClick={() => setNotice(null)}>Dismiss</button>
         </div>
       )}
-
       {error && (
         <div className="wc-usr-error">
           <AlertCircle size={15} /> {error}
-          <button
-            className="wc-btn-secondary"
-            style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: 12 }}
-            onClick={reload}
-          >
-            Retry
-          </button>
+          <button className="wc-btn-secondary" style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: 12 }} onClick={reload}>Retry</button>
         </div>
       )}
 
@@ -402,79 +370,88 @@ export default function UsersTab({ currentUserId, onAuthorityLost }) {
         <ManagementPagination pagination={pagination} noun="user" onPageChange={(page) => patchFilters({ page })} />
       )}
 
-      {!error && (
-        <div className="wc-table-wrap">
-          {loading && items.length === 0 ? (
-            <div className="wc-usr-status-line">Loading users…</div>
-          ) : items.length === 0 ? (
-            <div className="wc-empty">
-              <Users size={28} />
-              <div>
-                {hasFilters
-                  ? 'No users match these filters.'
-                  : 'No users yet.'}
-              </div>
-            </div>
-          ) : (
-            <table className="wc-table">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Email</th>
-                  <th>Role</th>
-                  <th>Status</th>
-                  <th>Verified</th>
-                  <th>Joined</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((u) => {
-                  const isSelf = currentUserId != null && String(u.id) === String(currentUserId);
-                  return (
-                    <tr key={u.id}>
-                      <td>
-                        <span className="wc-usr-name">{u.name}</span>
-                        {isSelf && <span className="wc-usr-you">You</span>}
-                      </td>
-                      <td className="wc-usr-muted">{u.email}</td>
-                      <td>
-                        <span className={`wc-pill ${u.role === 'admin' ? 'wc-usr-admin' : 'wc-usr-user'}`}>
-                          {ROLE_LABELS[u.role] || u.role}
-                        </span>
-                      </td>
-                      <td>
-                        <span className={`wc-pill ${u.status === 'active' ? 'active' : 'inactive'}`}>
-                          {STATUS_LABELS[u.status] || u.status}
-                        </span>
-                      </td>
-                      <td>
-                        {u.emailVerified
-                          ? <Check size={15} className="wc-usr-verified" aria-label="Email verified" />
-                          : <span className="wc-usr-muted">—</span>}
-                      </td>
-                      <td
-                        className="wc-usr-muted"
-                        title={u.updatedAt ? `Last updated ${formatDate(u.updatedAt)}` : undefined}
-                      >
-                        {formatDate(u.createdAt)}
-                      </td>
-                      <td className="wc-usr-actions-cell">{renderActions(u, isSelf)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
+      {mutationBlocked && <div className="wc-usr-error" role="alert">{adminMutationSafetyMessage(safety)}</div>}
+      {!error && (loading && items.length === 0 ? (
+        <div className="wc-usr-status-line">Loading users…</div>
+      ) : items.length === 0 ? (
+        <div className="wc-empty">
+          <Users size={28} />
+          <div>{hasFilters ? 'No users match these filters.' : 'No users yet.'}</div>
         </div>
-      )}
+      ) : (
+        <div className="wc-usr2-layout" aria-busy={loading}>
+          <ul className="wc-usr2-list" aria-label="Users">
+            {items.map((u, index) => {
+              const isSelf = currentUserId != null && String(u.id) === String(currentUserId);
+              return <li key={u.id}>
+                <button type="button" className={`wc-usr2-row ${selected?.id === u.id ? 'selected' : ''}`}
+                  aria-pressed={selected?.id === u.id} onClick={() => { setSelectedId(u.id); setConfirm(null); setRowError(null); }}>
+                  <span className="wc-usr2-num">{String(pageOffset + index + 1).padStart(2, '0')}</span>
+                  <span className="wc-usr2-avatar" style={{ '--hue': hueOf(u.name) }} aria-hidden="true">{initialsOf(u.name)}</span>
+                  <span className="wc-usr2-who">
+                    <span className="wc-usr2-name"><strong>{u.name}</strong><em>{ROLE_LABELS[u.role] || u.role}</em>{isSelf && <em className="you">You</em>}</span>
+                    <span className="wc-usr2-email">{u.email}{u.emailVerified && <span className="verified"><ShieldCheck size={13} aria-hidden="true" /> Verified</span>}</span>
+                  </span>
+                  <span className="wc-usr2-joined"><small>Joined</small><b>{formatDate(u.createdAt)}</b></span>
+                  <span className={`wc-usr2-status ${u.status === 'active' ? '' : 'off'}`}>{STATUS_LABELS[u.status] || u.status}</span>
+                </button>
+              </li>;
+            })}
+          </ul>
 
-      {!error && items.length > 0 && (
-        <div className="wc-usr-hint">
-          Account status is the only thing an admin can change here. Role is shown for reference and
-          can be filtered, but is not managed from this screen. You cannot change your own status.
+          {selected && (() => {
+            const isSelf = currentUserId != null && String(selected.id) === String(currentUserId);
+            const canSignIn = selected.status !== 'suspended';
+            const nextAction = canSignIn ? 'suspend' : 'reactivate';
+            const confirming = confirm && confirm.id === selected.id ? ACTIONS[confirm.action] : null;
+            const busy = busyRowId === selected.id;
+            return <aside className="wc-usr2-panel" aria-label={`Account for ${selected.name}`}>
+              <div className="wc-usr2-panel-top">
+                <span className="wc-usr2-avatar big" style={{ '--hue': hueOf(selected.name) }} aria-hidden="true">{initialsOf(selected.name)}</span>
+                <h2>{selected.name}</h2>
+                <p>{selected.email}</p>
+              </div>
+              <div className="wc-usr2-panel-body">
+                <dl className="wc-usr2-facts">
+                  <div><dt>Role</dt><dd>{ROLE_LABELS[selected.role] || selected.role}</dd></div>
+                  <div><dt>Email</dt><dd>{selected.emailVerified ? 'Verified' : 'Not verified'}</dd></div>
+                  <div><dt>Joined</dt><dd>{formatDate(selected.createdAt)}</dd></div>
+                  <div><dt>Status</dt><dd>{STATUS_LABELS[selected.status] || selected.status}</dd></div>
+                </dl>
+
+                <div className="wc-usr2-toggle">
+                  <div>
+                    <strong>Can sign in</strong>
+                    <span>{isSelf ? 'You cannot change your own access.' : canSignIn ? 'This user can open the app and save recipes.' : 'This account is suspended and cannot sign in.'}</span>
+                  </div>
+                  <button type="button" aria-pressed={canSignIn} aria-label={`${canSignIn ? 'Suspend' : 'Reactivate'} account — ${selected.name}`}
+                    className={canSignIn ? 'on' : ''} disabled={isSelf || anyBusy}
+                    onClick={() => openConfirm(selected.id, nextAction)}><i /></button>
+                </div>
+
+                {rowError && rowError.id === selected.id && (
+                  <div className="wc-usr2-alert" role="alert"><AlertCircle size={14} /> {rowError.message}
+                    <button className="wc-confirm-no" onClick={() => setRowError(null)}>Dismiss</button></div>
+                )}
+                {confirming && (
+                  <div className="wc-usr2-confirm">
+                    <strong>{confirming.verb}?</strong>
+                    <span>{confirming.note}</span>
+                    <div className="wc-confirm-row">
+                      <button className="wc-confirm-yes" disabled={busy || mutationBlocked} onClick={() => runAction(selected, confirm.action)}>{busy ? 'Working…' : 'Confirm'}</button>
+                      <button className="wc-confirm-no" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
+                    </div>
+                  </div>
+                )}
+
+                <p className="wc-usr2-rules"><b>Good to know:</b> sign-in access is the only thing you can change here. Roles are managed in{' '}
+                  <button type="button" onClick={() => onNavigate?.('staff')}>Staff management</button>, and you can’t change your own access.</p>
+                <button type="button" className="wc-usr2-link" onClick={() => onNavigate?.('audit-logs')}>See activity in the audit log <ArrowRight size={14} aria-hidden="true" /></button>
+              </div>
+            </aside>;
+          })()}
         </div>
-      )}
+      ))}
     </div>
   );
 }

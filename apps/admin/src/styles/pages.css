@@ -1,0 +1,125 @@
+/* Shared polish for every management page (Recipes, Ingredients, Substitutions, Users, Staff, Audit logs).
+   Loaded last so it brings older page styles in line with the Overview design. */
+
+/* Page frame + headings */
+.wc-admin .wc-management-page, .wc-admin .wc-audit { max-width: 1360px; }
+.wc-admin .wc-management-page > :is(.wc-page-heading, .wc-topbar), .wc-admin .wc-audit-header { margin-bottom: 22px; padding-bottom: 0; border-bottom: 0; }
+.wc-admin .wc-page-heading { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 14px 24px; }
+.wc-admin .wc-management-page :is(h1, .wc-substitutions-title), .wc-admin .wc-audit-header h1 { margin: 0; color: var(--text-primary); font: 500 clamp(30px, 3.2vw, 42px)/1.1 var(--font-display); letter-spacing: -.015em; }
+.wc-admin .wc-page-eyebrow { margin: 0 0 8px; color: var(--ov-gold-ink); font-size: 11px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; }
+.wc-admin .wc-management-page :is(.wc-page-heading, .wc-topbar) > div > p:not(.wc-page-eyebrow),
+.wc-admin .wc-topbar-sub, .wc-admin .wc-audit-header p { margin: 10px 0 0; color: var(--text-secondary); font-size: 14px; line-height: 1.55; }
+
+/* Controls */
+.wc-admin .wc-management-page .wc-search { position: relative; display: flex; align-items: center; }
+.wc-admin .wc-management-page .wc-search > svg { position: absolute; left: 14px; z-index: 1; color: var(--text-muted); pointer-events: none; }
+.wc-admin .wc-management-page .wc-search input { padding-left: 42px; }
+.wc-admin .wc-management-page :is(input:not([type="checkbox"], [type="radio"]), select, textarea),
+.wc-admin .wc-modal :is(input:not([type="checkbox"], [type="radio"]), select, textarea),
+.wc-admin .wc-audit-filter-grid :is(input, select) { border: 1px solid var(--input-border); border-radius: 12px; background-color: var(--input-background); color: var(--text-primary); font-size: 13px; transition: border-color 140ms ease, box-shadow 140ms ease; }
+.wc-admin .wc-management-page :is(input:not([type="checkbox"], [type="radio"]), select),
+.wc-admin .wc-audit-filter-grid :is(input, select) { min-height: 42px; }
+.wc-admin .wc-management-page :is(input, select, textarea):hover { border-color: var(--border-strong); }
+.wc-admin .wc-management-page :is(input, select, textarea):focus,
+.wc-admin .wc-modal :is(input, select, textarea):focus { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent); outline: none; }
+.wc-admin .wc-management-page .wc-search input, .wc-admin .wc-management-page .wc-topbar-actions > :is(input, select),
+.wc-admin .wc-management-page :is(.wc-rcp-select, .wc-ing-select, .wc-sub-select, .wc-usr-select) { height: 42px; border-radius: 12px; }
+.wc-admin .wc-management-page :is(.wc-rcp-select, .wc-ing-select, .wc-sub-select, .wc-usr-select) { max-width: 190px; }
+.wc-admin .wc-management-page .wc-search { max-width: 360px; flex-basis: 360px; width: 360px; }
+
+/* Filter / control cards */
+.wc-admin .wc-management-page :is(.wc-catalog-controls, .wc-ing-controls, .wc-substitutions-controls, .wc-audit-filters) { padding: 18px 20px; margin-bottom: 18px; border: 1px solid var(--border); border-radius: 20px; background: var(--surface); box-shadow: var(--shadow-soft); }
+.wc-admin .wc-catalog-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.wc-admin .wc-catalog-filter-row .wc-add-recipe { margin-left: auto; }
+.wc-admin .wc-catalog-filters { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.wc-admin .wc-audit-filters { border-radius: 20px; }
+
+/* Buttons */
+.wc-admin .wc-management-page :is(.wc-btn-primary, .wc-staff-button:not(.secondary, .danger)),
+.wc-admin .wc-modal :is(.wc-btn-primary) { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 0 20px; border: 1px solid transparent; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font-size: 13px; font-weight: 600; box-shadow: 0 6px 16px rgb(38 51 42 / 18%); transition: transform 140ms ease, background-color 140ms ease; }
+.wc-admin .wc-management-page :is(.wc-btn-primary, .wc-staff-button:not(.secondary, .danger)):hover:not(:disabled),
+.wc-admin .wc-modal .wc-btn-primary:hover:not(:disabled) { background: var(--primary-hover); transform: translateY(-1px); }
+.wc-admin .wc-management-page :is(.wc-btn-secondary, .wc-staff-button.secondary),
+.wc-admin .wc-modal .wc-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); color: var(--text-primary); font-size: 13px; font-weight: 600; }
+.wc-admin .wc-management-page :is(.wc-btn-secondary, .wc-staff-button.secondary):hover:not(:disabled) { background: var(--surface-strong); }
+.wc-admin .wc-management-page .wc-btn-secondary.active, .wc-admin .wc-view-tabs .wc-btn-secondary[aria-pressed="true"] { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
+.wc-admin .wc-view-tabs { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--surface-strong); }
+.wc-admin .wc-view-tabs .wc-btn-secondary { min-height: 34px; border-color: transparent; background: transparent; }
+.wc-admin .wc-management-page .wc-icon-btn { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--text-secondary); }
+.wc-admin .wc-management-page .wc-icon-btn:hover { border-color: var(--border-strong); background: var(--surface-strong); color: var(--text-primary); }
+.wc-admin .wc-management-page .wc-icon-btn.danger:hover { border-color: var(--destructive); color: var(--destructive); }
+
+/* Tables */
+.wc-admin .wc-management-page .wc-table-wrap, .wc-admin .wc-audit .wc-table-wrap { overflow: auto hidden; border: 1px solid var(--border); border-radius: 20px; background: var(--surface); box-shadow: var(--shadow-soft); }
+.wc-admin .wc-management-page .wc-table { border-collapse: separate; border-spacing: 0; background: transparent; }
+.wc-admin .wc-management-page .wc-table th { padding: 14px 16px; border-bottom: 1px solid var(--border); background: var(--background-subtle); color: var(--text-secondary); font-size: 10.5px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+.wc-admin .wc-management-page .wc-table td { padding: 15px 16px; border-bottom: 1px solid var(--border); color: var(--text-secondary); font-size: 13px; }
+.wc-admin .wc-management-page .wc-table td:first-child { color: var(--text-primary); font-weight: 600; }
+.wc-admin .wc-management-page .wc-table tbody tr { transition: background-color 120ms ease; }
+.wc-admin .wc-management-page .wc-table tbody tr:hover { background: var(--ov-wash); }
+.wc-admin .wc-management-page .wc-table tbody tr:last-child td { border-bottom: 0; }
+
+/* Pills and tags */
+.wc-admin .wc-management-page :is(.wc-pill, .wc-tag) { display: inline-flex; align-items: center; gap: 6px; padding: 3px 11px; border: 0; border-radius: 999px; background: var(--surface-strong); color: var(--text-secondary); font-size: 11.5px; font-weight: 600; line-height: 1.5; white-space: nowrap; }
+.wc-admin .wc-management-page .wc-pill.active { background: color-mix(in srgb, var(--ov-sage) 22%, transparent); color: var(--primary); }
+.wc-admin.wc-dark .wc-management-page .wc-pill.active { color: var(--ov-sage); }
+.wc-admin .wc-management-page .wc-pill.inactive { background: color-mix(in srgb, var(--destructive) 14%, transparent); color: var(--destructive); }
+
+/* Pagination */
+.wc-admin .wc-management-pagination { margin-bottom: 14px; padding: 0; border: 0; }
+.wc-admin .wc-management-pagination button { min-height: 36px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); color: var(--text-primary); font-weight: 600; }
+.wc-admin .wc-management-pagination button:disabled { border-color: var(--border); color: var(--text-muted); opacity: .7; }
+
+/* Notices and empty states */
+.wc-admin .wc-management-page :is(.wc-empty, .wc-staff-empty, .wc-audit-state) { padding: 40px 20px; border: 1px dashed var(--border-strong); border-radius: 20px; background: var(--surface); color: var(--text-secondary); text-align: center; }
+
+/* Dialogs */
+.wc-admin .wc-modal { border: 1px solid var(--border); border-radius: 24px; background: var(--surface); box-shadow: var(--shadow-dialog); }
+.wc-admin .wc-modal-header h2, .wc-admin .wc-modal-header h3 { font-family: var(--font-display); font-weight: 500; }
+.wc-admin .wc-modal-close { border-radius: 50%; }
+.wc-admin .wc-modal-actions { gap: 10px; }
+
+@media (max-width: 760px) {
+  .wc-admin .wc-management-page .wc-search { width: 100%; max-width: none; flex-basis: 100%; }
+  .wc-admin .wc-management-page :is(.wc-rcp-select, .wc-ing-select, .wc-sub-select, .wc-usr-select) { max-width: none; flex: 1 1 140px; }
+  .wc-admin .wc-management-page :is(.wc-catalog-controls, .wc-ing-controls, .wc-substitutions-controls, .wc-audit-filters) { padding: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wc-admin .wc-management-page :is(.wc-btn-primary, .wc-staff-button) { transition: none; transform: none; }
+}
+
+/* Fixes: page-specific heading rules, nested picker inputs, audit page */
+.wc-admin .wc-ingredients-page .wc-ing-heading h1, .wc-admin .wc-substitutions-title h1, .wc-admin .wc-recipes-page .wc-page-heading h1,
+.wc-admin .wc-audit-header h1 { margin: 0; color: var(--text-primary); font: 500 clamp(30px, 3.2vw, 42px)/1.1 var(--font-display); letter-spacing: -.015em; }
+.wc-admin .wc-ingredients-page .wc-ing-heading p:last-child, .wc-admin .wc-substitutions-title p, .wc-admin .wc-audit-header p:last-child { margin: 10px 0 0; color: var(--text-secondary); font: 400 14px/1.55 var(--font-ui); max-width: 68ch; }
+.wc-admin .wc-audit-eyebrow, .wc-admin .wc-ingredients-page .wc-ing-heading .wc-page-eyebrow { margin: 0 0 8px; color: var(--ov-gold-ink); font-size: 11px; font-weight: 700; letter-spacing: .18em; }
+.wc-admin .wc-audit-header { margin-bottom: 22px; padding-bottom: 0; border-bottom: 0; }
+.wc-admin .wc-management-page .wc-ipick-input input:not([type="checkbox"], [type="radio"]),
+.wc-admin .wc-management-page .wc-search input:not([type="checkbox"], [type="radio"]) { min-height: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.wc-admin .wc-management-page .wc-search input:not([type="checkbox"], [type="radio"]) { padding-left: 42px; height: 100%; }
+.wc-admin .wc-management-page .wc-search { height: 42px; border: 1px solid var(--input-border); border-radius: 12px; background: var(--input-background); }
+.wc-admin .wc-management-page .wc-search:focus-within, .wc-admin .wc-management-page .wc-ipick-input:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent); }
+.wc-admin .wc-management-page .wc-ipick-input, .wc-admin .wc-management-page .wc-ipick-selected { display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--input-border); border-radius: 12px; background: var(--input-background); height: 42px; }
+.wc-admin .wc-management-page .wc-ipick-input > svg { flex: 0 0 auto; color: var(--text-muted); }
+.wc-admin .wc-management-page .wc-ipick-input input { flex: 1; min-width: 0; padding: 0; height: 100%; }
+.wc-admin .wc-audit-results { border-radius: 20px; }
+.wc-admin .wc-audit-filters { padding: 18px 20px; }
+.wc-admin .wc-audit .wc-table { border-collapse: separate; border-spacing: 0; }
+.wc-admin .wc-audit .wc-table th { padding: 14px 16px; border-bottom: 1px solid var(--border); background: var(--background-subtle); color: var(--text-secondary); font-size: 10.5px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+.wc-admin .wc-audit .wc-table td { padding: 15px 16px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.wc-admin .wc-audit .wc-table tbody tr:hover { background: var(--ov-wash); }
+.wc-admin .wc-audit .wc-table tbody tr:last-child td { border-bottom: 0; }
+.wc-admin .wc-audit-filter-actions :is(button) { min-height: 42px; border-radius: 999px; }
+
+/* Specificity boost: recipeAuthoring.css loads after this file and styles the same elements */
+.wc-admin.wc-staff-authenticated .wc-page-heading h1 { margin: 0; font: 500 clamp(30px, 3.2vw, 42px)/1.1 var(--font-display); letter-spacing: -.015em; }
+.wc-admin.wc-staff-authenticated .wc-page-heading p:not(.wc-page-eyebrow) { margin: 10px 0 0; font-size: 14px; line-height: 1.55; }
+.wc-admin.wc-staff-authenticated .wc-page-heading .wc-page-eyebrow { margin: 0 0 8px; color: var(--ov-gold-ink); font-size: 11px; font-weight: 700; letter-spacing: .18em; }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-search { position: relative; display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 14px; border: 1px solid var(--input-border); border-radius: 12px; background: var(--input-background); }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-search > svg { position: static; flex: 0 0 auto; color: var(--text-muted); }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-search input:not([type="checkbox"], [type="radio"]) { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-catalog-filter-row .wc-search { flex: 1 1 280px; width: auto; max-width: 420px; min-width: 200px; height: 42px; }
+.wc-admin.wc-staff-authenticated .wc-audit-results { border: 1px solid var(--border); border-radius: 20px; }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-page-heading h1 { font: 500 clamp(30px, 3.2vw, 42px)/1.1 var(--font-display); letter-spacing: -.015em; }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-page-heading .wc-page-eyebrow { color: var(--ov-gold-ink); letter-spacing: .18em; font-weight: 700; }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-search > svg { position: static; top: auto; left: auto; transform: none; }

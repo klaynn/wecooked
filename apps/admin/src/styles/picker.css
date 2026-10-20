@@ -1,0 +1,25 @@
+/* Ingredient picker dropdown (used by recipe authoring, substitutions and filters). */
+.wc-admin .wc-ipick { position: relative; min-width: 0; }
+.wc-admin .wc-ipick-menu { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 70; display: grid; gap: 2px; min-width: 240px; max-height: 280px; padding: 4px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-elevated, var(--surface)); box-shadow: 0 12px 28px rgb(38 51 42 / 16%); }
+.wc-admin .wc-ipick-option { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text-primary); font: 500 13px var(--font-ui); text-align: left; cursor: pointer; }
+.wc-admin .wc-ipick-option::after { content: attr(data-meta); margin-left: auto; color: var(--text-muted); font-size: 11px; font-weight: 400; white-space: nowrap; }
+.wc-admin .wc-ipick-option.active, .wc-admin .wc-ipick-option:hover { background: var(--surface-strong); }
+.wc-admin .wc-ipick-option[aria-selected="true"] { box-shadow: inset 2px 0 0 var(--primary); }
+.wc-admin .wc-ipick-option mark { padding: 0; background: color-mix(in srgb, var(--ov-gold, #c9962e) 32%, transparent); color: inherit; font-weight: 700; border-radius: 2px; }
+.wc-admin .wc-ipick-opt-tag { padding: 1px 7px; border-radius: 999px; background: var(--surface-strong); color: var(--text-secondary); font-size: 10.5px; font-weight: 600; }
+.wc-admin .wc-ipick-note { padding: 8px 10px; color: var(--text-secondary); font-size: 12px; }
+.wc-admin .wc-ipick-note.error { display: flex; align-items: center; gap: 6px; color: var(--destructive, #b15a3e); }
+.wc-admin .wc-ipick-note.hint { border-top: 1px dashed var(--border); color: var(--text-muted); }
+.wc-admin .wc-ipick-input input:focus-visible { outline: none; }
+.wc-admin .wc-ipick-selected { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; }
+.wc-admin .wc-ipick-selected .wc-ipick-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wc-admin .wc-ipick-clear { display: grid; place-items: center; width: 22px; height: 22px; flex: 0 0 22px; padding: 0; border: 0; border-radius: 50%; background: var(--surface-strong); color: var(--text-secondary); cursor: pointer; }
+.wc-admin .wc-ipick-clear:hover { background: var(--border-strong); color: var(--text-primary); }
+.wc-admin .wc-ipick-group { position: sticky; top: -4px; z-index: 1; padding: 6px 10px 3px; background: var(--surface-elevated, var(--surface)); color: var(--text-muted); font: 700 10px var(--font-ui); letter-spacing: .12em; text-transform: uppercase; }
+.wc-admin .wc-ipick-create { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 2px; padding: 9px 10px; border: 0; border-top: 1px solid var(--border); border-radius: 0 0 7px 7px; background: var(--background-subtle); color: var(--primary); font: 600 12.5px var(--font-ui); text-align: left; cursor: pointer; position: sticky; bottom: -4px; }
+.wc-admin .wc-ipick-create:hover { background: var(--surface-strong); }
+.wc-admin .wc-ipick-create > span { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--primary); color: var(--primary-foreground); font-size: 13px; line-height: 1; }
+.wc-admin .wc-intake-fold { margin-bottom: 12px; border: 1px dashed var(--border-strong); border-radius: 10px; background: var(--background-subtle); }
+.wc-admin .wc-intake-fold > summary { padding: 9px 14px; cursor: pointer; color: var(--text-secondary); font-size: 12.5px; font-weight: 600; }
+.wc-admin .wc-intake-fold[open] > summary { border-bottom: 1px dashed var(--border-strong); }
+.wc-admin .wc-intake-fold > .wc-recipe-intake { margin: 0; border: 0; border-radius: 0 0 10px 10px; }

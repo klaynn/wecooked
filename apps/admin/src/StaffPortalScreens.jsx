@@ -90,43 +90,58 @@ export function SupportingAuthFrame({ icon, eyebrow, title, subtitle, children }
   );
 }
 
+const RING_TEXT = 'WECOOKED · STAFF · RECIPES · INGREDIENTS · SWAPS · MODERATION · ';
+
 function StaffSignInFrame({ children }) {
+  const today = new Date();
+  const month = today.toLocaleString('en-US', { month: 'short' }).toUpperCase();
   return (
-    <main className="wc-staff-auth">
-      <header className="wc-staff-auth__brand" aria-label="WeCooked Staff Portal">
-        <span className="wc-staff-auth__brand-mark" aria-hidden="true"><Leaf size={18} strokeWidth={2.25} /></span>
-        <span className="wc-staff-auth__wordmark">WeCooked</span>
-        <span className="wc-staff-auth__designation">Staff Portal</span>
+    <main className="wc-ticket-auth">
+      <header className="wc-ticket-auth__bar" aria-label="WeCooked Staff Portal">
+        <span className="wc-ticket-auth__brand">
+          <img src="/brand/wecooked-pan-icon.png" alt="" width="28" height="28" />
+          <span>WeCooked</span>
+        </span>
+        <span className="wc-ticket-auth__open">Kitchen open · {month} {today.getDate()}</span>
       </header>
 
-      <section className="wc-staff-auth__intro" aria-labelledby="staff-auth-hero-title">
-        <h1 id="staff-auth-hero-title" className="wc-staff-auth__headline">
-          <span>KEEP EVERY</span>
-          <span>RECIPE</span>
-          <span className="wc-staff-auth__headline-accent">COOKABLE.</span>
+      <section className="wc-ticket-auth__intro" aria-labelledby="staff-auth-hero-title">
+        <h1 id="staff-auth-hero-title" className="wc-ticket-auth__headline">
+          <span>Behind</span>
+          <span className="wc-ticket-auth__headline-accent">the pass.</span>
         </h1>
-        <p className="wc-staff-auth__lede">
-          Manage recipe quality, ingredients, moderation, and catalog reliability for a better food community.
+        <p className="wc-ticket-auth__lede">
+          The staff side of WeCooked, where recipes, ingredients and swaps get checked before they reach every home kitchen.
         </p>
       </section>
 
-      <figure className="wc-staff-auth__media">
-        <img
-          src={staffSignInHero}
-          alt="Chicken adobo with rice and egg in a ceramic bowl"
-          width="1536"
-          height="1024"
-          decoding="async"
-          fetchpriority="high"
-        />
+      <figure className="wc-ticket-auth__plate">
+        <svg className="wc-ticket-auth__ring" viewBox="0 0 400 400" aria-hidden="true">
+          <defs><path id="wc-ticket-ring-path" d="M200,200 m-182,0 a182,182 0 1,1 364,0 a182,182 0 1,1 -364,0" /></defs>
+          <text><textPath href="#wc-ticket-ring-path" startOffset="0">{RING_TEXT}</textPath></text>
+        </svg>
+        <div className="wc-ticket-auth__dish">
+          <img
+            src={staffSignInHero}
+            alt="Chicken adobo with rice and egg in a ceramic bowl"
+            width="1536"
+            height="1024"
+            decoding="async"
+            fetchpriority="high"
+          />
+        </div>
+        <figcaption className="wc-ticket-auth__tag"><small>Today’s plate</small><strong>Chicken Adobo</strong></figcaption>
       </figure>
 
-      <section className="wc-staff-auth__access" aria-labelledby="staff-sign-in-title">
-        <div className="wc-staff-auth__panel">
-          <h2 id="staff-sign-in-title">Staff Portal</h2>
-          <p className="wc-staff-auth__support">Sign in with your WeCooked account to continue.</p>
+      <section className="wc-ticket-auth__access" aria-labelledby="staff-sign-in-title">
+        <div className="wc-ticket-auth__rail" aria-hidden="true"><span /></div>
+        <div className="wc-ticket-auth__ticket">
+          <div className="wc-ticket-auth__meta"><span>Staff ticket</span><span>{month} {today.getDate()}</span></div>
+          <h2 id="staff-sign-in-title">Sign in</h2>
+          <p className="wc-ticket-auth__support">Use your WeCooked account to start your shift.</p>
           {children}
         </div>
+        <p className="wc-ticket-auth__note"><Lock size={13} aria-hidden="true" /> Staff only. Sign-ins are recorded in the audit log.</p>
       </section>
     </main>
   );
@@ -292,17 +307,16 @@ export function StaffPortalAuthScreen({ onSignIn, onVerifyMfa, onRegisterAndAppl
     const recovery = mfaFactor === 'recovery';
     return (
       <StaffSignInFrame>
-        <form onSubmit={submitChallenge} noValidate aria-busy={submitting}>
+        <form className="wc-ticket-form" onSubmit={submitChallenge} noValidate aria-busy={submitting}>
           <h2 className="wc-auth-mfa-title" id="staff-mfa-title" tabIndex={-1} ref={mfaTitleRef}>Two-step verification</h2>
           <p id="staff-mfa-help">
             {recovery
               ? 'Enter one of your one-time recovery codes. Each code works once.'
               : 'Enter the 6-digit code from your authenticator app to finish signing in.'}
           </p>
-          <div className="wc-auth-field">
+          <div className="wc-ticket-field">
             <label htmlFor="staff-mfa-code">{recovery ? 'Recovery code' : 'Authentication code'} <span aria-hidden="true">*</span></label>
-            <div className="wc-auth-input-wrap">
-              <Lock size={15} />
+            <div className="wc-ticket-field__wrap">
               <input
                 id="staff-mfa-code"
                 type={recovery ? 'password' : 'text'}
@@ -320,11 +334,11 @@ export function StaffPortalAuthScreen({ onSignIn, onVerifyMfa, onRegisterAndAppl
             </div>
           </div>
           {error && <div id="staff-mfa-error" className="wc-auth-error" role="alert"><AlertCircle size={14} /> {error}</div>}
-          <button type="submit" className="wc-btn-primary wc-auth-submit" disabled={submitting}>
+          <button type="submit" className="wc-ticket-submit" disabled={submitting}>
             {submitting ? 'Verifying…' : 'Verify'} <ArrowRight size={15} />
           </button>
         </form>
-        <div className="wc-auth-switch">
+        <div className="wc-ticket-switch">
           <button type="button" onClick={() => { setMfaFactor(recovery ? 'totp' : 'recovery'); setMfaCode(''); setError(''); }}>
             {recovery ? 'Use authenticator code' : 'Use a recovery code'}
           </button>
@@ -471,7 +485,56 @@ export function StaffPortalAuthScreen({ onSignIn, onVerifyMfa, onRegisterAndAppl
 
   return (
     <StaffSignInFrame>
-      {formContent}
+      {notice && <div className="wc-settings-success" role="status">{notice}</div>}
+      <form className="wc-ticket-form" onSubmit={submit} noValidate aria-busy={submitting}>
+        <div className="wc-ticket-field">
+          <label htmlFor="staff-auth-email"><b aria-hidden="true">01</b> Email</label>
+          <input
+            id="staff-auth-email"
+            type="email"
+            value={email}
+            onChange={(e) => updateField('email', e.target.value, setEmail)}
+            placeholder="you@example.com"
+            autoComplete="username"
+            maxLength={EMAIL_MAX_CHARS}
+            required
+            aria-invalid={Boolean(fieldErrors.email?.length)}
+            aria-describedby={fieldErrors.email?.length ? 'staff-email-error' : undefined}
+          />
+          <FieldErrors id="staff-email-error" messages={fieldErrors.email} />
+        </div>
+        <div className="wc-ticket-field">
+          <div className="wc-ticket-field__head">
+            <label htmlFor="staff-auth-password"><b aria-hidden="true">02</b> Password</label>
+            <button type="button" className="wc-ticket-link" onClick={() => switchMode('forgot')} aria-label="Forgot password?">Forgot it?</button>
+          </div>
+          <div className="wc-ticket-field__wrap">
+            <input
+              id="staff-auth-password"
+              type={showPassword ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => updateField('password', e.target.value, setPassword)}
+              placeholder="Your password"
+              autoComplete="current-password"
+              required
+              aria-invalid={Boolean(fieldErrors.password?.length)}
+              aria-describedby={fieldErrors.password?.length ? 'staff-password-error' : undefined}
+            />
+            <button type="button" className="wc-ticket-show" onClick={() => setShowPassword((shown) => !shown)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword}>
+              {showPassword ? 'Hide' : 'Show'}
+            </button>
+          </div>
+          <FieldErrors id="staff-password-error" messages={fieldErrors.password} />
+        </div>
+        {error && <div className="wc-auth-error" role="alert"><AlertCircle size={14} /> {error}</div>}
+        <button type="submit" className="wc-ticket-submit" disabled={submitting}>
+          {submitting ? 'Please wait…' : 'Start my shift'} <ArrowRight size={15} />
+        </button>
+      </form>
+      <div className="wc-ticket-switch">
+        <span>New to the team?</span>
+        <button type="button" onClick={() => switchMode('apply')}>Apply to be a Moderator →</button>
+      </div>
     </StaffSignInFrame>
   );
 }

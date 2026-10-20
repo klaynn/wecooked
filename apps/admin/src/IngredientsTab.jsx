@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Search, Plus, Pencil, X, Check, AlertCircle, Carrot,
-  Archive, ArchiveRestore,
+  Archive, ArchiveRestore, AlertTriangle, Lock, Replace,
 } from 'lucide-react';
 import { ApiError } from './apiClient.js';
 import {
@@ -12,9 +12,9 @@ import {
   INGREDIENT_CATEGORIES, INGREDIENT_ALLERGEN_TAGS, INGREDIENT_SORTS,
   INGREDIENT_STATUS_FILTERS, CATEGORY_LABELS, ALLERGEN_LABELS, DEFAULT_CATEGORY,
 } from './ingredientOptions.js';
+import { listSubstitutions } from './substitutionApi.js';
 import ManagementPagination from './ManagementPagination.jsx';
 import { Button } from './components/ui/button.jsx';
-import { Card } from './components/ui/card.jsx';
 
 const PAGE_LIMIT = 20;
 const INGREDIENT_CATEGORY_VALUES = new Set(
@@ -288,14 +288,15 @@ function useIngredients() {
     [reload],
   );
 
-  return { filters, patchFilters, ...state, reload, create, update, archive, restore };
+  return { filters, patchFilters, ...state, nonce, reload, create, update, archive, restore };
 }
 
 export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
   const {
     filters, patchFilters, items, pagination, loading, error,
-    reload, create, update, archive, restore,
+    nonce, reload, create, update, archive, restore,
   } = useIngredients();
+  const [overview, setOverview] = useState({ items: [], swaps: {}, complete: false, swapsComplete: false });
 
   const [modal, setModal] = useState(null); // null | 'new' | ingredient object
   const [confirmArchiveId, setConfirmArchiveId] = useState(null);
@@ -306,6 +307,40 @@ export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
   useEffect(() => {
     if (!modal) modalOpenerRef.current?.focus();
   }, [modal]);
+
+  // Catalog-wide totals (stat strip, category shelves, swap counts) are computed from the full
+  // lists, read-only and bounded. They start only after the first page of results has loaded, and
+  // a total that could not be read completely is hidden instead of shown as a smaller number.
+  const hasLoaded = pagination !== null;
+  useEffect(() => {
+    if (!hasLoaded) return undefined;
+    let active = true;
+    (async () => {
+      const MAX_PAGES = 10;
+      const all = [];
+      let complete = false;
+      for (let page = 1; page <= MAX_PAGES; page += 1) {
+        try {
+          const result = await listIngredients({ status: 'all', sort: 'nameAsc', page, limit: 100 });
+          all.push(...result.ingredients);
+          if (page >= (result.pagination?.totalPages || 1)) { complete = true; break; }
+        } catch { break; }
+      }
+      const swaps = {};
+      let swapsComplete = false;
+      for (let page = 1; page <= MAX_PAGES; page += 1) {
+        try {
+          const result = await listSubstitutions({ status: 'active', page, limit: 100 });
+          (result.substitutions || []).forEach((sub) => {
+            [sub.sourceIngredient?.id, sub.substituteIngredient?.id].forEach((id) => { if (id) swaps[id] = (swaps[id] || 0) + 1; });
+          });
+          if (page >= (result.pagination?.totalPages || 1)) { swapsComplete = true; break; }
+        } catch { break; }
+      }
+      if (active) setOverview({ items: all, swaps, complete, swapsComplete });
+    })();
+    return () => { active = false; };
+  }, [nonce, hasLoaded]);
 
   const openModal = (target, opener) => {
     modalOpenerRef.current = opener;
@@ -361,238 +396,187 @@ export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
     }] : []),
   ];
 
-  return (
-    <div className="wc-management-page wc-ingredients-page">
-      <header className="wc-page-heading wc-ing-heading">
-        <div>
-          <p className="wc-page-eyebrow">Catalog</p>
-          <h1>Ingredients</h1>
-          <p>Maintain canonical ingredients, aliases, categories and allergen tags.</p>
-        </div>
-      </header>
+  const activeOverview = overview.items.filter((item) => item.isActive !== false);
+  const shelfCounts = new Map();
+  activeOverview.forEach((item) => shelfCounts.set(item.category, (shelfCounts.get(item.category) || 0) + 1));
+  const knownCategories = INGREDIENT_CATEGORIES.map(({ value }) => value);
+  // Every approved category is always a filter; categories outside the taxonomy appear only if data uses them.
+  const shelves = [
+    ...knownCategories,
+    ...[...shelfCounts.keys()].filter((value) => !knownCategories.includes(value)),
+  ];
+  const allergenCounts = new Map();
+  activeOverview.forEach((item) => (item.allergenTags || []).forEach((tag) => allergenCounts.set(tag, (allergenCounts.get(tag) || 0) + 1)));
+  const known = (value) => (overview.complete ? value : '—');
+  const stats = [
+    [known(activeOverview.length), 'ingredients in the catalog'],
+    [known(shelfCounts.size), 'categories'],
+    [known(activeOverview.filter((item) => item.aliases?.length).length), 'with a local name'],
+    [known(activeOverview.filter((item) => item.allergenTags?.length).length), 'carry allergen tags'],
+  ];
+  const statusTabs = [
+    ['active', 'Active', known(activeOverview.length)],
+    ['inactive', 'Archived', known(overview.items.length - activeOverview.length)],
+    ['all', 'All', known(overview.items.length)],
+  ];
+  const groups = [];
+  const grouped = new Map();
+  items.forEach((ing) => {
+    if (!grouped.has(ing.category)) { grouped.set(ing.category, []); groups.push(ing.category); }
+    grouped.get(ing.category).push(ing);
+  });
+  const order = (category) => { const index = knownCategories.indexOf(category); return index < 0 ? 999 : index; };
+  groups.sort((a, b) => order(a) - order(b));
 
-      <Card className="wc-ing-controls">
-        <div className="wc-ing-primary-controls">
-          {!canWrite && <span className="wc-ing-readonly">Read-only</span>}
-          <div className="wc-search">
-            <Search size={15} />
-            <input
-              aria-label="Search ingredients by name or alias"
-              placeholder="Search name or alias…"
-              value={filters.search}
-              onChange={(e) => patchFilters({ search: e.target.value })}
-            />
-          </div>
+  const renderFooter = (ing) => {
+    if (!canWrite) return null;
+    if (rowError && rowError.id === ing.id) {
+      return <div className="wc-confirm-row">
+        <span className="wc-ing-row-error" role="alert">{rowError.message}</span>
+        <button className="wc-confirm-no" onClick={() => setRowError(null)}>Dismiss</button>
+      </div>;
+    }
+    if (confirmArchiveId === ing.id) {
+      return <div className="wc-confirm-row">
+        <span>Archive {ing.name}?</span>
+        <button type="button" className="wc-confirm-yes" onClick={async () => {
+          await runRowAction(ing.id, () => archive(ing.id), `${ing.name} archived.`);
+          setConfirmArchiveId(null);
+        }}>Archive</button>
+        <button type="button" className="wc-confirm-no" onClick={() => setConfirmArchiveId(null)}>Cancel</button>
+      </div>;
+    }
+    return null;
+  };
+
+  return (
+    <div className="wc-management-page wc-ingredients-page wc-ing2">
+      <header className="wc-ing2-head">
+        <div className="wc-ing2-head-copy">
+          <p className="wc-ing2-eyebrow">Catalog</p>
+          <h1>Ingredients</h1>
+          <p>The canonical ingredients every recipe and swap points to, with their local names, categories and allergen tags.</p>
+        </div>
+        <div className="wc-ing2-head-actions">
+          {!canWrite && <span className="wc-ing2-readonly"><Lock size={13} aria-hidden="true" /> Read-only</span>}
           {canWrite && (
-            <Button
-              className="wc-btn-primary wc-ing-add"
-              onClick={(event) => openModal('new', event.currentTarget)}
-            >
+            <Button className="wc-btn-primary wc-ing-add" onClick={(event) => openModal('new', event.currentTarget)}>
               <Plus size={16} /> Add ingredient
             </Button>
           )}
         </div>
-        <div className="wc-ing-filter-controls" role="group" aria-label="Ingredient catalog filters">
-          <select
-            className="wc-ing-select"
-            value={filters.category}
-            onChange={(e) => patchFilters({ category: e.target.value })}
-            aria-label="Filter by category"
-          >
-            <option value="">All categories</option>
-            {INGREDIENT_CATEGORIES.map((c) => (
-              <option key={c.value} value={c.value}>{c.label}</option>
-            ))}
-          </select>
-          <select
-            className="wc-ing-select"
-            value={filters.status}
-            onChange={(e) => patchFilters({ status: e.target.value })}
-            aria-label="Filter by status"
-          >
-            {INGREDIENT_STATUS_FILTERS.map((s) => (
-              <option key={s.value} value={s.value}>{s.label}</option>
-            ))}
-          </select>
-          <select
-            className="wc-ing-select"
-            value={filters.sort}
-            onChange={(e) => patchFilters({ sort: e.target.value })}
-            aria-label="Sort ingredients"
-          >
-            {INGREDIENT_SORTS.map((s) => (
-              <option key={s.value} value={s.value}>{s.label}</option>
-            ))}
-          </select>
-          <details className="wc-ing-advanced-filters">
-            <summary>{filters.allergen ? 'More filters · 1 active' : 'More filters'}</summary>
-            <label className="wc-ing-advanced-field">
-              <span>Allergen</span>
-              <select
-                className="wc-ing-select"
-                value={filters.allergen}
-                onChange={(e) => patchFilters({ allergen: e.target.value })}
-                aria-label="Filter by allergen"
-              >
-                <option value="">All allergens</option>
-                {INGREDIENT_ALLERGEN_TAGS.map((tag) => (
-                  <option key={tag.value} value={tag.value}>{tag.label}</option>
-                ))}
-              </select>
-            </label>
-          </details>
+      </header>
+
+      <dl className="wc-ing2-stats">
+        {stats.map(([value, label]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      </dl>
+
+      <div className="wc-ing2-toolbar">
+        <div className="wc-search">
+          <Search size={15} aria-hidden="true" />
+          <input aria-label="Search ingredients by name or alias" placeholder="Search a name or local alias, like “bawang”"
+            value={filters.search} onChange={(e) => patchFilters({ search: e.target.value })} />
         </div>
-        {activeFilters.length > 0 && (
-          <div className="wc-ing-active-filters" role="group" aria-label="Active ingredient filters">
-            <span className="wc-ing-active-label">Showing:</span>
-            {activeFilters.map((filter) => (
-              <button
-                key={filter.key}
-                type="button"
-                className="wc-ing-filter-chip"
-                aria-label={`Clear ${filter.key} filter${filter.key === 'search' ? '' : ` (${filter.label.split(': ')[1]})`}`}
-                onClick={() => patchFilters(filter.patch)}
-              >
-                <span>{filter.label}</span><X size={13} aria-hidden="true" />
-              </button>
-            ))}
-            {hasNonDefaultFilters && (
-              <button type="button" className="wc-ing-clear-filters" onClick={clearFilters}>Clear filters</button>
-            )}
-          </div>
-        )}
-      </Card>
+        <div className="wc-ing2-tabs" role="group" aria-label="Ingredient status">
+          {statusTabs.map(([value, label, count]) => <button key={value} type="button" aria-pressed={filters.status === value}
+            onClick={() => patchFilters({ status: value })}>{label} <span>{count}</span></button>)}
+        </div>
+        <select className="wc-ing-select" value={filters.sort} onChange={(e) => patchFilters({ sort: e.target.value })} aria-label="Sort ingredients">
+          {INGREDIENT_SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+        </select>
+      </div>
+
+      {activeFilters.length > 0 && (
+        <div className="wc-ing-active-filters" role="group" aria-label="Active ingredient filters">
+          <span className="wc-ing-active-label">Showing:</span>
+          {activeFilters.map((filter) => (
+            <button key={filter.key} type="button" className="wc-ing-filter-chip"
+              aria-label={`Clear ${filter.key} filter${filter.key === 'search' ? '' : ` (${filter.label.split(': ')[1]})`}`}
+              onClick={() => patchFilters(filter.patch)}>
+              <span>{filter.label}</span><X size={13} aria-hidden="true" />
+            </button>
+          ))}
+          {hasNonDefaultFilters && <button type="button" className="wc-ing-clear-filters" onClick={clearFilters}>Clear filters</button>}
+        </div>
+      )}
 
       {notice && <div className="wc-ing-notice" role="status">{notice}</div>}
       {error && (
         <div className="wc-ing-error" role="alert">
           <AlertCircle size={15} /> {error}
-          <button
-            className="wc-btn-secondary"
-            onClick={reload}
-          >
-            Retry
-          </button>
+          <button className="wc-btn-secondary" onClick={reload}>Retry</button>
         </div>
       )}
 
-      {!error && !loading && (
-        <ManagementPagination pagination={pagination} noun="ingredient" onPageChange={(page) => patchFilters({ page })} />
-      )}
-
       {!error && (
-        <Card className="wc-ing-results" aria-busy={loading}>
-          {loading && items.length > 0 && <div className="wc-ing-refresh-status" role="status">Updating ingredient results…</div>}
-          <div className="wc-table-wrap" aria-busy={loading}>
+        <div className="wc-ing2-layout" aria-busy={loading}>
+          <aside className="wc-ing2-side" aria-label="Ingredient filters">
+            <section className="wc-ing2-panel">
+              <h2>Categories</h2>
+              <button type="button" className="wc-ing2-shelf" aria-pressed={filters.category === ''} onClick={() => patchFilters({ category: '' })}>
+                <i className="dot all" /><span>All categories</span><b>{known(activeOverview.length)}</b>
+              </button>
+              {shelves.map((value) => <button key={value} type="button" className="wc-ing2-shelf" aria-pressed={filters.category === value}
+                onClick={() => patchFilters({ category: filters.category === value ? '' : value })}>
+                <i className="dot" style={{ '--hue': (knownCategories.indexOf(value) + 1) * 47 }} /><span>{ingredientCategoryLabel(value)}</span><b>{known(shelfCounts.get(value) || 0)}</b>
+              </button>)}
+            </section>
+            <section className="wc-ing2-panel">
+              <h2>Allergen tags</h2>
+              <div className="wc-ing2-allergens" role="group" aria-label="Filter by allergen">
+                {INGREDIENT_ALLERGEN_TAGS.map(({ value, label }) => <button key={value} type="button" aria-pressed={filters.allergen === value}
+                  onClick={() => patchFilters({ allergen: filters.allergen === value ? '' : value })}>{label} <span>{known(allergenCounts.get(value) || 0)}</span></button>)}
+              </div>
+            </section>
+          </aside>
+
+          <div className="wc-ing2-main">
+            {!loading && <ManagementPagination pagination={pagination} noun="ingredient" onPageChange={(page) => patchFilters({ page })} />}
+            {loading && items.length > 0 && <div className="wc-ing-refresh-status" role="status">Updating ingredient results…</div>}
             {loading && items.length === 0 ? (
               <div className="wc-ing-status-line" role="status">Loading ingredients…</div>
             ) : items.length === 0 ? (
               <div className="wc-empty">
                 <Carrot size={28} aria-hidden="true" />
                 <div>
-                  {hasActiveCriteria
-                    ? 'No ingredients match these filters.'
-                    : canWrite
-                      ? 'No ingredients yet. Add one to build the catalog.'
-                      : 'No ingredients are currently available.'}
-                    {hasActiveCriteria && (
-                      <button type="button" className="wc-ing-empty-reset" onClick={clearFilters}>Clear filters and show active ingredients</button>
-                    )}
+                  {hasActiveCriteria ? 'No ingredients match these filters.' : canWrite ? 'No ingredients yet. Add one to build the catalog.' : 'No ingredients are currently available.'}
+                  {hasActiveCriteria && <button type="button" className="wc-ing-empty-reset" onClick={clearFilters}>Clear filters and show active ingredients</button>}
                 </div>
               </div>
-            ) : (
-              <table className="wc-table" aria-label="Ingredients">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Aliases</th>
-                <th>Category</th>
-                <th>Allergens</th>
-                <th>Status</th>
-                <th scope="col">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((ing) => (
-                <tr key={ing.id}>
-                  <td>{ing.name}</td>
-                  <td className="wc-ing-aliases">
-                    {ing.aliases && ing.aliases.length > 0 ? ing.aliases.join(', ') : '—'}
-                  </td>
-                  <td>{ingredientCategoryLabel(ing.category)}</td>
-                  <td>
-                    {ing.allergenTags && ing.allergenTags.length > 0
-                      ? ing.allergenTags.map((t) => (
-                          <span className="wc-tag" key={t}>{ALLERGEN_LABELS[t] || t}</span>
-                        ))
-                      : '—'}
-                  </td>
-                  <td>
-                    <span className={`wc-pill ${ing.isActive ? 'active' : 'inactive'}`}>
-                      {ing.isActive ? 'Active' : 'Archived'}
-                    </span>
-                  </td>
-                  <td>
-                    {!canWrite ? null : rowError && rowError.id === ing.id ? (
-                      <div className="wc-confirm-row">
-                          <span className="wc-ing-row-error" role="alert">{rowError.message}</span>
-                        <button className="wc-confirm-no" onClick={() => setRowError(null)}>
-                          Dismiss
-                        </button>
-                      </div>
-                    ) : confirmArchiveId === ing.id ? (
-                      <div className="wc-confirm-row">
-                        <span>Archive {ing.name}?</span>
-                        <button
-                          type="button"
-                          className="wc-confirm-yes"
-                          onClick={async () => {
-                            await runRowAction(ing.id, () => archive(ing.id), `${ing.name} archived.`);
-                            setConfirmArchiveId(null);
-                          }}
-                        >
-                          Archive
-                        </button>
-                        <button type="button" className="wc-confirm-no" onClick={() => setConfirmArchiveId(null)}>
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="wc-row-actions">
-                        <button
-                          className="wc-icon-btn"
-                          onClick={(event) => openModal(ing, event.currentTarget)}
-                          aria-label={`Edit ${ing.name}`}
-                        >
-                          <Pencil size={15} />
-                        </button>
+            ) : groups.map((category) => <section className="wc-ing2-group" key={category} aria-label={ingredientCategoryLabel(category)}>
+              <h2>{ingredientCategoryLabel(category)} <span>{grouped.get(category).length} {grouped.get(category).length === 1 ? 'item' : 'items'}</span></h2>
+              <ul className="wc-ing2-grid">
+                {grouped.get(category).map((ing) => {
+                  const swaps = overview.swaps[ing.id] || 0;
+                  const footer = renderFooter(ing);
+                  return <li key={ing.id} className={`wc-ing2-card ${ing.isActive ? '' : 'archived'}`}>
+                    <div className="wc-ing2-card-top">
+                      <span className="wc-ing2-avatar" style={{ '--hue': (knownCategories.indexOf(ing.category) + 1) * 47 }} aria-hidden="true">{ing.name.charAt(0).toUpperCase()}</span>
+                      <span className="wc-ing2-name"><strong>{ing.name}</strong>
+                        <em>{ing.aliases?.length ? `aka ${ing.aliases.join(', ')}` : 'No local name yet'}</em></span>
+                      {canWrite && !footer ? <span className="wc-row-actions">
+                        <button className="wc-icon-btn" onClick={(event) => openModal(ing, event.currentTarget)} aria-label={`Edit ${ing.name}`}><Pencil size={15} /></button>
                         {ing.isActive ? (
-                          <button
-                            className="wc-icon-btn danger"
-                            onClick={() => { setRowError(null); setConfirmArchiveId(ing.id); }}
-                            aria-label={`Archive ${ing.name}`}
-                          >
-                            <Archive size={15} />
-                          </button>
+                          <button className="wc-icon-btn danger" onClick={() => { setRowError(null); setConfirmArchiveId(ing.id); }} aria-label={`Archive ${ing.name}`}><Archive size={15} /></button>
                         ) : (
-                          <button
-                            className="wc-icon-btn"
-                            onClick={() => runRowAction(ing.id, () => restore(ing.id), `${ing.name} restored.`)}
-                            aria-label={`Restore ${ing.name}`}
-                          >
-                            <ArchiveRestore size={15} />
-                          </button>
+                          <button className="wc-icon-btn" onClick={() => runRowAction(ing.id, () => restore(ing.id), `${ing.name} restored.`)} aria-label={`Restore ${ing.name}`}><ArchiveRestore size={15} /></button>
                         )}
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-              </table>
-            )}
+                      </span> : <span className={`wc-ing2-dot ${ing.isActive ? '' : 'off'}`} title={ing.isActive ? 'Active' : 'Archived'} aria-label={ing.isActive ? 'Active' : 'Archived'} />}
+                    </div>
+                    {footer || <div className="wc-ing2-tags">
+                      {(ing.allergenTags || []).map((tag) => <span className="allergen" key={tag}><AlertTriangle size={11} aria-hidden="true" /> {ALLERGEN_LABELS[tag] || tag}</span>)}
+                      {swaps > 0 && <span className="swap" title={overview.swapsComplete ? undefined : 'At least this many'}><Replace size={11} aria-hidden="true" /> {swaps} {swaps === 1 ? 'swap' : 'swaps'}</span>}
+                      {!ing.allergenTags?.length && (swaps === 0 ? !overview.swapsComplete : false) && <span className="none">No allergen tags</span>}
+                      {!ing.allergenTags?.length && swaps === 0 && overview.swapsComplete && <span className="none">No allergen tags · no swaps</span>}
+                      {!ing.isActive && <span className="none">Archived</span>}
+                    </div>}
+                  </li>;
+                })}
+              </ul>
+            </section>)}
+
           </div>
-        </Card>
+        </div>
       )}
 
       {canWrite && modal && (
@@ -664,7 +648,7 @@ export function ingredientSubmitErrorMessage(error, editing = false) {
   return toMessage(error);
 }
 
-export function IngredientModal({ ingredient, initialValues, sourceContext, onClose, onSubmit, onSuccess, onAuthorityLost }) {
+export function IngredientModal({ ingredient, initialValues, sourceContext, elevated = false, onClose, onSubmit, onSuccess, onAuthorityLost }) {
   const editing = Boolean(ingredient);
 
   const [form, setForm] = useState(() => ingredientModalInitialForm(ingredient, initialValues));
@@ -821,7 +805,7 @@ export function IngredientModal({ ingredient, initialValues, sourceContext, onCl
   };
 
   return (
-    <div className={`wc-modal-overlay${sourceContext ? ' wc-author-ingredient-modal' : ''}`} onMouseDown={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) requestClose(); }} onKeyDown={(event) => event.stopPropagation()}>
+    <div className={`wc-modal-overlay${sourceContext || elevated ? ' wc-author-ingredient-modal' : ''}`} onMouseDown={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) requestClose(); }} onKeyDown={(event) => event.stopPropagation()}>
       <div ref={dialogRef} className="wc-modal wc-ingredient-dialog" role="dialog" aria-modal="true" aria-labelledby="ingredient-modal-title" onMouseDown={(event) => event.stopPropagation()} onKeyDown={handleDialogKeyDown}>
         <div className="wc-modal-header">
           <div>

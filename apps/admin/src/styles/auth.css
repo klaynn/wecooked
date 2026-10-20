@@ -90,7 +90,7 @@
 .wc-staff-auth__media {
   grid-column: 3;
   grid-row: 1 / 3;
-  align-self: end;
+  align-self: center;
   position: relative;
   z-index: 1;
   width: calc(100% + 4.125rem);

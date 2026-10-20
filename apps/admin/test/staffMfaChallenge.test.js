@@ -130,7 +130,7 @@ test('the sign-in screen shows no challenge field until a login reports mfaRequi
     onSignIn: async () => true, onVerifyMfa: async () => {}, onRegisterAndApply: async () => {}, onForgotPassword: async () => {},
   }));
   assert.equal(html.includes('staff-mfa-code'), false);
-  assert.equal(html.includes('Sign In'), true);
+  assert.equal(html.includes('Start my shift'), true);
 });
 
 test('Admin sends the admin client family on login and verification requests', async () => {

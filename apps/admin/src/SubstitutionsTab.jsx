@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Search, Plus, Pencil, X, Check, AlertCircle, Replace,
-  Archive, ArchiveRestore,
+  Archive, ArchiveRestore, ArrowRight, Lock, AlertTriangle, CircleSlash, ChevronRight, Info,
 } from 'lucide-react';
 import { ApiError } from './apiClient.js';
 import {
@@ -9,15 +9,17 @@ import {
   archiveSubstitution, restoreSubstitution,
 } from './substitutionApi.js';
 import { listIngredients } from './ingredientApi.js';
+import { listRecipes } from './recipeApi.js';
 import {
   SUBSTITUTION_STATUS_FILTERS, SUBSTITUTION_SORTS,
   MAX_CONTEXTS, MAX_CONTEXT_LENGTH, MAX_NOTES_LENGTH,
 } from './substitutionOptions.js';
 import ManagementPagination from './ManagementPagination.jsx';
-import { Card } from './components/ui/card.jsx';
 
 export { ApiError };
 
+const MAX_USED_IN_LOOKUPS = 80;
+const USED_IN_CONCURRENCY = 6;
 const PAGE_LIMIT = 20;
 const INGREDIENT_PICKER_LIMIT = 10;
 const DUPLICATE_LOOKUP_DEADLINE_MS = 5000;
@@ -431,48 +433,132 @@ function useSubstitutions() {
     [reload],
   );
 
-  return { filters, patchFilters, ...state, reload, create, update, archive, restore };
+  return { filters, patchFilters, ...state, nonce, reload, create, update, archive, restore };
 }
 
 // ---------------------------------------------------------------------------
 // Tab
 // ---------------------------------------------------------------------------
-export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) {
-  const {
-    filters, patchFilters, items, pagination, loading, error,
-    reload, create, update, archive, restore,
-  } = useSubstitutions();
+function formatSwapRatio(ratio) {
+  if (!ratio) return '—';
+  return ratio.sourceAmount === ratio.substituteAmount ? `Same amount (${ratio.sourceAmount} : ${ratio.substituteAmount})` : `${ratio.sourceAmount} : ${ratio.substituteAmount}`;
+}
+
+function formatAdded(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+export default function SubstitutionsTab({ canWrite = false, onAuthorityLost, onNavigate }) {
+  const [nonce, setNonce] = useState(0);
+  const reload = useCallback(() => setNonce((n) => n + 1), []);
+  const [data, setData] = useState({ subs: [], ingredients: [], usedIn: {}, complete: { subs: false, ingredients: false, used: false }, loading: true, error: '' });
+  const [view, setView] = useState('all'); // all | fix | unused | archived
+  const [search, setSearch] = useState('');
+  const [diet, setDiet] = useState('');
+  const [sort, setSort] = useState('used');
+  const [selectedId, setSelectedId] = useState(null);
+  const [recipes, setRecipes] = useState({ id: null, items: [], total: 0 });
 
   const [modal, setModal] = useState(null); // null | 'new' | substitution object
   const [confirmArchiveId, setConfirmArchiveId] = useState(null);
   const [rowError, setRowError] = useState(null); // { id, message }
-  const [busyRowId, setBusyRowId] = useState(null); // a row mutation is in flight
+  const [busyRowId, setBusyRowId] = useState(null);
   const [notice, setNotice] = useState('');
 
+  // Everything on this page comes from one pass over the swap and ingredient catalogs.
   useEffect(() => {
-    if (!loading && pagination && filters.page > Math.max(pagination.totalPages, 1)) {
-      patchFilters({ page: Math.max(pagination.totalPages, 1) });
-    }
-  }, [filters.page, loading, pagination, patchFilters]);
+    let cancelled = false;
+    setData((current) => ({ ...current, loading: true, error: '' }));
+    (async () => {
+      try {
+        const subs = [];
+        let subsComplete = false;
+        for (let page = 1; page <= 5; page += 1) {
+          const result = await listSubstitutions({ status: 'all', sort: 'newest', page, limit: 100 });
+          subs.push(...result.substitutions);
+          if (page >= (result.pagination?.totalPages || 1)) { subsComplete = true; break; }
+        }
+        const ingredients = [];
+        let ingredientsComplete = false;
+        for (let page = 1; page <= 10; page += 1) {
+          const result = await listIngredients({ status: 'all', sort: 'nameAsc', page, limit: 100 });
+          ingredients.push(...result.ingredients);
+          if (page >= (result.pagination?.totalPages || 1)) { ingredientsComplete = true; break; }
+        }
+        // "Used in N recipes" needs one read-only count per distinct original ingredient. Bounded and
+        // run a few at a time so a large catalog cannot flood the API; skipped ones show as unknown.
+        const sourceIds = [...new Set(subs.map((sub) => sub.sourceIngredient?.id).filter(Boolean))];
+        const countable = sourceIds.slice(0, MAX_USED_IN_LOOKUPS);
+        const counts = [];
+        for (let index = 0; index < countable.length; index += USED_IN_CONCURRENCY) {
+          const batch = countable.slice(index, index + USED_IN_CONCURRENCY);
+          // eslint-disable-next-line no-await-in-loop
+          counts.push(...await Promise.all(batch.map((id) => listRecipes({ ingredientId: id, status: 'active', page: 1, limit: 1 })
+            .then((result) => [id, result.pagination?.total ?? result.recipes.length]).catch(() => [id, null]))));
+        }
+        const used = sourceIds.length === countable.length && counts.every(([, value]) => value !== null);
+        const complete = { subs: subsComplete, ingredients: ingredientsComplete, used };
+        if (!cancelled) setData({ subs, ingredients, usedIn: Object.fromEntries(counts), complete, loading: false, error: '' });
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.isForbidden) onAuthorityLost?.();
+        setData((current) => ({ ...current, loading: false, error: toMessage(err) }));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [nonce, onAuthorityLost]);
 
-  const hasFilters = Boolean(
-    filters.source || filters.substitute || filters.context || filters.status !== 'active',
-  );
-  const activeFilters = [
-    filters.source && { key: 'source', label: `Source: ${filters.source.name}`, patch: { source: null } },
-    filters.substitute && { key: 'substitute', label: `Substitute: ${filters.substitute.name}`, patch: { substitute: null } },
-    filters.context.trim() && { key: 'context', label: `Context: ${filters.context.trim()}`, patch: { context: '' } },
-    filters.status !== 'active' && {
-      key: 'status',
-      label: `Status: ${SUBSTITUTION_STATUS_FILTERS.find((status) => status.value === filters.status)?.label || filters.status}`,
-      patch: { status: 'active' },
-    },
+  const activeIngredientIds = new Set(data.ingredients.filter((item) => item.isActive !== false).map((item) => item.id));
+  const missingOf = (sub) => [
+    !activeIngredientIds.has(sub.sourceIngredient?.id) && { role: 'original', name: sub.sourceIngredient?.name || 'The original ingredient' },
+    !activeIngredientIds.has(sub.substituteIngredient?.id) && { role: 'replacement', name: sub.substituteIngredient?.name || 'The replacement' },
   ].filter(Boolean);
-  const clearFilters = () => patchFilters({ source: null, substitute: null, context: '', status: 'active' });
+  const usedOf = (sub) => data.usedIn[sub.sourceIngredient?.id];
+  const activeSubs = data.subs.filter((sub) => sub.isActive !== false);
+  const archivedSubs = data.subs.filter((sub) => sub.isActive === false);
+  const fixSubs = activeSubs.filter((sub) => missingOf(sub).length > 0);
+  const unusedSubs = activeSubs.filter((sub) => usedOf(sub) === 0);
 
-  // Serializes row mutations and blocks a double-submit: a second click while a
-  // request is already in flight is ignored rather than firing a duplicate
-  // archive/restore.
+  const statusCards = [
+    { id: 'all', title: 'All swaps', sub: 'Active in the app', count: data.complete.subs ? activeSubs.length : null, Icon: Replace },
+    { id: 'fix', title: 'Needs a fix', sub: 'Ingredient missing from pantry', count: data.complete.subs && data.complete.ingredients ? fixSubs.length : null, Icon: AlertTriangle, warn: true },
+    { id: 'unused', title: 'Not used yet', sub: 'No recipe needs these', count: data.complete.subs && data.complete.used ? unusedSubs.length : null, Icon: CircleSlash },
+    { id: 'archived', title: 'Archived', sub: 'Hidden from the app', count: data.complete.subs ? archivedSubs.length : null, Icon: Archive },
+  ];
+  const pool = view === 'fix' ? fixSubs : view === 'unused' ? unusedSubs : view === 'archived' ? archivedSubs : activeSubs;
+
+  const dietCounts = new Map();
+  pool.forEach((sub) => (sub.contexts || []).forEach((context) => {
+    const key = context.trim();
+    if (key && key.toLowerCase() !== 'general') dietCounts.set(key, (dietCounts.get(key) || 0) + 1);
+  }));
+  const needle = search.trim().toLowerCase();
+  const visible = pool
+    .filter((sub) => !needle || `${sub.sourceIngredient?.name || ''} ${sub.substituteIngredient?.name || ''}`.toLowerCase().includes(needle))
+    .filter((sub) => !diet || (sub.contexts || []).some((context) => context.trim().toLowerCase() === diet.toLowerCase()))
+    .sort((a, b) => (sort === 'az'
+      ? (a.sourceIngredient?.name || '').localeCompare(b.sourceIngredient?.name || '')
+      : (usedOf(b) ?? -1) - (usedOf(a) ?? -1) || (a.sourceIngredient?.name || '').localeCompare(b.sourceIngredient?.name || '')));
+  const selected = visible.find((sub) => sub.id === selectedId) || visible[0] || null;
+
+  // Recipes that can use the selected swap (recipes that call for the original ingredient).
+  const selectedSourceId = selected?.sourceIngredient?.id;
+  useEffect(() => {
+    if (!selectedSourceId) { setRecipes({ id: null, items: [], total: 0 }); return undefined; }
+    let active = true;
+    listRecipes({ ingredientId: selectedSourceId, status: 'active', sort: 'titleAsc', page: 1, limit: 8 })
+      .then((result) => { if (active) setRecipes({ id: selectedSourceId, items: result.recipes, total: result.pagination?.total ?? result.recipes.length }); })
+      .catch(() => { if (active) setRecipes({ id: selectedSourceId, items: [], total: 0 }); });
+    return () => { active = false; };
+  }, [selectedSourceId, nonce]);
+
+  // Pantry coverage: how many pantry ingredients have at least one swap.
+  const pantry = data.ingredients.filter((item) => item.isActive !== false);
+  const coveredIds = new Set(activeSubs.map((sub) => sub.sourceIngredient?.id).filter((id) => activeIngredientIds.has(id)));
+  const uncoveredAllergen = pantry.filter((item) => item.allergenTags?.length && !coveredIds.has(item.id)).map((item) => item.name);
+  const coveragePct = pantry.length ? Math.round((coveredIds.size / pantry.length) * 100) : 0;
+
   const runRowAction = async (id, action, successMessage) => {
     if (busyRowId) return;
     setRowError(null);
@@ -481,6 +567,7 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
     try {
       await action();
       setNotice(successMessage);
+      reload();
     } catch (err) {
       if (err instanceof ApiError && err.isForbidden) onAuthorityLost?.();
       setRowError({ id, message: toMessage(err) });
@@ -491,27 +578,25 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
 
   const handleSubmit = async (payload) => {
     if (modal === 'new') {
-      await create(payload);
+      await createSubstitution(payload);
       setNotice('Substitution added.');
     } else {
-      await update(modal.id, payload);
+      await updateSubstitution(modal.id, payload);
       setNotice('Substitution updated.');
     }
+    reload();
   };
 
   const showExistingSubstitution = ({ source, substitute }) => {
     setModal(null);
-    patchFilters({
-      source: { id: source.id, name: source.name },
-      substitute: { id: substitute.id, name: substitute.name },
-      context: '',
-      status: 'all',
-      page: 1,
-    });
+    setView('all');
+    setSearch(source.name);
+    const match = data.subs.find((sub) => sub.sourceIngredient?.id === source.id && sub.substituteIngredient?.id === substitute.id);
+    if (match) setSelectedId(match.id);
   };
 
   return (
-    <div className="wc-management-page wc-substitutions-page">
+    <div className="wc-management-page wc-substitutions-page wc-swp">
       <style>{`
         .wc-sub-filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
         .wc-sub-select {
@@ -660,230 +745,160 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost }) 
         .wc-sub-ratio-row .wc-field { flex: 1; margin-bottom: 0; }
         .wc-sub-ratio-sep { padding: 0 2px 10px; color: var(--stone); font-weight: 600; }
       `}</style>
+      <header className="wc-swp-head">
+        <div className="wc-swp-head-copy">
+          <p className="wc-swp-eyebrow"><span>Catalog</span><i /><span>The swap book</span></p>
+          <h1>Substitutions, <em>out &amp; in.</em></h1>
+          <p>When a recipe needs an ingredient someone doesn’t have, the app suggests one of these swaps instead.</p>
+        </div>
+        <div className="wc-swp-head-actions">
+          {!canWrite && <span className="wc-swp-readonly"><Lock size={13} aria-hidden="true" /> View only</span>}
+          <button type="button" className="wc-swp-new" disabled={!canWrite} onClick={() => setModal('new')}><Plus size={16} aria-hidden="true" /> New swap</button>
+        </div>
+      </header>
 
-      <div className="wc-topbar wc-substitutions-header">
-        <div className="wc-substitutions-title"><h1>Substitutions</h1><p>Manage one-way ingredient replacements and their supported uses.</p></div>
-        <div className="wc-substitutions-header-actions">
-          {!canWrite && <span className="wc-pill">Read-only</span>}
-          {canWrite && <button type="button" className="wc-btn-primary" onClick={() => setModal('new')}><Plus size={16} aria-hidden="true" /> Add substitution</button>}
+      <div className="wc-swp-cards" role="group" aria-label="Swap status">
+        {statusCards.map(({ id, title, sub, count, Icon, warn }) => (
+          <button key={id} type="button" className={`wc-swp-card ${warn ? 'warn' : ''}`} aria-pressed={view === id} onClick={() => { setView(id); setDiet(''); }}>
+            <span className="wc-swp-card-icon" aria-hidden="true"><Icon size={18} /></span>
+            <span className="wc-swp-card-copy"><strong>{title}</strong><small>{sub}</small></span>
+            <b>{data.loading || count == null ? '—' : count}</b>
+          </button>
+        ))}
+      </div>
+
+      <div className="wc-swp-toolbar">
+        <div className="wc-search">
+          <Search size={15} aria-hidden="true" />
+          <input placeholder="Search an ingredient, like milk or tofu" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search swaps by ingredient" />
         </div>
-        <Card className="wc-substitutions-controls" role="group" aria-label="Substitution filters">
-        <div className="wc-topbar-actions wc-sub-filters">
-          <div className="wc-sub-filter-field"><span>Source ingredient</span><IngredientPicker
-            value={filters.source}
-            onChange={(v) => patchFilters({ source: v })}
-            placeholder="Source ingredient…"
-            ariaLabel="Filter by source ingredient"
-            searchStatus="all"
-            compact
-          /></div>
-          <div className="wc-sub-filter-field"><span>Substitute ingredient</span><IngredientPicker
-            value={filters.substitute}
-            onChange={(v) => patchFilters({ substitute: v })}
-            placeholder="Substitute ingredient…"
-            ariaLabel="Filter by substitute ingredient"
-            searchStatus="all"
-            compact
-          /></div>
-          <label className="wc-sub-filter-field">Context
-          <input
-            className="wc-sub-context-input"
-            placeholder="Context…"
-            value={filters.context}
-            onChange={(e) => patchFilters({ context: e.target.value })}
-            aria-label="Filter by context"
-          />
-          </label>
-          <label className="wc-sub-filter-field">Status
-          <select
-            className="wc-sub-select"
-            value={filters.status}
-            onChange={(e) => patchFilters({ status: e.target.value })}
-            aria-label="Filter by status"
-          >
-            {SUBSTITUTION_STATUS_FILTERS.map((s) => (
-              <option key={s.value} value={s.value}>{s.label}</option>
-            ))}
-          </select>
-          </label>
-          <label className="wc-sub-filter-field">Sort
-          <select
-            className="wc-sub-select"
-            value={filters.sort}
-            onChange={(e) => patchFilters({ sort: e.target.value })}
-            aria-label="Sort substitutions"
-          >
-            {SUBSTITUTION_SORTS.map((s) => (
-              <option key={s.value} value={s.value}>{s.label}</option>
-            ))}
-          </select>
-          </label>
+        <div className="wc-swp-diets" role="group" aria-label="Diet">
+          <button type="button" aria-pressed={diet === ''} onClick={() => setDiet('')}>Any diet <span>{pool.length}</span></button>
+          {[...dietCounts.entries()].map(([name, count]) => <button key={name} type="button" aria-pressed={diet === name} onClick={() => setDiet(diet === name ? '' : name)}>{name} <span>{count}</span></button>)}
         </div>
-        {activeFilters.length > 0 && <div className="wc-sub-active-filters" role="group" aria-label="Active substitution filters">
-          <span className="wc-sub-active-label">Showing:</span>
-          {activeFilters.map((filter) => <button key={filter.key} type="button" className="wc-sub-filter-chip" aria-label={`Clear ${filter.key} filter`} onClick={() => patchFilters(filter.patch)}><span>{filter.label}</span><X size={13} aria-hidden="true" /></button>)}
-          <button type="button" className="wc-sub-clear-filters" onClick={clearFilters}>Clear filters</button>
-        </div>}
-        </Card>
+        <div className="wc-swp-sort" role="group" aria-label="Sort">
+          <span>Sort</span>
+          <button type="button" aria-pressed={sort === 'used'} onClick={() => setSort('used')}>Most used</button>
+          <button type="button" aria-pressed={sort === 'az'} onClick={() => setSort('az')}>A–Z</button>
+        </div>
       </div>
 
       {notice && <div className="wc-sub-notice" role="status"><span>{notice}</span><button type="button" aria-label="Dismiss substitution notice" onClick={() => setNotice('')}><X size={14} aria-hidden="true" /></button></div>}
-
-      {error && (
+      {data.error && (
         <div className="wc-sub-error" role="alert">
-          <AlertCircle size={15} aria-hidden="true" /> <span>{error}</span>
-          <button
-            type="button"
-            className="wc-btn-secondary"
-            onClick={reload}
-          >
-            Retry
-          </button>
+          <AlertCircle size={15} aria-hidden="true" /> <span>{data.error}</span>
+          <button type="button" className="wc-btn-secondary" onClick={reload}>Retry</button>
         </div>
       )}
 
-      {!error && !loading && (
-        <ManagementPagination pagination={pagination} noun="substitution" onPageChange={(page) => patchFilters({ page })} />
-      )}
+      {!data.error && (data.loading && data.subs.length === 0 ? (
+        <div className="wc-sub-status-line" role="status">Loading substitutions…</div>
+      ) : visible.length === 0 ? (
+        <div className="wc-empty">
+          <Replace size={28} aria-hidden="true" />
+          <div>
+            {search || diet || view !== 'all' ? 'No swaps match these filters.' : canWrite ? 'No substitutions yet. Add one to describe how an ingredient can be swapped.' : 'No substitutions are currently available.'}
+            {(search || diet || view !== 'all') && <button type="button" className="wc-sub-empty-reset" onClick={() => { setSearch(''); setDiet(''); setView('all'); }}>Clear filters</button>}
+          </div>
+        </div>
+      ) : (
+        <div className="wc-swp-layout" aria-busy={data.loading}>
+          <div className="wc-swp-main">
+            <p className="wc-swp-showing"><span>Showing {visible.length} {visible.length === 1 ? 'swap' : 'swaps'}</span><span>Click a swap to see details</span></p>
+            <ul className="wc-swp-list" aria-label="Substitutions">
+              {visible.map((sub) => {
+                const fix = sub.isActive !== false && missingOf(sub).length > 0;
+                const used = usedOf(sub);
+                const contexts = (sub.contexts || []).filter((context) => context.trim().toLowerCase() !== 'general');
+                return <li key={sub.id}>
+                  <button type="button" className={`wc-swp-row ${selected?.id === sub.id ? 'selected' : ''} ${sub.isActive === false ? 'archived' : ''}`}
+                    aria-pressed={selected?.id === sub.id} onClick={() => { setSelectedId(sub.id); setRowError(null); setConfirmArchiveId(null); }}>
+                    <span className="wc-swp-pair">
+                      <span className="wc-swp-line"><b>{sub.sourceIngredient?.name || 'Unavailable'}</b><i aria-hidden="true" /><ArrowRight size={13} aria-hidden="true" /><em>{sub.substituteIngredient?.name || 'Unavailable'}</em>
+                        {contexts.slice(0, 2).map((context) => <span className="ctx" key={context}>{context}</span>)}</span>
+                      {sub.notes && <span className="wc-swp-note">{sub.notes}</span>}
+                    </span>
+                    <span className="wc-swp-used"><small>Used in</small><b>{used == null ? '—' : used === 0 ? 'No recipes' : `${used} ${used === 1 ? 'recipe' : 'recipes'}`}</b></span>
+                    {sub.isActive === false
+                      ? <span className="wc-swp-chip off">Archived</span>
+                      : fix ? <span className="wc-swp-chip fix"><AlertTriangle size={12} aria-hidden="true" /> Needs a fix</span>
+                        : <span className="wc-swp-chip ok"><Check size={12} aria-hidden="true" /> Ready</span>}
+                    <ChevronRight size={16} className="wc-swp-chev" aria-hidden="true" />
+                  </button>
+                </li>;
+              })}
+            </ul>
 
-      {!error && (
-        <Card className="wc-substitutions-results" aria-busy={loading}>
-        {loading && items.length > 0 && <div className="wc-sub-refresh-status" role="status">Updating substitution results…</div>}
-        <div className="wc-table-wrap">
-          {loading && items.length === 0 ? (
-            <div className="wc-sub-status-line" role="status">Loading substitutions…</div>
-          ) : items.length === 0 ? (
-            <div className="wc-empty">
-              <Replace size={28} aria-hidden="true" />
+            {data.complete.subs && data.complete.ingredients && <section className="wc-swp-coverage" aria-label="Pantry coverage">
+              <div className="wc-swp-ring" role="img" aria-label={`${coveragePct}% of pantry ingredients have a swap`}
+                style={{ '--pct': `${coveragePct}%` }} />
               <div>
-                {hasFilters
-                  ? 'No substitutions match these filters.'
-                  : canWrite
-                    ? 'No substitutions yet. Add one to describe how an ingredient can be swapped.'
-                    : 'No substitutions are currently available.'}
-                {hasFilters && <button type="button" className="wc-sub-empty-reset" onClick={clearFilters}>Clear filters and show active substitutions</button>}
+                <h2>{coveredIds.size} of {pantry.length} pantry ingredients have a swap</h2>
+                <p>{uncoveredAllergen.length
+                  ? `${uncoveredAllergen.slice(0, 2).join(' and ')} carry${uncoveredAllergen.length > 1 ? '' : 'es'} allergen tags but ${uncoveredAllergen.length > 1 ? 'have' : 'has'} no swap yet. Adding one would help people with allergies.`
+                  : 'Every pantry ingredient with an allergen tag already has a swap.'}</p>
               </div>
-            </div>
-          ) : (
-            <table className="wc-table" aria-label="Substitutions">
-              <thead>
-                <tr>
-                  <th scope="col">Source</th>
-                  <th scope="col">Substitute</th>
-                  <th scope="col">Ratio</th>
-                  <th scope="col">Contexts</th>
-                  <th scope="col">Notes</th>
-                  <th scope="col">Status</th>
-                  <th scope="col"><span className="wc-visually-hidden">Actions</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((sub) => (
-                  <tr key={sub.id}>
-                    <td>
-                      {sub.sourceIngredient?.name || (
-                        <span className="wc-sub-muted">Unavailable</span>
-                      )}
-                    </td>
-                    <td>
-                      {sub.substituteIngredient?.name || (
-                        <span className="wc-sub-muted">Unavailable</span>
-                      )}
-                    </td>
-                    <td>{formatRatio(sub.ratio)}</td>
-                    <td className="wc-sub-muted">
-                      {sub.contexts && sub.contexts.length > 0 ? sub.contexts.join(', ') : '—'}
-                    </td>
-                    <td className="wc-sub-notes-cell" title={sub.notes || ''}>
-                      {sub.notes || '—'}
-                    </td>
-                    <td>
-                      <span className={`wc-pill ${sub.isActive ? 'active' : 'inactive'}`}>
-                        {sub.isActive ? 'Active' : 'Archived'}
-                      </span>
-                    </td>
-                    <td>
-                      {!canWrite ? null : rowError && rowError.id === sub.id ? (
-                        <div className="wc-confirm-row" role="alert">
-                          <span style={{ color: 'var(--clay)' }}>{rowError.message}</span>
-                          <button type="button" className="wc-confirm-no" onClick={() => setRowError(null)}>
-                            Dismiss
-                          </button>
-                        </div>
-                      ) : confirmArchiveId === sub.id ? (
-                        <div className="wc-confirm-row">
-                          <span>Archive?</span>
-                          <button
-                            type="button"
-                            className="wc-confirm-yes"
-                            disabled={busyRowId === sub.id}
-                            onClick={async () => {
-                              await runRowAction(sub.id, () => archive(sub.id), 'Substitution archived.');
-                              setConfirmArchiveId(null);
-                            }}
-                          >
-                            {busyRowId === sub.id ? 'Archiving…' : 'Yes'}
-                          </button>
-                          <button
-                            type="button"
-                            className="wc-confirm-no"
-                            disabled={busyRowId === sub.id}
-                            onClick={() => setConfirmArchiveId(null)}
-                          >
-                            No
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="wc-row-actions">
-                          <button
-                            type="button"
-                            className="wc-icon-btn"
-                            disabled={Boolean(busyRowId)}
-                            onClick={() => setModal(sub)}
-                            aria-label="Edit substitution"
-                          >
-                            <Pencil size={15} />
-                          </button>
-                          {sub.isActive ? (
-                            <button
-                              type="button"
-                              className="wc-icon-btn danger"
-                              disabled={Boolean(busyRowId)}
-                              onClick={() => { setRowError(null); setConfirmArchiveId(sub.id); }}
-                              aria-label="Archive substitution"
-                            >
-                              <Archive size={15} />
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="wc-icon-btn"
-                              disabled={busyRowId === sub.id}
-                              onClick={() => runRowAction(sub.id, () => restore(sub.id), 'Substitution restored.')}
-                              aria-label="Restore substitution"
-                            >
-                              <ArchiveRestore size={15} />
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-        </Card>
-      )}
+              <button type="button" onClick={() => onNavigate?.('ingredients')}>Open the pantry <ArrowRight size={14} aria-hidden="true" /></button>
+            </section>}
+          </div>
 
-      {!error && filters.status === 'active' && items.length > 0 && (
-        <div className="wc-sub-count-note">
-          The active view hides any substitution whose ingredient has since been archived, so a
-          page can show fewer than {PAGE_LIMIT} rows and the total can be a slight overcount. Switch
-          status to “All” to see and clean those up.
+          {selected && (() => {
+            const fixes = selected.isActive !== false ? missingOf(selected) : [];
+            const contexts = selected.contexts || [];
+            const sourceName = selected.sourceIngredient?.name || 'the original ingredient';
+            const substituteName = selected.substituteIngredient?.name || 'the replacement';
+            const confirming = confirmArchiveId === selected.id;
+            const busy = busyRowId === selected.id;
+            return <aside className="wc-swp-panel" aria-label={`Details for ${sourceName} to ${substituteName}`}>
+              <div className="wc-swp-swap">
+                <div className="wc-swp-pill"><small>Instead of</small><strong>{selected.sourceIngredient?.name || 'Unavailable'}</strong></div>
+                <div className="wc-swp-ratio"><ArrowRight size={16} aria-hidden="true" /><span>{selected.ratio ? `${selected.ratio.sourceAmount} : ${selected.ratio.substituteAmount}` : '—'}</span></div>
+                <div className="wc-swp-pill use"><small>Use</small><strong><em>{selected.substituteIngredient?.name || 'Unavailable'}</em></strong></div>
+              </div>
+              <p className="wc-swp-lede">When a recipe calls for {sourceName.toLowerCase()}, the app can suggest {substituteName.toLowerCase()} instead{selected.ratio && selected.ratio.sourceAmount === selected.ratio.substituteAmount ? ', in the same amount' : ''}.</p>
+              {contexts.filter((context) => context.trim().toLowerCase() !== 'general').length > 0 && <div className="wc-swp-tags">{contexts.filter((context) => context.trim().toLowerCase() !== 'general').map((context) => <span key={context}>{context}</span>)}</div>}
+
+              {fixes.length > 0 && <div className="wc-swp-fix">
+                <h3><AlertTriangle size={15} aria-hidden="true" /> What needs fixing</h3>
+                <p>{fixes.map((fix) => `${fix.name} (the ${fix.role})`).join(' and ')} {fixes.length > 1 ? 'aren’t' : 'isn’t'} in the pantry, so the app can’t link this swap to a real ingredient.</p>
+                <p><b>How to fix:</b> Add {fixes.map((fix) => fix.name).join(' and ')} to the pantry, or point this swap to an ingredient that’s already there.</p>
+                <button type="button" onClick={() => onNavigate?.('ingredients')}>Go to the pantry <ArrowRight size={13} aria-hidden="true" /></button>
+              </div>}
+
+              <div className="wc-swp-recipes">
+                <h3>Recipes that can use it <span>{recipes.id === selectedSourceId ? `${recipes.total} total` : ''}</span></h3>
+                {recipes.id === selectedSourceId && recipes.items.length > 0
+                  ? <ul>{recipes.items.map((recipe) => <li key={recipe.id}><span aria-hidden="true">{recipe.title.charAt(0)}</span>{recipe.title}</li>)}</ul>
+                  : <p className="wc-swp-none">{recipes.id === selectedSourceId ? 'No recipe calls for this ingredient yet.' : 'Loading recipes…'}</p>}
+              </div>
+
+              <dl className="wc-swp-facts">
+                <div><dt>Amount</dt><dd>{formatSwapRatio(selected.ratio)}</dd></div>
+                <div><dt>Works in</dt><dd>{contexts.length ? contexts.join(', ') : 'Any dish'}</dd></div>
+                <div><dt>Notes</dt><dd>{selected.notes || 'None'}</dd></div>
+                <div><dt>Added</dt><dd>{formatAdded(selected.createdAt || selected.updatedAt)}</dd></div>
+              </dl>
+
+              {!canWrite ? <p className="wc-swp-viewonly"><Lock size={14} aria-hidden="true" /> You have view-only access. Ask an admin with edit access to change or archive this swap.</p> : (
+                <div className="wc-swp-actions">
+                  {rowError && rowError.id === selected.id && <div className="wc-confirm-row" role="alert"><span className="wc-sub-error-text">{rowError.message}</span><button type="button" className="wc-confirm-no" onClick={() => setRowError(null)}>Dismiss</button></div>}
+                  {confirming ? <div className="wc-confirm-row"><span>Archive this swap?</span>
+                    <button type="button" className="wc-confirm-yes" disabled={busy} onClick={async () => { await runRowAction(selected.id, () => archiveSubstitution(selected.id), 'Substitution archived.'); setConfirmArchiveId(null); }}>{busy ? 'Archiving…' : 'Yes'}</button>
+                    <button type="button" className="wc-confirm-no" disabled={busy} onClick={() => setConfirmArchiveId(null)}>No</button></div>
+                    : <>
+                      <button type="button" className="wc-btn-secondary" disabled={Boolean(busyRowId)} onClick={() => setModal(selected)}><Pencil size={14} aria-hidden="true" /> Edit</button>
+                      {selected.isActive !== false
+                        ? <button type="button" className="wc-btn-secondary" disabled={Boolean(busyRowId)} onClick={() => { setRowError(null); setConfirmArchiveId(selected.id); }}><Archive size={14} aria-hidden="true" /> Archive</button>
+                        : <button type="button" className="wc-btn-secondary" disabled={busy} onClick={() => runRowAction(selected.id, () => restoreSubstitution(selected.id), 'Substitution restored.')}><ArchiveRestore size={14} aria-hidden="true" /> Restore</button>}
+                    </>}
+                </div>
+              )}
+            </aside>;
+          })()}
         </div>
-      )}
+      ))}
+
+      <p className="wc-swp-foot"><Info size={14} aria-hidden="true" /> <span>Swaps whose original or replacement ingredient is missing or archived are flagged <b>Needs a fix</b>. Archived swaps are listed under <b>Archived</b>.</span></p>
 
       {canWrite && modal && (
         <SubstitutionModal

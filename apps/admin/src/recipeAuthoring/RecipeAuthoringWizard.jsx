@@ -52,10 +52,12 @@ export default function RecipeAuthoringWizard({ recipe, onClose, onSaved, onPubl
     <div ref={dialogRef} className="wc-author-dialog" role="dialog" aria-modal="true" aria-labelledby="recipe-author-title" tabIndex={-1} onKeyDown={keepFocusInsideDialog}>
       <header><div><span className="wc-author-kicker">{state.recipeId ? (state.publicationStatus === 'draft' ? 'Recipe Draft' : 'Published recipe') : 'New recipe'}</span><h1 id="recipe-author-title">{state.recipeId ? state.form.title || 'Untitled recipe' : 'Add recipe'}</h1></div><button type="button" className="wc-modal-close" aria-label="Close recipe authoring" disabled={busy} onClick={close}><X size={19} /></button></header>
       <nav className="wc-author-stepper" aria-label="Recipe authoring progress">{AUTHORING_STEPS.map((step, index) => {
+        // A step is open once everything before it is complete (or it is behind/at the current step).
+        const reachable = index <= stepIndex || AUTHORING_STEPS.slice(0, index).every((earlier) => authoring.readiness.sections[earlier]?.complete);
         const current = state.currentStep === step;
         const complete = Boolean(authoring.readiness.sections[step]?.complete);
         const stateLabel = current ? 'Current step' : complete ? 'Complete' : 'Needs attention';
-        return <button type="button" key={step} className={current ? 'current' : `${index < stepIndex ? 'visited ' : ''}${complete ? 'complete' : 'incomplete'}`} data-state={current ? 'current' : complete ? 'complete' : 'incomplete'} aria-label={`${STEP_LABELS[step]}: ${stateLabel}`} aria-current={current ? 'step' : undefined} disabled={busy || index >= stepIndex} onClick={() => authoring.setStep(step)}><span>{index + 1}</span>{STEP_LABELS[step]}<small>{stateLabel}</small></button>;
+        return <button type="button" key={step} className={current ? 'current' : `${index < stepIndex ? 'visited ' : ''}${complete ? 'complete' : 'incomplete'}`} data-state={current ? 'current' : complete ? 'complete' : 'incomplete'} aria-label={`${STEP_LABELS[step]}: ${stateLabel}`} aria-current={current ? 'step' : undefined} disabled={busy || state.conflict || !reachable || index === stepIndex} onClick={() => authoring.setStep(step)}><span>{index + 1}</span>{STEP_LABELS[step]}<small>{stateLabel}</small></button>;
       })}</nav>
 
       {state.publicationStatus === 'published' && <aside className="wc-author-published-warning" aria-label="Published Recipe edit warning">

@@ -232,7 +232,7 @@ const rejection = (status, code) => ({ ok: false, status,
   json: async () => ({ success: false, error: { code, message: 'Definitive backend response.' } }) });
 const user = (extra = {}) => ({ id: USER, name: 'Target', email: 'synthetic@example.com', role: 'user',
   status: 'active', emailVerified: true, ...extra });
-const application = (extra = {}) => ({ id: APPLICATION, status: 'pending', applicant: user(), ...extra });
+const application = (extra = {}) => ({ id: APPLICATION, status: 'pending', createdAt: '2026-10-01T00:00:00.000Z', applicant: user(), ...extra });
 const pagination = { page: 1, limit: 20, total: 1, totalPages: 1 };
 const operations = [
   { name: 'status', invoke: c => c.suspendUser(USER),
@@ -642,7 +642,7 @@ for (const name of ['approve', 'reject', 'demote']) {
     const trace = installFetch(() => pending.promise);
     const handle = await mountUI(createElement(c.StaffManagementTab));
     await settle();
-    if (name === 'demote') { await click(button(handle.container, 'Approved')); await settle(); }
+    if (name === 'demote') { await click(findOne(handle.container, node => node.nodeName === 'BUTTON' && node.textContent.startsWith('Moderators'), 'Moderators status card')); await settle(); }
     const action = name === 'approve' ? 'Approve' : name === 'reject' ? 'Reject' : 'Demote Moderator';
     await click(button(handle.container, action));
     if (name === 'reject') {

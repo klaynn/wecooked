@@ -109,6 +109,7 @@ export default function RecipeReview({
   const ingredients = (form.ingredients || []).filter((row) => row.ingredient?.id);
   const instructions = (form.instructions || []).map((text) => text.trim()).filter(Boolean);
   const hasExistingCooking = Boolean(form.cooking || form.servingTimePolicy);
+  const editLink = (step) => (onNavigate && !readOnly ? <button type="button" className="wc-review-edit" onClick={() => onNavigate(step)}>Edit</button> : null);
   return (
     <div className="wc-author-review">
       <div className="wc-author-review-head">
@@ -117,8 +118,13 @@ export default function RecipeReview({
       </div>
 
       <section aria-labelledby="readiness-heading">
-        <h3 id="readiness-heading">Section completion</h3>
-        <p className="wc-author-muted">These form checks guide editing. Draft Review provides the server-checked publication readiness for saved Drafts.</p>
+        <h3 id="readiness-heading">Is it ready?</h3>
+        <p className="wc-review-summary" role="status">{(() => {
+          const sections = Object.values(readiness.sections);
+          const todo = sections.filter((item) => !item.complete).length;
+          return todo === 0 ? 'All sections are filled in. You can publish when you are happy with it.' : `${todo} ${todo === 1 ? 'section needs' : 'sections need'} attention. Tap one to fix it.`;
+        })()}</p>
+        <p className="wc-author-muted">These checks guide editing. The server runs the final publish check on the saved draft.</p>
         <div className="wc-author-readiness">
           {Object.entries(readiness.sections).map(([step, item]) => {
             const content = <><span>{item.complete ? <CheckCircle2 size={17} /> : <CircleAlert size={17} />}{STEP_LABELS[step]}</span><small>{item.complete ? 'Complete' : item.messages.join(' ')}</small></>;
@@ -137,7 +143,7 @@ export default function RecipeReview({
       />}
 
       <div className="wc-author-summary-grid">
-        <section><h3>Details</h3><dl>
+        <section><div className="wc-review-head"><h3>Details</h3>{editLink('details')}</div><dl>
           <div><dt>Difficulty</dt><dd>{DIFFICULTY_LABELS[form.difficulty] || shown(form.difficulty)}</dd></div>
           <div><dt>Prep</dt><dd>{shown(form.prepTimeMinutes, ' min')}</dd></div>
           <div><dt>Cook</dt><dd>{formatDuration(combineDuration(form.cookTimeHours, form.cookTimeMinutePart))}</dd></div>
@@ -145,9 +151,9 @@ export default function RecipeReview({
           {form.region && <div><dt>Region</dt><dd>{regionLabel(form.region)}</dd></div>}
           {form.category && <div><dt>Category</dt><dd>{categoryLabel(form.category)}</dd></div>}
         </dl>{form.dietaryTags.length > 0 && <div className="wc-author-tags">{form.dietaryTags.map((tag) => <span className="wc-tag" key={tag}>{DIETARY_TAG_LABELS[tag] || tag}</span>)}</div>}</section>
-        <section><h3>Ingredients</h3>{ingredients.length ? <ul>{ingredients.map((row, index) => <li key={row.key || index}><strong>{row.ingredient.name}</strong> — {row.unit === 'toTaste' ? 'to taste' : `${row.quantity} ${UNIT_LABELS[row.unit] || row.unit}`}{row.optional ? ' (optional)' : ''}{row.note ? `, ${row.note}` : ''}</li>)}</ul> : <p className="wc-author-muted">None yet.</p>}</section>
+        <section><div className="wc-review-head"><h3>Ingredients</h3>{editLink('ingredients')}</div>{ingredients.length ? <ul>{ingredients.map((row, index) => <li key={row.key || index}><strong>{row.ingredient.name}</strong> — {row.unit === 'toTaste' ? 'to taste' : `${row.quantity} ${UNIT_LABELS[row.unit] || row.unit}`}{row.optional ? ' (optional)' : ''}{row.note ? `, ${row.note}` : ''}</li>)}</ul> : <p className="wc-author-muted">None yet.</p>}</section>
       </div>
-      <section><h3>Instructions</h3>{instructions.length ? <ol>{instructions.map((text, index) => <li key={`${index}-${text}`}>{text}</li>)}</ol> : <p className="wc-author-muted">None yet.</p>}</section>
+      <section><div className="wc-review-head"><h3>Instructions</h3>{editLink('instructions')}</div>{instructions.length ? <ol>{instructions.map((text, index) => <li key={`${index}-${text}`}>{text}</li>)}</ol> : <p className="wc-author-muted">None yet.</p>}</section>
       {hasExistingCooking && <details className="wc-cooking-review wc-legacy-cooking-review">
         <summary>Legacy cooking data and maintenance</summary>
         {form.servingTimePolicy && <p><strong>Serving-time policy:</strong> {form.servingTimePolicy.mode?.replaceAll('_', ' ') || 'heuristic'}{form.servingTimePolicy.mode === 'reviewed_batch' ? ` · ${form.servingTimePolicy.servingsPerBatch} servings per batch · ${form.servingTimePolicy.minutesPerBatch} minutes per batch` : ''}</p>}

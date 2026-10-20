@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  AlertCircle, Check, Clock, RefreshCw,
-  ShieldCheck, UserMinus, X,
+  AlertCircle, ArrowRight, Check, ChevronRight, Clock, Inbox, RefreshCw,
+  ShieldCheck, ShieldX, UserMinus, X,
 } from 'lucide-react';
 import {
   approveModeratorApplication,
@@ -12,8 +12,8 @@ import {
 } from './staffApi.js';
 import { staffErrorMessage } from './staffErrorMessage.js';
 import { classifyApprovedApplications } from './approvedApplicationPolicy.js';
-import ManagementPagination from './ManagementPagination.jsx';
 import { adminMutationSafety, adminMutationSafetyMessage, AdminMutationSafetyError } from './adminMutationSafety.js';
+import ManagementPagination from './ManagementPagination.jsx';
 
 const STATUSES = ['pending', 'approved', 'rejected'];
 const PAGE_LIMIT = 20;
@@ -93,7 +93,7 @@ function DecisionDialog({ action, application, busy, blocked, error, onCancel, o
   );
 }
 
-export default function StaffManagementTab({ onAuthorityLost }) {
+export default function StaffManagementTab({ onAuthorityLost, onNavigate }) {
   const safety = useSyncExternalStore(adminMutationSafety.subscribe,
     adminMutationSafety.getSnapshot, adminMutationSafety.getServerSnapshot);
   const mutationBlocked = safety !== 'ready';
@@ -106,6 +106,8 @@ export default function StaffManagementTab({ onAuthorityLost }) {
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
+  const [selectedId, setSelectedId] = useState(null);
+  const [counts, setCounts] = useState({ pending: null, approved: null, rejected: null, oldest: null });
 
   const refresh = useCallback(() => setNonce((value) => value + 1), []);
   const requestPage = status === 'approved' ? 1 : page;
@@ -183,8 +185,40 @@ export default function StaffManagementTab({ onAuthorityLost }) {
     ? approvedRows.slice((page - 1) * PAGE_LIMIT, page * PAGE_LIMIT)
     : state.applications.map((application) => ({ application }));
 
+  const [loadedOnce, setLoadedOnce] = useState(false);
+  useEffect(() => { if (!state.loading) setLoadedOnce(true); }, [state.loading]);
+  useEffect(() => {
+    if (!loadedOnce) return undefined;
+    let active = true;
+    Promise.all([
+      listModeratorApplications({ status: 'pending', page: 1, limit: 100 }).catch(() => null),
+      listAllModeratorApplications({ status: 'approved' }).catch(() => null),
+      listModeratorApplications({ status: 'rejected', page: 1, limit: 1 }).catch(() => null),
+    ]).then(([pending, approved, rejected]) => {
+      if (!active) return;
+      const pendingList = pending?.applications || [];
+      const oldest = pendingList.map((item) => Date.parse(item.createdAt)).filter(Number.isFinite).sort((x, y) => x - y)[0];
+      setCounts({
+        pending: pending ? (pending.pagination?.total ?? pendingList.length) : null,
+        approved: approved ? classifyApprovedApplications(approved.applications).filter((item) => item.isCurrentAuthority).length : null,
+        rejected: rejected ? (rejected.pagination?.total ?? 0) : null,
+        oldest: oldest ? new Date(oldest).toISOString() : null,
+      });
+    });
+    return () => { active = false; };
+  }, [nonce, loadedOnce]);
+
+  const selected = rows.find((row) => row.application.id === selectedId) || rows[0] || null;
+  const hueOf = (text = '') => [...text].reduce((total, char) => (total * 31 + char.charCodeAt(0)) % 360, 5);
+  const initialsOf = (name = '') => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join('') || '?';
+  const statusCards = [
+    { id: 'pending', title: 'Waiting for review', sub: counts.oldest ? `Oldest applied ${new Date(counts.oldest).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : 'Nobody waiting', count: counts.pending, Icon: Inbox },
+    { id: 'approved', title: 'Moderators', sub: 'People with Moderator access', count: counts.approved, Icon: ShieldCheck },
+    { id: 'rejected', title: 'Rejected', sub: 'Can apply again later', count: counts.rejected, Icon: ShieldX },
+  ];
+
   return (
-    <div className="wc-management-page">
+    <div className="wc-management-page wc-stf2">
       <style>{`
         .wc-staff-toolbar { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:18px; }
         .wc-staff-tabs { display:flex; gap:6px; padding:4px; border-radius:10px; background:var(--parchment); }
@@ -216,22 +250,30 @@ export default function StaffManagementTab({ onAuthorityLost }) {
         .wc-staff-reason-field span { text-align:right; color:var(--stone); font-size:11.5px; }
         @media (max-width: 900px) { .wc-staff-actions { min-width:180px; } }
       `}</style>
-      <div className="wc-topbar">
-        <div><h1>Staff Management</h1><div className="wc-topbar-sub">Review Moderator applications and manage approved Moderator access.</div></div>
-        <button type="button" className="wc-staff-button secondary" onClick={refresh} disabled={state.loading}><RefreshCw size={14} /> Refresh</button>
-      </div>
 
-      <div className="wc-staff-toolbar">
-        <div className="wc-staff-tabs" aria-label="Application status filters">
-          {STATUSES.map((item) => (
-            <button key={item} type="button" className={`wc-staff-filter ${status === item ? 'active' : ''}`} onClick={() => changeStatus(item)} aria-pressed={status === item}>{label(item)}</button>
-          ))}
+      <header className="wc-stf2-head">
+        <div className="wc-stf2-head-copy">
+          <p className="wc-stf2-eyebrow">Management</p>
+          <h1>Staff management</h1>
+          <p>Review who wants to become a Moderator, and manage who already is.</p>
         </div>
-        {state.pagination && <span>{totalItems} {status} application{totalItems === 1 ? '' : 's'}</span>}
+        <div className="wc-stf2-head-actions">
+          <button type="button" className="wc-staff-button secondary" onClick={refresh} disabled={state.loading}><RefreshCw size={14} /> Refresh</button>
+        </div>
+      </header>
+
+      <div className="wc-stf2-cards" role="group" aria-label="Application status">
+        {statusCards.map(({ id, title, sub, count, Icon }) => (
+          <button key={id} type="button" className="wc-stf2-card" aria-pressed={status === id} onClick={() => changeStatus(id)}>
+            <span className="wc-stf2-card-icon" aria-hidden="true"><Icon size={18} /></span>
+            <span className="wc-stf2-card-copy"><strong>{title}</strong><small>{sub}</small></span>
+            <b>{count ?? '—'}</b>
+          </button>
+        ))}
       </div>
 
       {mutationBlocked && <div className="wc-staff-alert" role="alert">{adminMutationSafetyMessage(safety)}</div>}
-      {notice && <div className="wc-staff-notice" role="status"><Check size={15} /> {notice}</div>}
+      {notice && <div className="wc-stf2-notice" role="status"><Check size={16} /> <span>{notice}</span><button type="button" aria-label="Dismiss message" onClick={() => setNotice('')}><X size={15} /></button></div>}
       {state.error && <div className="wc-staff-alert" role="alert"><AlertCircle size={15} /> {state.error}</div>}
 
       {!state.loading && !state.error && state.pagination && (
@@ -242,47 +284,109 @@ export default function StaffManagementTab({ onAuthorityLost }) {
         />
       )}
 
-      <div className="wc-table-wrap">
-        {state.loading ? <div className="wc-staff-empty">Loading applications…</div>
-          : !state.error && rows.length === 0 ? <div className="wc-staff-empty">No {status} applications.</div>
-            : !state.error && (
-              <table className="wc-table">
-                <thead><tr><th>Applicant</th><th>Email</th><th>Role / account</th><th>Applied</th><th>Reviewed</th>{status === 'rejected' && <th>Reason</th>}<th>Actions</th></tr></thead>
-                <tbody>
-                  {rows.map(({ application, isCurrentAuthority, isHistorical }) => {
+      {state.loading ? <div className="wc-staff-empty">Loading applications…</div>
+        : !state.error && rows.length === 0 ? <div className="wc-staff-empty">No {status} applications.</div>
+          : !state.error && (
+            <div className="wc-stf2-layout">
+              <div className="wc-stf2-main">
+                <ul className="wc-stf2-list" aria-label="Applications">
+                  {rows.map((row) => {
+                    const { application } = row;
                     const applicant = application.applicant;
                     return (
-                      <tr key={application.id}>
-                        <td><div className="wc-staff-person"><strong>{applicant?.name || 'Unavailable user'}</strong><span className="wc-staff-state">{applicant?.emailVerified ? <Check size={13} /> : <Clock size={13} />}{applicant?.emailVerified ? 'Email verified' : 'Email unverified'}</span></div></td>
-                        <td>{applicant?.email || '—'}</td>
-                        <td>
-                          {status === 'approved' && isHistorical ? (
-                            <div className="wc-staff-person"><strong>Historical approval</strong><span>{applicant ? `Current account: ${label(applicant.role)} / ${label(applicant.status)}` : 'Applicant unavailable'}</span></div>
-                          ) : applicant ? `${label(applicant.role)} / ${label(applicant.status)}` : 'Unavailable'}
-                        </td>
-                        <td>{formatDate(application.createdAt)}</td>
-                        <td>{formatDate(application.reviewedAt)}</td>
-                        {status === 'rejected' && <td>{application.rejectionReason || '—'}</td>}
-                        <td>
-                          <div className="wc-staff-actions">
-                            {status === 'pending' && <>
-                              <button type="button" className="wc-staff-button primary" disabled={actionBusy || mutationBlocked} onClick={() => openDecision('approve', application)}><ShieldCheck size={14} /> Approve</button>
-                              <button type="button" className="wc-staff-button danger" disabled={actionBusy || mutationBlocked} onClick={() => openDecision('reject', application)}>Reject</button>
-                            </>}
-                            {status === 'approved' && isCurrentAuthority && (
-                              <button type="button" className="wc-staff-button danger" disabled={actionBusy || mutationBlocked} onClick={() => openDecision('demote', application)}><UserMinus size={14} /> Demote Moderator</button>
-                            )}
-                            {status === 'approved' && !isCurrentAuthority && <span>No demotion action</span>}
-                            {status === 'rejected' && <span>No actions</span>}
-                          </div>
-                        </td>
-                      </tr>
+                      <li key={application.id}>
+                        <button type="button" className={`wc-stf2-row ${selected?.application.id === application.id ? 'selected' : ''}`}
+                          aria-pressed={selected?.application.id === application.id} onClick={() => setSelectedId(application.id)}>
+                          <span className="wc-stf2-avatar" style={{ '--hue': hueOf(applicant?.name) }} aria-hidden="true">{initialsOf(applicant?.name || applicant?.email)}</span>
+                          <span className="wc-stf2-who">
+                            <span className="wc-stf2-name"><strong>{applicant?.name || 'Unavailable user'}</strong><em>{status === 'pending' ? 'Wants Moderator' : status === 'approved' ? 'Moderator' : 'Rejected'}</em></span>
+                            <span className="wc-stf2-email">{applicant?.email || '—'}</span>
+                          </span>
+                          <span className="wc-stf2-applied"><small>Applied</small><b>{formatDate(application.createdAt)}</b></span>
+                          {status === 'pending' && <span className={`wc-stf2-chip ${applicant?.emailVerified ? 'ready' : ''}`}>{applicant?.emailVerified ? 'Ready' : 'Needs review'}</span>}
+                          <ChevronRight size={16} className="wc-stf2-chev" aria-hidden="true" />
+                        </button>
+                      </li>
                     );
                   })}
-                </tbody>
-              </table>
-            )}
-      </div>
+                </ul>
+
+                <section className="wc-stf2-how" aria-label="How it works">
+                  <h2>How it works</h2>
+                  <ol>
+                    <li><b>1</b><span><strong>A user applies</strong> from the WeCooked app.</span></li>
+                    <li><b>2</b><span><strong>You check</strong> their account and decide.</span></li>
+                    <li><b>3</b><span><strong>Approved</strong> people get Moderator access. You can remove it later.</span></li>
+                  </ol>
+                </section>
+              </div>
+
+              {selected && (() => {
+                const { application, isCurrentAuthority, isHistorical } = selected;
+                const applicant = application.applicant;
+                const first = (applicant?.name || 'the applicant').split(' ')[0];
+                const checks = [
+                  ['Email address', applicant?.emailVerified ? 'Verified' : 'Not verified', Boolean(applicant?.emailVerified)],
+                  ['Account', label(applicant?.status), applicant?.status === 'active'],
+                  ['Current role', label(applicant?.role), status !== 'pending' || applicant?.role === 'user'],
+                  ['Applied', formatDate(application.createdAt), Boolean(application.createdAt)],
+                ];
+                const passed = checks.filter(([, , ok]) => ok).length;
+                const emailMissing = !applicant?.emailVerified;
+                const next = passed === checks.length
+                  ? 'Everything checks out. You can approve this application.'
+                  : emailMissing ? `Wait for ${first} to verify, then approve.` : 'Review the account details before deciding.';
+                const open = (action) => openDecision(action, application);
+                return <aside className="wc-stf2-panel" aria-label={`Application from ${applicant?.name || 'applicant'}`}>
+                  <div className="wc-stf2-panel-top">
+                    <span className="wc-stf2-avatar big" style={{ '--hue': hueOf(applicant?.name) }} aria-hidden="true">{initialsOf(applicant?.name || applicant?.email)}</span>
+                    <div><h2>{applicant?.name || 'Unavailable user'}</h2><p>{applicant?.email || '—'}</p></div>
+                    {status === 'pending' && <span className={`wc-stf2-chip ${passed === checks.length ? 'ready' : ''}`}>{passed === checks.length ? 'Ready' : 'Needs review'}</span>}
+                  </div>
+
+                  {status === 'pending' && <>
+                    <div className="wc-stf2-checks">
+                      <div className="wc-stf2-checks-head"><span>Before you decide</span><b>{passed} of {checks.length} checks passed</b></div>
+                      <div className="wc-stf2-bars" aria-hidden="true">{checks.map(([name, , ok]) => <i key={name} className={ok ? 'ok' : 'warn'} />)}</div>
+                      <p><strong>Suggested next step:</strong> {next}</p>
+                      <ul>{checks.map(([name, value, ok]) => <li key={name}>
+                        <span className={`wc-stf2-tick ${ok ? 'ok' : 'warn'}`} aria-hidden="true">{ok ? <Check size={13} /> : <Clock size={13} />}</span>
+                        <span>{name}</span><b className={ok ? '' : 'warn'}>{value}</b>
+                      </li>)}</ul>
+                    </div>
+                    {emailMissing && <div className="wc-stf2-warning"><AlertCircle size={15} aria-hidden="true" /><span><strong>Email not verified yet.</strong> We can’t be sure this address belongs to them. You can still approve, but waiting until they verify is safer.</span></div>}
+                    <div className="wc-stf2-actions">
+                      <button type="button" className="wc-staff-button danger-outline" disabled={actionBusy || mutationBlocked} onClick={() => open('reject')}>Reject</button>
+                      <button type="button" className="wc-staff-button primary" disabled={actionBusy || mutationBlocked} onClick={() => open('approve')}><ShieldCheck size={14} /> {passed === checks.length ? 'Approve' : 'Approve anyway'}</button>
+                    </div>
+                  </>}
+
+                  {status === 'approved' && <>
+                    <dl className="wc-stf2-facts">
+                      <div><dt>Approved</dt><dd>{formatDate(application.reviewedAt)}</dd></div>
+                      <div><dt>Account</dt><dd>{applicant ? `${label(applicant.role)} / ${label(applicant.status)}` : 'Unavailable'}</dd></div>
+                    </dl>
+                    {isHistorical && <div className="wc-stf2-warning"><AlertCircle size={15} aria-hidden="true" /><span><strong>Historical approval.</strong> {applicant ? `Their current account is ${label(applicant.role)} / ${label(applicant.status)}.` : 'The applicant is no longer available.'}</span></div>}
+                    <div className="wc-stf2-actions">
+                      {isCurrentAuthority
+                        ? <button type="button" className="wc-staff-button danger-outline" disabled={actionBusy || mutationBlocked} onClick={() => open('demote')}><UserMinus size={14} /> Demote Moderator</button>
+                        : <span className="wc-stf2-muted">No demotion action</span>}
+                    </div>
+                  </>}
+
+                  {status === 'rejected' && <>
+                    <dl className="wc-stf2-facts">
+                      <div><dt>Rejected</dt><dd>{formatDate(application.reviewedAt)}</dd></div>
+                      <div><dt>Applied</dt><dd>{formatDate(application.createdAt)}</dd></div>
+                    </dl>
+                    <div className="wc-stf2-reason"><strong>Reason</strong><span>{application.rejectionReason || '—'}</span></div>
+                  </>}
+
+                  {applicant && <button type="button" className="wc-stf2-link" onClick={() => onNavigate?.('users')}>Open {applicant.name?.split(' ')[0] || 'their'}’s user account <ArrowRight size={14} aria-hidden="true" /></button>}
+                </aside>;
+              })()}
+            </div>
+          )}
 
       {dialog && <DecisionDialog action={dialog.action} application={dialog.application} busy={actionBusy} blocked={mutationBlocked} error={actionError} onCancel={() => { if (!actionBusy) setDialog(null); }} onConfirm={confirmAction} />}
     </div>
