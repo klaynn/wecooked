@@ -321,56 +321,66 @@ test('substitution dialog names itself, traps keyboard focus, closes on Escape, 
   }
 });
 
-test('catalog exposes active filters and gives empty results a direct recovery action', async (t) => {
-  const urls = [];
+test('catalog gives empty search results a direct recovery action', async (t) => {
+  const gate = deferred();
   t.mock.method(globalThis, 'fetch', async (url) => {
-    const value = String(url);
-    if (value.includes('/ingredients')) return response({ ingredients: [A, B], pagination: null });
-    urls.push(new URL(value));
-    return response({ substitutions: [], pagination: { page: 1, limit: 20, total: 0, totalPages: 1 } });
+    const { pathname } = new URL(String(url), 'http://localhost');
+    if (pathname.endsWith('/substitutions')) await gate.promise;
+    if (pathname.endsWith('/ingredients')) return response({ ingredients: [A, B], pagination: { page: 1, limit: 100, total: 2, totalPages: 1 } });
+    if (pathname.endsWith('/recipes')) return response({ recipes: [], pagination: { page: 1, limit: 1, total: 0, totalPages: 1 } });
+    return listResponse([substitution()]);
   });
   const mounted = await mountTab();
   try {
     assert.ok(findAll(mounted.container, (node) => node.getAttribute?.('role') === 'status').length > 0, 'loading is announced');
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
-    await changeInput(mounted.container, 'Filter by context', 'baking');
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
-    const filters = findAll(mounted.container, (node) => node.getAttribute?.('aria-label') === 'Active substitution filters')[0];
-    assert.ok(filters);
-    assert.match(filters.textContent, /Context: baking/u);
-    assert.ok(buttonByText(mounted.container, 'Clear filters and show active substitutions'));
-
-    await act(async () => reactProps(buttonByText(mounted.container, 'Clear filters and show active substitutions')).onClick());
-    assert.equal(byAriaLabel(mounted.container, 'Filter by context').value, '');
-    assert.equal(findAll(mounted.container, (node) => node.getAttribute?.('aria-label') === 'Active substitution filters').length, 0);
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
-    assert.equal(urls.at(-1).searchParams.get('context'), null);
-    assert.equal(urls.at(-1).searchParams.get('status'), 'active');
+    gate.resolve();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+    assert.match(mounted.container.textContent, /Butter/u);
+    await changeInput(mounted.container, 'Search swaps by ingredient', 'zzz-no-match');
+    assert.match(mounted.container.textContent, /No swaps match these filters\./u);
+    await act(async () => reactProps(buttonByText(mounted.container, 'Clear filters')).onClick());
+    assert.equal(reactProps(byAriaLabel(mounted.container, 'Search swaps by ingredient')).value, '');
+    assert.match(mounted.container.textContent, /Butter/u);
   } finally { await mounted.unmount(); }
 });
 
 test('read-only staff can inspect substitutions without mutation controls', async (t) => {
-  t.mock.method(globalThis, 'fetch', async () => listResponse([substitution()]));
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const { pathname } = new URL(String(url), 'http://localhost');
+    if (pathname.endsWith('/ingredients')) return response({ ingredients: [A, B], pagination: { page: 1, limit: 100, total: 2, totalPages: 1 } });
+    if (pathname.endsWith('/recipes')) return response({ recipes: [], pagination: { page: 1, limit: 1, total: 0, totalPages: 1 } });
+    return listResponse([substitution()]);
+  });
   const mounted = await mountTab({ canWrite: false });
   try {
     await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
-    assert.match(mounted.container.textContent, /Read-only/u);
-    assert.equal(findAll(mounted.container, (node) => node.tagName === 'BUTTON' && /Add substitution|Edit substitution|Archive substitution|Restore substitution/u.test(node.getAttribute('aria-label') || node.textContent)).length, 0);
+    assert.match(mounted.container.textContent, /View only/u);
+    assert.match(mounted.container.textContent, /view-only access/u);
+    const create = buttonByText(mounted.container, 'New swap');
+    assert.equal(reactProps(create).disabled, true, 'creating is disabled without write access');
+    assert.equal(findAll(mounted.container, (node) => node.tagName === 'BUTTON' && /^\s*(Edit|Archive|Restore)\b/u.test(node.textContent)).length, 0);
     assert.match(mounted.container.textContent, /Butter/u);
   } finally { await mounted.unmount(); }
 });
 
 test('catalog separates request errors from empty states and Retry recovers the list', async (t) => {
-  let attempts = 0;
-  t.mock.method(globalThis, 'fetch', async () => {
-    attempts += 1;
-    if (attempts === 1) return response({ error: { code: 'SERVER_ERROR', message: 'Substitutions unavailable', details: [] } }, 500);
+  let failed = false;
+  const gate = deferred();
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const { pathname } = new URL(String(url), 'http://localhost');
+    if (pathname.endsWith('/substitutions') && !failed) {
+      failed = true;
+      await gate.promise;
+      return response({ error: { code: 'SERVER_ERROR', message: 'Substitutions unavailable', details: [] } }, 500);
+    }
+    if (pathname.endsWith('/ingredients')) return response({ ingredients: [], pagination: { page: 1, limit: 100, total: 0, totalPages: 1 } });
     return listResponse([]);
   });
   const mounted = await mountTab();
   try {
     assert.match(mounted.container.textContent, /Loading substitutions/u);
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+    gate.resolve();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
     const alert = findAll(mounted.container, (node) => node.getAttribute?.('role') === 'alert')[0];
     assert.ok(alert);
     assert.match(alert.textContent, /request could not be completed/u);
@@ -378,7 +388,6 @@ test('catalog separates request errors from empty states and Retry recovers the 
     await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
     assert.equal(findAll(mounted.container, (node) => node.getAttribute?.('role') === 'alert').length, 0);
     assert.match(mounted.container.textContent, /No substitutions yet/u);
-    assert.equal(attempts, 2);
   } finally { await mounted.unmount(); }
 });
 
@@ -846,61 +855,39 @@ test('save-time duplicate conflict recovers status or retains authoritative Unkn
   } finally { await unknown.unmount(); }
 });
 
-test('Show existing substitution applies the exact parent filters and closes the modal', async (t) => {
-  const substitutionUrls = [];
+test('Show existing substitution opens the existing swap in the list and closes the modal', async (t) => {
   const existing = substitution({ id: 'existing-id' });
+  const other = substitution({ id: 'other-id', sourceIngredient: { id: 'ing-c', name: 'Honey' }, substituteIngredient: { id: 'ing-d', name: 'Sugar' } });
   t.mock.method(globalThis, 'fetch', async (url) => {
-    const value = String(url);
-    if (value.includes('/ingredients')) {
-      return response({ ingredients: [A, B], pagination: null });
-    }
-    const request = new URL(value);
-    substitutionUrls.push(value);
+    const request = new URL(String(url), 'http://localhost');
+    if (request.pathname.endsWith('/ingredients')) return response({ ingredients: [A, B], pagination: { page: 1, limit: 100, total: 2, totalPages: 1 } });
+    if (request.pathname.endsWith('/recipes')) return response({ recipes: [], pagination: { page: 1, limit: 1, total: 0, totalPages: 1 } });
     const exactPair = request.searchParams.get('sourceIngredientId') === A.id
       && request.searchParams.get('substituteIngredientId') === B.id;
-    if (exactPair) {
-      return response({
-        substitutions: [existing],
-        pagination: { page: 1, limit: Number(request.searchParams.get('limit')), total: 1, totalPages: 1 },
-      });
-    }
-    const page = Number(request.searchParams.get('page') || 1);
-    return response({
-      substitutions: [],
-      pagination: { page, limit: 20, total: 40, totalPages: 2 },
-    });
+    if (exactPair) return response({ substitutions: [existing], pagination: { page: 1, limit: Number(request.searchParams.get('limit')), total: 1, totalPages: 1 } });
+    return response({ substitutions: [other, existing], pagination: { page: 1, limit: 100, total: 2, totalPages: 1 } });
   });
   const mounted = await mountTab();
   try {
     await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
-    await changeInput(mounted.container, 'Filter by context', 'baking');
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
-    await act(async () => reactProps(buttonByText(mounted.container, 'Next')).onClick());
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+    assert.match(mounted.container.textContent, /Honey/u);
 
-    await act(async () => reactProps(buttonByText(mounted.container, 'Add substitution')).onClick());
-    await selectIngredient(mounted.container, 'Source ingredient', A);
-    await selectIngredient(mounted.container, 'Substitute ingredient', B);
+    await act(async () => reactProps(buttonByText(mounted.container, 'New swap')).onClick());
+    // Scope to the dialog: the list behind it also has buttons named after these ingredients.
+    const dialog = findAll(mounted.container, (node) => node.getAttribute?.('role') === 'dialog')[0];
+    await selectIngredient(dialog, 'Source ingredient', A);
+    await selectIngredient(dialog, 'Substitute ingredient', B);
     await flush();
     assert.match(byId(mounted.container, 'substitution-duplicate-guidance').textContent, /Status: Active/);
 
     await act(async () => reactProps(buttonByText(mounted.container, 'Show existing substitution')).onClick());
     assert.equal(findAll(mounted.container, (node) => node.tagName === 'FORM').length, 0, 'modal must close');
-    assert.equal(byAriaLabel(mounted.container, 'Clear Filter by source ingredient').parentNode.textContent, A.name);
-    assert.equal(byAriaLabel(mounted.container, 'Clear Filter by substitute ingredient').parentNode.textContent, B.name);
-    assert.equal(reactProps(byAriaLabel(mounted.container, 'Filter by status')).value, 'all');
-    assert.equal(byAriaLabel(mounted.container, 'Filter by context').value, '');
-
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
-    const applied = [...substitutionUrls].reverse().map((url) => new URL(url)).find((url) => (
-      url.searchParams.get('limit') === '20'
-      && url.searchParams.get('sourceIngredientId') === A.id
-      && url.searchParams.get('substituteIngredientId') === B.id
-    ));
-    assert.ok(applied, 'parent must reload the list with the exact pair filters');
-    assert.equal(applied.searchParams.get('status'), 'all');
-    assert.equal(applied.searchParams.get('page'), '1');
-    assert.equal(applied.searchParams.get('context'), null);
+    // The list is narrowed to the original ingredient and the existing swap is the selected one.
+    assert.equal(reactProps(byAriaLabel(mounted.container, 'Search swaps by ingredient')).value, A.name);
+    const rows = findAll(mounted.container, (node) => node.getAttribute?.('class')?.startsWith('wc-swp-row'));
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].getAttribute('aria-pressed'), 'true');
+    assert.doesNotMatch(mounted.container.textContent, /Honey/u);
   } finally { await mounted.unmount(); }
 });
 

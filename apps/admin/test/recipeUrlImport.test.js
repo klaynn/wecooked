@@ -433,7 +433,7 @@ test('rendered authority state gives Moderator URL import access and Admin no wr
   assert.equal(moderatorCatalog.includes('Add recipe</button>'), true);
   assert.equal(moderatorAuthoring.includes('>Import URL</button>'), true);
   assert.equal(moderatorAuthoring.includes('Public recipe URL'), true);
-  assert.equal(adminCatalog.includes('>Read-only</span>'), true);
+  assert.equal(adminCatalog.includes('Read-only</span>'), true);
   assert.equal(adminCatalog.includes('Add recipe</button>'), false);
   assert.equal(adminCatalog.includes('>Import URL</button>'), false);
 });

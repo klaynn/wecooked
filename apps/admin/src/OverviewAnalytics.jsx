@@ -1,0 +1,191 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Bar, CartesianGrid, Cell, ComposedChart, Line, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+} from 'recharts';
+import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
+import { selectedDailyBuckets, validOverview } from './AnalyticsOverview.jsx';
+
+const PERIODS = [7, 30, 90];
+const SERIES = {
+  postsCreated: { label: 'Community posts', unit: 'posts' },
+  accountsRegistered: { label: 'New accounts', unit: 'accounts' },
+};
+const TREND_WINDOW = 7;
+
+const dayFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+const longDayFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long', month: 'short', day: 'numeric' });
+const weekdayFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' });
+
+const parseLocalDate = (localDate) => new Date(`${localDate}T00:00:00.000Z`);
+const tickLabel = (localDate, days) => (days <= 7 ? weekdayFormat : dayFormat).format(parseLocalDate(localDate));
+const sum = (buckets, field) => buckets.reduce((total, bucket) => total + bucket[field], 0);
+const round1 = (value) => Math.round(value * 10) / 10;
+
+function Delta({ current, previous }) {
+  if (previous == null) return <span className="wc-ov-delta flat">No earlier window to compare</span>;
+  if (previous === 0) {
+    return <span className={`wc-ov-delta ${current > 0 ? 'up' : 'flat'}`}>
+      {current > 0 ? <ArrowUpRight size={13} /> : <Minus size={13} />}{current > 0 ? 'New activity' : 'No change'}
+    </span>;
+  }
+  const change = Math.round(((current - previous) / previous) * 100);
+  const direction = change > 0 ? 'up' : change < 0 ? 'down' : 'flat';
+  const Icon = change > 0 ? ArrowUpRight : change < 0 ? ArrowDownRight : Minus;
+  return <span className={`wc-ov-delta ${direction}`}><Icon size={13} />{Math.abs(change)}% vs prior period</span>;
+}
+
+function ChartTooltip({ active, payload, series }) {
+  if (!active || !payload?.length) return null;
+  const row = payload[0].payload;
+  return <div className="wc-ov-tooltip">
+    <span>{longDayFormat.format(parseLocalDate(row.localDate))}</span>
+    <strong>{row[series]} <small>{SERIES[series].unit}</small></strong>
+    <em>{TREND_WINDOW}-day average {row.trend}</em>
+  </div>;
+}
+
+function Placeholder({ message }) {
+  return <section className="wc-ov-card wc-ov-analytics" aria-label="Analytics">
+    <header className="wc-ov-card-head"><div><h2>Analytics</h2><p>Retained accounts and community posts</p></div></header>
+    <p className="wc-ov-empty" role="status">{message}</p>
+  </section>;
+}
+
+export default function OverviewAnalytics({ state }) {
+  const [days, setDays] = useState(30);
+  const [series, setSeries] = useState('postsCreated');
+
+  const ready = state.status === 'ready' && validOverview(state.data);
+  const all = ready ? state.data.daily.buckets : [];
+
+  // Trailing 7-day average over the full 90-day history, so the trend line is
+  // already warmed up on the first visible day of every window.
+  const withTrend = useMemo(() => all.map((bucket, index) => {
+    const slice = all.slice(Math.max(0, index - TREND_WINDOW + 1), index + 1);
+    return {
+      ...bucket,
+      trend: {
+        postsCreated: round1(sum(slice, 'postsCreated') / slice.length),
+        accountsRegistered: round1(sum(slice, 'accountsRegistered') / slice.length),
+      },
+    };
+  }), [all]);
+
+  if (!ready) {
+    return <Placeholder message={{
+      idle: 'Analytics has not loaded yet.',
+      loading: 'Loading analytics…',
+      denied: 'Analytics access is no longer available.',
+      unsupported: 'Analytics is unavailable because source data coverage is unsupported.',
+      error: 'Analytics could not be loaded.',
+    }[state.status] || 'Analytics could not be loaded.'} />;
+  }
+
+  const { accounts, communityPosts, generatedAtUtc } = state.data;
+  const selected = selectedDailyBuckets(state.data, days);
+  const chartData = withTrend.slice(-days).map((bucket) => ({ ...bucket, trend: bucket.trend[series] }));
+  const previous = days * 2 <= all.length ? all.slice(-days * 2, -days) : null;
+  const total = sum(selected, series);
+  const average = total / selected.length;
+  const peak = selected.reduce((best, bucket) => (bucket[series] > best[series] ? bucket : best), selected[0]);
+  const hasData = total > 0;
+  const lastIndex = chartData.length - 1;
+  const other = series === 'postsCreated' ? 'accountsRegistered' : 'postsCreated';
+  const roles = [
+    ['User', accounts.byRole.user, 'user'],
+    ['Moderator', accounts.byRole.moderator, 'moderator'],
+    ['Admin', accounts.byRole.admin, 'admin'],
+  ];
+  const roleColors = { user: 'var(--ov-sage)', moderator: 'var(--ov-gold)', admin: 'var(--primary)' };
+  const updated = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit' }).format(new Date(generatedAtUtc));
+
+  return <section className="wc-ov-card wc-ov-analytics" aria-label="Analytics">
+    <header className="wc-ov-card-head">
+      <div><h2>Analytics</h2><p>Retained accounts and community posts · Asia/Manila · updated {updated}. Counts are retained records, not usage; the current day is partial.</p></div>
+      <div className="wc-ov-segment" role="group" aria-label="Reporting period">
+        {PERIODS.map((value) => <button key={value} type="button" aria-pressed={days === value}
+          onClick={() => setDays(value)}>{value} days</button>)}
+      </div>
+    </header>
+
+    <div className="wc-ov-analytics-body">
+      <div className="wc-ov-analytics-main">
+        <div className="wc-ov-series-tabs" role="group" aria-label="Chart series">
+          {Object.entries(SERIES).map(([key, meta]) => <button key={key} type="button" aria-pressed={series === key}
+            onClick={() => setSeries(key)}>{meta.label}</button>)}
+        </div>
+        <div className="wc-ov-bignum">
+          <strong>{total}</strong>
+          <span>{SERIES[series].unit} in the last {days} days</span>
+          <Delta current={total} previous={previous ? sum(previous, series) : null} />
+        </div>
+
+        <div className="wc-ov-chart" aria-hidden="true">
+          <ResponsiveContainer width="100%" height={200}>
+            <ComposedChart data={chartData} margin={{ top: 12, right: 6, bottom: 0, left: -26 }} barCategoryGap={days > 30 ? '18%' : '30%'}>
+              <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 5" />
+              <XAxis dataKey="localDate" tickLine={false} axisLine={false} interval="preserveStartEnd"
+                minTickGap={days <= 7 ? 4 : 40} tickMargin={10} tickFormatter={(value) => tickLabel(value, days)} />
+              <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={44}
+                domain={[0, (max) => Math.max(max, 3)]} tickCount={4} />
+              <Tooltip content={<ChartTooltip series={series} />} cursor={{ fill: 'var(--ov-wash)', radius: 6 }} />
+              <Bar dataKey={series} radius={[6, 6, 0, 0]} isAnimationActive={false}>
+                {chartData.map((bucket, index) => <Cell key={bucket.localDate}
+                  fill={index === lastIndex ? 'var(--ov-gold)' : 'var(--ov-bar)'} />)}
+              </Bar>
+              <Line type="monotone" dataKey="trend" stroke="var(--primary)" strokeWidth={2.75} dot={false}
+                activeDot={{ r: 5, stroke: 'var(--surface)', strokeWidth: 2, fill: 'var(--primary)' }} isAnimationActive={false} />
+            </ComposedChart>
+          </ResponsiveContainer>
+        </div>
+        <div className="wc-ov-legend" aria-hidden="true">
+          <span><i className="bar" /> Daily {SERIES[series].unit}</span>
+          <span><i className="trend" /> {TREND_WINDOW}-day average</span>
+          <span><i className="today" /> Today (partial day)</span>
+        </div>
+
+        <details className="wc-ov-data">
+          <summary>View data table ({days} days)</summary>
+          <div className="wc-ov-data-wrap"><table>
+            <caption>{SERIES[series].label}, last {days} Manila calendar days</caption>
+            <thead><tr><th scope="col">Manila date</th><th scope="col">Count</th></tr></thead>
+            <tbody>{selected.map((bucket) => <tr key={bucket.localDate}><th scope="row">{bucket.localDate}</th><td>{bucket[series]}</td></tr>)}</tbody>
+          </table></div>
+        </details>
+      </div>
+
+      <aside className="wc-ov-rail" aria-label="Analytics highlights">
+        <div className="wc-ov-rail-card">
+          <span className="wc-ov-rail-label">Daily average</span>
+          <strong>{average >= 10 ? Math.round(average) : average.toFixed(1)}</strong>
+          <small>{hasData ? `Best day: ${peak[series]} on ${dayFormat.format(parseLocalDate(peak.localDate))}` : 'No activity in this window'}</small>
+        </div>
+        <div className="wc-ov-rail-card">
+          <span className="wc-ov-rail-label">{SERIES[other].label}</span>
+          <strong>{sum(selected, other)}</strong>
+          <Delta current={sum(selected, other)} previous={previous ? sum(previous, other) : null} />
+        </div>
+        <div className="wc-ov-rail-card donut">
+          <span className="wc-ov-rail-label">Accounts by role</span>
+          <div className="wc-ov-donut">
+            <div className="wc-ov-donut-chart" role="img" aria-label={roles.map(([name, value]) => `${value} ${name.toLowerCase()}`).join(', ')}>
+              <PieChart width={92} height={92}>
+                <Pie data={accounts.total ? roles.map(([name, value]) => ({ name, value })) : [{ name: 'None', value: 1 }]}
+                  dataKey="value" innerRadius={30} outerRadius={44} paddingAngle={accounts.total ? 3 : 0} stroke="none" isAnimationActive={false}>
+                  {(accounts.total ? roles : [['None', 1, 'none']]).map(([name, , key]) => <Cell key={name} fill={roleColors[key] || 'var(--surface-strong)'} />)}
+                </Pie>
+              </PieChart>
+              <span><strong>{accounts.total}</strong></span>
+            </div>
+            <ul>{roles.map(([name, value, key]) => <li key={key}><i style={{ background: roleColors[key] }} />{name}<b>{value}</b></li>)}</ul>
+          </div>
+        </div>
+        <dl className="wc-ov-facts">
+          <div><dt>Active status</dt><dd>{accounts.byStatus.active}</dd></div>
+          <div><dt>Suspended</dt><dd>{accounts.byStatus.suspended}</dd></div>
+          <div><dt>Retained posts</dt><dd>{communityPosts.retainedTotal}</dd></div>
+        </dl>
+      </aside>
+    </div>
+  </section>;
+}

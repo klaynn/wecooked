@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Search, X, AlertCircle } from 'lucide-react';
 import { ApiError } from './apiClient.js';
 import { listIngredients } from './ingredientApi.js';
+import { CATEGORY_LABELS } from './ingredientOptions.js';
 
 // ---------------------------------------------------------------------------
 // Canonical ingredient picker.
@@ -25,7 +26,31 @@ import { listIngredients } from './ingredientApi.js';
 //     misled into treating one as an active, selectable choice.
 // ---------------------------------------------------------------------------
 
-const PICKER_LIMIT = 10;
+const PICKER_LIMIT = 100;
+
+let pickerSequence = 0;
+
+// Bold the part of a name that matches what was typed (text content stays the plain name).
+function Highlight({ text, query }) {
+  const needle = query.trim();
+  if (!needle) return text;
+  const at = text.toLowerCase().indexOf(needle.toLowerCase());
+  if (at < 0) return text;
+  return <>{text.slice(0, at)}<mark>{text.slice(at, at + needle.length)}</mark>{text.slice(at + needle.length)}</>;
+}
+
+// Side note for an option: the alias that matched (if the name did not) and the category.
+function optionMeta(ing, query) {
+  const needle = query.trim().toLowerCase();
+  const parts = [];
+  if (needle && !ing.name.toLowerCase().includes(needle)) {
+    const alias = (ing.aliases || []).find((value) => value.toLowerCase().includes(needle));
+    if (alias) parts.push(`also called “${alias}”`);
+  }
+  const category = CATEGORY_LABELS?.[ing.category];
+  if (category) parts.push(category);
+  return parts.join(' · ');
+}
 
 function toSafeMessage(err) {
   if (err instanceof ApiError) {
@@ -46,6 +71,7 @@ export default function IngredientPicker({
   disabled = false,
   searchStatus = 'active',
   unavailableLabel = 'Unavailable',
+  onCreate,
 }) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
@@ -56,6 +82,8 @@ export default function IngredientPicker({
   // result.
   const reqIdRef = useRef(0);
   const blurTimerRef = useRef(null);
+  const [active, setActive] = useState(0);
+  const listId = useRef(`wc-ipick-${++pickerSequence}`).current;
 
   useEffect(() => {
     if (!open || value) return undefined;
@@ -74,7 +102,12 @@ export default function IngredientPicker({
           limit: PICKER_LIMIT,
         });
         if (cancelled || reqId !== reqIdRef.current) return;
-        setResults(ingredients);
+        const browsing = !query.trim();
+        const ordered = browsing
+          ? [...ingredients].sort((a, b) => (CATEGORY_LABELS?.[a.category] || 'zzz').localeCompare(CATEGORY_LABELS?.[b.category] || 'zzz') || a.name.localeCompare(b.name))
+          : ingredients;
+        setResults(ordered);
+        setActive(0);
         setLoading(false);
       } catch (err) {
         if (cancelled || reqId !== reqIdRef.current) return;
@@ -92,6 +125,10 @@ export default function IngredientPicker({
   }, [query, open, value, searchStatus]);
 
   useEffect(() => () => clearTimeout(blurTimerRef.current), []);
+  useEffect(() => {
+    if (!open) return;
+    document.getElementById?.(`${listId}-opt-${active}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [active, open, listId]);
 
   const select = (ing) => {
     onChange({ id: ing.id, name: ing.name });
@@ -138,7 +175,29 @@ export default function IngredientPicker({
           aria-label={ariaLabel}
           autoFocus={autoFocus}
           disabled={disabled}
+          role="combobox"
+          aria-expanded={open && !disabled}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={open && results[active] ? `${listId}-opt-${active}` : undefined}
           onFocus={() => setOpen(true)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              if (!open) setOpen(true);
+              else if (results.length) setActive((index) => Math.min(index + 1, results.length - 1));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              if (results.length) setActive((index) => Math.max(index - 1, 0));
+            } else if (e.key === 'Enter' && open && !loading && results[active]) {
+              e.preventDefault();
+              select(results[active]);
+            } else if (e.key === 'Escape' && open) {
+              e.preventDefault();
+              e.stopPropagation();
+              setOpen(false);
+            }
+          }}
           onChange={(e) => {
             setQuery(e.target.value);
             setOpen(true);
@@ -150,7 +209,7 @@ export default function IngredientPicker({
       </div>
 
       {open && !disabled && (
-        <div className="wc-ipick-menu" role="listbox">
+        <div className="wc-ipick-menu" role="listbox" id={listId}>
           {loading ? (
             <div className="wc-ipick-note">Searching…</div>
           ) : error ? (
@@ -163,20 +222,36 @@ export default function IngredientPicker({
               {query.trim() ? ' match.' : ' found.'}
             </div>
           ) : (
-            results.map((ing) => (
-              <button
-                type="button"
-                key={ing.id}
-                role="option"
-                aria-selected="false"
-                className="wc-ipick-option"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => select(ing)}
-              >
-                <span>{ing.name}</span>
-                {ing.isActive === false && <span className="wc-ipick-opt-tag">archived</span>}
-              </button>
-            ))
+            <>
+              {results.map((ing, index) => (
+                <Fragment key={ing.id}>
+                  {!query.trim() && (index === 0 || results[index - 1].category !== ing.category) && CATEGORY_LABELS?.[ing.category]
+                    && <div className="wc-ipick-group" role="presentation">{CATEGORY_LABELS[ing.category]}</div>}
+                <button
+                  type="button"
+                  id={`${listId}-opt-${index}`}
+                  role="option"
+                  aria-selected={index === active}
+                  data-meta={optionMeta(ing, query) || undefined}
+                  className={`wc-ipick-option${index === active ? ' active' : ''}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setActive(index)}
+                  onClick={() => select(ing)}
+                >
+                  <span><Highlight text={ing.name} query={query} /></span>
+                  {ing.isActive === false && <span className="wc-ipick-opt-tag">archived</span>}
+                </button>
+                </Fragment>
+              ))}
+              {results.length >= PICKER_LIMIT && <div className="wc-ipick-note hint">Showing the first {PICKER_LIMIT}. Keep typing to narrow it down.</div>}
+            </>
+          )}
+          {typeof onCreate === 'function' && query.trim().length >= 2 && !loading && (
+            <button type="button" className="wc-ipick-create"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { const name = query.trim(); setOpen(false); setQuery(''); onCreate(name); }}>
+              <span aria-hidden="true">+</span> Can’t find it? Add “{query.trim()}” as a new ingredient
+            </button>
           )}
         </div>
       )}

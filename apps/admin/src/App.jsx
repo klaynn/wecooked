@@ -4,11 +4,15 @@ import {
   Leaf, Check, CheckCircle2, LogOut, Mail, Lock, Eye, EyeOff,
   AlertCircle, ArrowRight, User, Settings, HelpCircle,
   Accessibility, ChevronDown, Carrot, ShieldAlert, Replace, ShieldCheck, UserCog, ScrollText,
+  ArrowUpRight, Download, CalendarDays, ChevronRight,
 } from 'lucide-react';
 import { useCallback, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import { useBackendAuth } from './backendAuth.js';
 import { listRecipes } from './recipeApi.js';
-import AnalyticsOverview, { loadAnalyticsOverview } from './AnalyticsOverview.jsx';
+import { loadAnalyticsOverview, validOverview, selectedDailyBuckets } from './AnalyticsOverview.jsx';
+import OverviewAnalytics from './OverviewAnalytics.jsx';
+import { loadOverviewCounts, loadLatestSubstitutions } from './overviewData.js';
 import { categoryLabel, regionLabel } from './recipeOptions.js';
 import IngredientsTab from './IngredientsTab.jsx';
 import SubstitutionsTab from './SubstitutionsTab.jsx';
@@ -60,10 +64,24 @@ import { Card } from './components/ui/card.jsx';
 const DISPLAY_PREFS_KEY = 'wecooked-admin-display-prefs';
 
 export function ThemeControl({ value = 'system', onChange }) {
+  function changeTheme(theme, event) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const root = document.documentElement;
+    root.style.setProperty('--theme-reveal-x', `${rect.left + rect.width / 2}px`);
+    root.style.setProperty('--theme-reveal-y', `${rect.top + rect.height / 2}px`);
+    const reducedMotion = document.querySelector('.wc-admin')?.classList.contains('wc-reduce-motion')
+      || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!document.startViewTransition || reducedMotion) {
+      onChange?.(theme);
+      return;
+    }
+    document.startViewTransition(() => flushSync(() => onChange?.(theme)));
+  }
+
   return <div className="wc-theme-control" role="group" aria-label="Color theme">
     {[['light', Sun], ['dark', Moon], ['system', Monitor]].map(([theme, Icon]) => (
       <Button key={theme} variant="ghost" size="icon" aria-label={`${theme[0].toUpperCase()}${theme.slice(1)} theme`}
-        aria-pressed={value === theme} onClick={() => onChange?.(theme)}><Icon size={15} aria-hidden="true" /></Button>
+        aria-pressed={value === theme} onClick={(event) => changeTheme(theme, event)}><Icon size={15} aria-hidden="true" /></Button>
     ))}
   </div>;
 }
@@ -82,19 +100,42 @@ export function containDialogTab(event) {
   }
 }
 
-export function StaffShell({ identity, navigation, account, theme, onThemeChange, children }) {
+export function StaffShell({ identity, navigation, account, theme, onThemeChange, activeTab, onNavigate = () => {}, children }) {
   const [narrow, setNarrow] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notice, setNotice] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const drawer = useRef(null);
   const menuTrigger = useRef(null);
   const role = identity?.role === 'admin' ? 'ADMIN' : identity?.role === 'moderator' ? 'MODERATOR' : 'STAFF';
+  const searchablePages = role === 'ADMIN'
+    ? [['overview', 'Overview'], ['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['substitutions', 'Substitutions'], ['users', 'Users'], ['staff', 'Staff management'], ['audit-logs', 'Audit logs']]
+    : [['moderator-home', 'Overview'], ['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['substitutions', 'Substitutions']];
+  const currentPage = (searchablePages.find(([id]) => id === activeTab) || searchablePages[0])[1];
+  const todayLabel = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date());
+  const searchResults = searchablePages.filter(([, label]) => label.toLowerCase().includes(searchQuery.trim().toLowerCase()));
   useEffect(() => {
     const media = window.matchMedia('(max-width: 900px)');
     const change = () => { setNarrow(media.matches); setDrawerOpen(false); };
     change();
     media.addEventListener('change', change);
     return () => media.removeEventListener('change', change);
+  }, []);
+  useEffect(() => {
+    const handleShortcut = (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setSearchOpen(true);
+        setNotificationsOpen(false);
+      } else if (event.key === 'Escape') {
+        setSearchOpen(false);
+        setNotificationsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
   }, []);
   useEffect(() => {
     const dialog = drawer.current;
@@ -107,10 +148,9 @@ export function StaffShell({ identity, navigation, account, theme, onThemeChange
       <span className="wc-brand-badge"><img className="wc-brand-image" src="/brand/wecooked-pan-icon.png" alt="" /></span>
       <span className="wc-brand-copy">
         <span className="wc-brand-name">WeCooked</span>
-        <span className="wc-brand-subtitle">STAFF PORTAL</span>
+        <span className="wc-brand-subtitle">{role === 'ADMIN' ? 'ADMIN CONSOLE' : `${role} CONSOLE`}</span>
       </span>
     </div>
-    <div className="wc-role-section"><span className="wc-role-label">{role}</span></div>
     {narrow && <Button className="wc-drawer-close" variant="ghost" size="icon" aria-label="Close navigation" onClick={() => setDrawerOpen(false)}><X size={17} /></Button>}
     <div className="wc-shell-navigation" onClick={(event) => { if (event.target.closest('button')) setDrawerOpen(false); }}>{navigation}</div>
     <div className="wc-sidebar-footer" onClick={(event) => {
@@ -130,85 +170,54 @@ export function StaffShell({ identity, navigation, account, theme, onThemeChange
         <Button ref={menuTrigger} className="wc-mobile-menu" variant="ghost" size="icon" aria-label="Open navigation"
           aria-haspopup="dialog" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(true)}><Menu size={18} /></Button>
         <span className="wc-mobile-role">{role}</span>
-        <Button className="wc-shell-search" variant="outline" size="sm" aria-label="Search unavailable"
-          onClick={() => setNotice('Search is not available in the Staff Portal.')}><Search size={15} /><span>Search…</span><kbd>Unavailable</kbd></Button>
+        <nav className="wc-breadcrumb" aria-label="Breadcrumb"><span>{role === 'ADMIN' ? 'Admin' : 'Staff'}</span><ChevronRight size={12} aria-hidden="true" /><strong aria-current="page">{currentPage}</strong></nav>
+        <Button className="wc-shell-search" variant="outline" size="sm" aria-label="Search dashboard sections" aria-expanded={searchOpen}
+          onClick={() => { setSearchOpen((open) => !open); setNotificationsOpen(false); }}><Search size={15} /><span>Search recipes, ingredients, users…</span><kbd>⌘ K</kbd></Button>
         <div className="wc-shell-header-actions">
-          <Button variant="ghost" size="icon" aria-label="Notifications unavailable"
-            onClick={() => setNotice('Notifications are not available in the Staff Portal.')}><Bell size={16} /></Button>
+          <span className="wc-date-chip"><CalendarDays size={14} aria-hidden="true" />{todayLabel}</span>
+          <Button className="wc-notifications-trigger" variant="ghost" size="icon" aria-label="Notifications" aria-expanded={notificationsOpen}
+            onClick={() => { setNotificationsOpen((open) => !open); setSearchOpen(false); }}><Bell size={16} /></Button>
           <ThemeControl value={theme} onChange={onThemeChange} />
         </div>
       </header>
+      {searchOpen && <div className="wc-shell-popover wc-shell-search-popover" role="dialog" aria-label="Search dashboard sections">
+        <label className="wc-shell-popover-search"><Search size={16} /><input autoFocus value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Find a workspace…" /></label>
+        <div className="wc-shell-search-results">{searchResults.length ? searchResults.map(([tab, label]) => <button key={tab} type="button" onClick={() => { onNavigate(tab); setSearchOpen(false); setSearchQuery(''); }}>{label}<ArrowRight size={14} /></button>) : <p>No matching workspace.</p>}</div>
+        <button className="wc-shell-popover-close" type="button" onClick={() => setSearchOpen(false)}>Close</button>
+      </div>}
+      {notificationsOpen && <div className="wc-shell-popover wc-shell-notifications" role="dialog" aria-label="Notifications">
+        <strong>Notifications</strong><p>No new notifications.</p>
+        <button type="button" onClick={() => { onNavigate(role === 'ADMIN' ? 'audit-logs' : 'recipes'); setNotificationsOpen(false); }}>{role === 'ADMIN' ? 'Open audit log' : 'Open recipes'} <ArrowRight size={14} /></button>
+      </div>}
       {notice && <div className="wc-shell-notice" role="status"><span>{notice}</span><Button variant="ghost" size="icon" aria-label="Dismiss message" onClick={() => setNotice('')}><X size={15} /></Button></div>}
       <main className="wc-main wc-staff-main" id="staff-main">{children}</main>
     </div>
   </div>;
 }
 
-export function AdminNavigation({ tab, setTab, pendingReviewCount = 0 }) {
+const ADMIN_NAV = [
+  ['Main', [['overview', 'Overview', LayoutDashboard]]],
+  ['Catalog', [['recipes', 'Recipes', ChefHat, 'recipes'], ['ingredients', 'Ingredients', Carrot, 'ingredients'], ['substitutions', 'Substitutions', Replace, 'substitutions']]],
+  ['Management', [['users', 'Users', Users, 'users'], ['staff', 'Staff management', UserCog]]],
+  ['Monitoring', [['audit-logs', 'Audit logs', ScrollText]]],
+];
+
+export function AdminNavigation({ tab, setTab, counts, pendingReviewCount = 0 }) {
   return (
     <nav className="wc-nav" aria-label="Admin workspace">
-      <div className="wc-nav-group">
-        <p className="wc-nav-section-label">Main</p>
-        <button
-          className={`wc-nav-item ${tab === 'overview' ? 'active' : ''}`}
-          onClick={() => setTab('overview')}
-          aria-current={tab === 'overview' ? 'page' : undefined}
-        >
-          <LayoutDashboard size={17} /> Overview
-        </button>
-      </div>
-      <div className="wc-nav-group">
-        <p className="wc-nav-section-label">Catalog</p>
-        <button
-          className={`wc-nav-item ${tab === 'recipes' ? 'active' : ''}`}
-          onClick={() => setTab('recipes')}
-          aria-current={tab === 'recipes' ? 'page' : undefined}
-        >
-          <ChefHat size={17} /> Recipes
-          {pendingReviewCount > 0 && <span className="wc-nav-badge" aria-label={`${pendingReviewCount} recipes awaiting review`}>{pendingReviewCount}</span>}
-        </button>
-        <button
-          className={`wc-nav-item ${tab === 'ingredients' ? 'active' : ''}`}
-          onClick={() => setTab('ingredients')}
-          aria-current={tab === 'ingredients' ? 'page' : undefined}
-        >
-          <Carrot size={17} /> Ingredients
-        </button>
-        <button
-          className={`wc-nav-item ${tab === 'substitutions' ? 'active' : ''}`}
-          onClick={() => setTab('substitutions')}
-          aria-current={tab === 'substitutions' ? 'page' : undefined}
-        >
-          <Replace size={17} /> Substitutions
-        </button>
-      </div>
-      <div className="wc-nav-group">
-        <p className="wc-nav-section-label">Management</p>
-        <button
-          className={`wc-nav-item ${tab === 'users' ? 'active' : ''}`}
-          onClick={() => setTab('users')}
-          aria-current={tab === 'users' ? 'page' : undefined}
-        >
-          <Users size={17} /> Users
-        </button>
-        <button
-          className={`wc-nav-item ${tab === 'staff' ? 'active' : ''}`}
-          onClick={() => setTab('staff')}
-          aria-current={tab === 'staff' ? 'page' : undefined}
-        >
-          <UserCog size={17} /> Staff Management
-        </button>
-      </div>
-      <div className="wc-nav-group">
-        <p className="wc-nav-section-label">Monitoring</p>
-        <button
-          className={`wc-nav-item ${tab === 'audit-logs' ? 'active' : ''}`}
-          onClick={() => setTab('audit-logs')}
-          aria-current={tab === 'audit-logs' ? 'page' : undefined}
-        >
-          <ScrollText size={17} /> Audit Logs
-        </button>
-      </div>
+      {ADMIN_NAV.map(([section, items]) => (
+        <div className="wc-nav-group" key={section}>
+          <p className="wc-nav-section-label">{section}</p>
+          {items.map(([id, label, Icon, countKey]) => (
+            <button key={id} className={`wc-nav-item ${tab === id ? 'active' : ''}`}
+              onClick={() => setTab(id)} aria-current={tab === id ? 'page' : undefined}>
+              <Icon size={17} /> <span className="wc-nav-label">{label}</span>
+              {countKey && counts?.[countKey] != null && <span className="wc-nav-badge">{counts[countKey]}</span>}
+              {id === 'recipes' && pendingReviewCount > 0 && <span className="wc-nav-badge" aria-label={`${pendingReviewCount} recipes awaiting review`}>{pendingReviewCount} to review</span>}
+            </button>
+          ))}
+        </div>
+      ))}
     </nav>
   );
 }
@@ -287,6 +296,14 @@ function WeCookedAdminApp() {
   // (no existing recipe is classified yet).
   const [recipeStats, setRecipeStats] = useState({ status: 'idle', total: 0, latest: [] });
   const [analyticsState, setAnalyticsState] = useState({ status: 'idle', data: null });
+  const [overviewCounts, setOverviewCounts] = useState(null);
+  const navCounts = {
+    recipes: recipeStats.status === 'ready' ? recipeStats.total : null,
+    ingredients: overviewCounts?.ingredients ?? null,
+    substitutions: overviewCounts?.substitutions ?? null,
+    users: overviewCounts?.users ?? null,
+  };
+  const [latestSubstitutions, setLatestSubstitutions] = useState({ status: 'idle', items: [] });
 
   const [authNotice, setAuthNotice] = useState('');
   const [confirmLogout, setConfirmLogout] = useState(false);
@@ -388,6 +405,23 @@ function WeCookedAdminApp() {
       const nextState = await loadAnalyticsOverview();
       if (!cancelled) setAnalyticsState(nextState);
     })();
+    return () => { cancelled = true; };
+  }, [tab, backend.status, backend.user?.role, backend.user?.id]);
+
+  useEffect(() => {
+    // Read-only totals for the Overview tiles and sidebar badges (existing REST lists, one row each).
+    // Refreshed on every tab change so badges reflect edits; each total fails independently.
+    if (backend.status !== 'authenticated' || backend.user?.role !== 'admin') return undefined;
+    let cancelled = false;
+    loadOverviewCounts().then((counts) => { if (!cancelled) setOverviewCounts(counts); });
+    return () => { cancelled = true; };
+  }, [tab, backend.status, backend.user?.role, backend.user?.id]);
+
+  useEffect(() => {
+    if (tab !== 'overview' || backend.status !== 'authenticated' || backend.user?.role !== 'admin') return undefined;
+    let cancelled = false;
+    setLatestSubstitutions((current) => (current.status === 'ready' ? current : { status: 'loading', items: [] }));
+    loadLatestSubstitutions().then((result) => { if (!cancelled) setLatestSubstitutions(result); });
     return () => { cancelled = true; };
   }, [tab, backend.status, backend.user?.role, backend.user?.id]);
 
@@ -545,7 +579,7 @@ function WeCookedAdminApp() {
         }
         .wc-admin * { box-sizing: border-box; }
         .wc-admin h1, .wc-admin h2, .wc-admin .wc-serif {
-          font-family: 'Playfair Display', Georgia, serif;
+          font-family: Inter, -apple-system, sans-serif;
         }
         .wc-admin button { font-family: inherit; cursor: pointer; }
         .wc-admin input, .wc-admin select, .wc-admin textarea {
@@ -1204,9 +1238,9 @@ function WeCookedAdminApp() {
         <StaffBootstrapError message="The Staff Portal returned an unsupported access state." onRetry={() => refreshStaffState()} onSignOut={signOut} />
       ) : (
         <>
-          <StaffShell identity={identity} theme={displayPrefs.theme}
+          <StaffShell identity={identity} theme={displayPrefs.theme} onNavigate={setTab} activeTab={tab}
             onThemeChange={(theme) => updateDisplayPrefs({ theme })}
-            navigation={<AdminNavigation tab={tab} setTab={setTab} pendingReviewCount={pendingReviewCount} />}
+            navigation={<AdminNavigation tab={tab} setTab={setTab} counts={navCounts} pendingReviewCount={pendingReviewCount} />}
             account={<ProfileMenu
                 account={identity}
                 open={profileMenuOpen}
@@ -1222,6 +1256,9 @@ function WeCookedAdminApp() {
                 totalRecipes={recipeStats.total}
                 latestRecipes={recipeStats.latest}
                 recipeStatus={recipeStats.status}
+                counts={overviewCounts}
+                adminName={identity?.name}
+                substitutions={latestSubstitutions}
                 analyticsState={analyticsState}
                 pendingReviewCount={pendingReviewCount}
                 onNavigate={setTab}
@@ -1250,6 +1287,7 @@ function WeCookedAdminApp() {
               <SubstitutionsTab
                 canWrite={catalogPolicy.canWriteCatalog}
                 onAuthorityLost={refreshAuthority}
+                onNavigate={setTab}
               />
             )}
 
@@ -1257,10 +1295,11 @@ function WeCookedAdminApp() {
               <UsersTab
                 currentUserId={backend.user?.id}
                 onAuthorityLost={refreshAuthority}
+                onNavigate={setTab}
               />
             )}
 
-            {tab === 'staff' && <StaffManagementTab onAuthorityLost={refreshAuthority} />}
+            {tab === 'staff' && <StaffManagementTab onAuthorityLost={refreshAuthority} onNavigate={setTab} />}
 
             {tab === 'audit-logs' && <AuditLogsTab onAuthorityLost={refreshAuthority} />}
           </StaffShell>
@@ -1322,7 +1361,7 @@ export function ModeratorWorkspace({
   }, [tab, identity?.role, identity?.email]);
 
   return (
-    <StaffShell identity={identity} theme={theme} onThemeChange={onThemeChange}
+    <StaffShell identity={identity} theme={theme} onThemeChange={onThemeChange} onNavigate={setTab} activeTab={tab}
       navigation={<nav className="wc-nav" aria-label="Moderator workspace">
           <div className="wc-nav-group">
             <p className="wc-nav-section-label">Main</p>
@@ -1360,6 +1399,7 @@ export function ModeratorWorkspace({
           <SubstitutionsTab
             canWrite={catalogPolicy.canWriteCatalog}
             onAuthorityLost={onAuthorityLost}
+            onNavigate={setTab}
           />
         )}
         {tab === 'moderator-home' && (
@@ -1770,80 +1810,136 @@ function LogoutConfirmModal({ onCancel, onConfirm }) {
   );
 }
 
-export function OverviewTab({ totalRecipes, latestRecipes, recipeStatus, analyticsState, pendingReviewCount = 0, onNavigate }) {
-  const recipeValue = recipeStatus === 'ready' ? totalRecipes : '—';
-  const hasLoadError = recipeStatus === 'error';
+function greetingFor(date = new Date()) {
+  const hour = date.getHours();
+  return hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+}
 
-  return (
-    <div className="wc-dashboard wc-admin-dashboard">
-      <header className="wc-dashboard-header">
-        <div>
-          <p className="wc-dashboard-eyebrow">Staff operations</p>
-          <h1>Admin Overview</h1>
-          <p>Review current catalog and account totals, then move into the available administration areas.</p>
-        </div>
-      </header>
+function plural(count, noun) {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
 
-      {pendingReviewCount > 0 && (
-        <div className="wc-dashboard-notice wc-review-callout" role="status">
-          {pendingReviewCount} {pendingReviewCount === 1 ? 'recipe is' : 'recipes are'} waiting for your review.{' '}
-          <button type="button" className="wc-dashboard-text-action" onClick={() => onNavigate('recipes')}>Open review queue</button>
-        </div>
-      )}
+export function exportAnalyticsCsv(state) {
+  if (state?.status !== 'ready' || !validOverview(state.data)) return;
+  const rows = ['manila_date,accounts_registered,posts_created',
+    ...state.data.daily.buckets.map((b) => `${b.localDate},${b.accountsRegistered},${b.postsCreated}`)];
+  const url = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' }));
+  const link = Object.assign(document.createElement('a'), { href: url, download: 'wecooked-analytics.csv' });
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
 
-      {hasLoadError && (
-        <div className="wc-dashboard-notice" role="status">
-          Some overview data could not be loaded. Open the related workspace to try again.
-        </div>
-      )}
+function Sparkline({ values }) {
+  const max = Math.max(...values, 1);
+  const points = values.map((v, i) => `${(i / Math.max(values.length - 1, 1)) * 100},${34 - (v / max) * 28}`);
+  return <svg className="wc-ov-spark" viewBox="0 0 100 36" preserveAspectRatio="none" aria-hidden="true">
+    <polygon points={`0,36 ${points.join(' ')} 100,36`} className="fill" />
+    <polyline points={points.join(' ')} className="line" />
+  </svg>;
+}
 
-      <AnalyticsOverview state={analyticsState} catalogSummary={<Card
-        className="wc-dashboard-stat"
-        aria-label="Recipe catalog total"
-        aria-busy={recipeStatus === 'loading'}>
-        {recipeStatus === 'loading' && (
-          <span className="wc-dashboard-sr-only" role="status">Loading current totals…</span>
-        )}
-          <span className="wc-dashboard-stat-icon" aria-hidden="true"><ChefHat size={17} /></span>
-          <span className="wc-dashboard-stat-copy"><span className="wc-dashboard-stat-label">Recipes</span><strong>{recipeValue}</strong><span className="wc-dashboard-stat-detail">Current catalog total</span></span>
-      </Card>} />
+function formatRatio(ratio) {
+  if (!ratio) return '';
+  return `${ratio.sourceAmount} : ${ratio.substituteAmount}`;
+}
 
-      <div className="wc-dashboard-columns">
-        <section className="wc-dashboard-section wc-dashboard-recipes" aria-labelledby="latest-recipes-heading">
-          <div className="wc-dashboard-section-heading">
-            <div><p className="wc-dashboard-section-label">Catalog</p><h2 id="latest-recipes-heading">Latest recipes</h2></div>
-            <button type="button" className="wc-dashboard-text-action" onClick={() => onNavigate('recipes')}>View catalog <ArrowRight size={15} /></button>
-          </div>
-          {recipeStatus === 'loading' || recipeStatus === 'idle' ? (
-            <div className="wc-dashboard-state" role="status">Loading recipe data…</div>
-          ) : recipeStatus === 'error' ? (
-            <div className="wc-dashboard-state">Recipe data is unavailable.</div>
-          ) : latestRecipes.length === 0 ? (
-            <div className="wc-dashboard-state">No recipes are currently in the catalog.</div>
-          ) : (
-            <ul className="wc-dashboard-recipe-list">
-              {latestRecipes.map((recipe) => (
-                <li key={recipe.id}>
-                  <span><strong>{recipe.title}</strong><small>{categoryLabel(recipe.category) || regionLabel(recipe.region) || 'Recipe'}</small></span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+export function OverviewTab({
+  totalRecipes, latestRecipes = [], recipeStatus, counts, onNavigate, adminName = '', pendingReviewCount = 0,
+  analyticsState = { status: 'idle', data: null }, substitutions = { status: 'idle', items: [] },
+}) {
+  const firstName = (adminName || '').trim().split(/\s+/)[0];
+  const recipeCount = recipeStatus === 'ready' ? totalRecipes : null;
+  const analyticsReady = analyticsState.status === 'ready' && validOverview(analyticsState.data);
+  const weekSignups = analyticsReady ? analyticsState.data.periods.days7.accountsRegistered : null;
+  const signupSeries = analyticsReady
+    ? selectedDailyBuckets(analyticsState.data, 7).map((b) => b.accountsRegistered) : null;
+  const shown = (value) => (value == null ? '—' : value);
+  const stats = [
+    { key: 'recipes', label: 'Recipes', value: shown(recipeCount), note: 'In the catalog', icon: <ChefHat /> },
+    { key: 'ingredients', label: 'Ingredients', value: shown(counts?.ingredients), note: 'Active ingredients', icon: <Carrot /> },
+    { key: 'substitutions', label: 'Substitutions', value: shown(counts?.substitutions), note: 'Active swaps', icon: <Replace /> },
+    { key: 'users', label: 'Users', value: shown(counts?.users), note: weekSignups == null ? 'All accounts' : `${weekSignups} new in 7 days`, icon: <Users />, series: signupSeries },
+  ];
+  const allLoaded = recipeCount != null && counts?.ingredients != null && counts?.substitutions != null;
+  const summary = allLoaded
+    ? `${plural(recipeCount, 'recipe')}, ${plural(counts.ingredients, 'ingredient')} and ${plural(counts.substitutions, 'substitution')} are live in the catalog.`
+    : 'Catalog totals will appear here once they load.';
 
-        <section className="wc-dashboard-section" aria-labelledby="quick-access-heading">
-          <div className="wc-dashboard-section-heading">
-            <div><p className="wc-dashboard-section-label">Navigation</p><h2 id="quick-access-heading">Quick access</h2></div>
-          </div>
-          <div className="wc-dashboard-shortcuts">
-            <button type="button" onClick={() => onNavigate('users')}><Users size={18} /><span><strong>Users</strong><small>Manage account status</small></span><ArrowRight size={16} /></button>
-            <button type="button" onClick={() => onNavigate('staff')}><UserCog size={18} /><span><strong>Staff Management</strong><small>Review staff access</small></span><ArrowRight size={16} /></button>
-            <button type="button" onClick={() => onNavigate('recipes')}><ChefHat size={18} /><span><strong>Recipe catalog</strong><small>Open read-only catalog access</small></span><ArrowRight size={16} /></button>
-          </div>
-        </section>
+  return <div className="wc-dashboard wc-ov">
+    <header className="wc-ov-hero">
+      <div>
+        <p className="wc-ov-eyebrow">{greetingFor()}{firstName ? `, ${firstName}` : ''}</p>
+        <h1>What’s cooking in the <em>kitchen</em> today?</h1>
+        <p className="wc-ov-lede">{summary}</p>
       </div>
+      <div className="wc-ov-hero-actions">
+        <button type="button" className="wc-ov-btn ghost" disabled={!analyticsReady}
+          onClick={() => exportAnalyticsCsv(analyticsState)}><Download size={15} /> Export</button>
+      </div>
+    </header>
+
+    {pendingReviewCount > 0 && (
+      <div className="wc-dashboard-notice wc-review-callout" role="status">
+        {pendingReviewCount} {pendingReviewCount === 1 ? 'recipe is' : 'recipes are'} waiting for your review.{' '}
+        <button type="button" className="wc-dashboard-text-action" onClick={() => onNavigate('recipes')}>Open review queue</button>
+      </div>
+    )}
+
+    <section className="wc-ov-stats" aria-label="Workspace totals">
+      {stats.map((stat) => <button type="button" className="wc-ov-stat" key={stat.key} onClick={() => onNavigate(stat.key)}>
+        <span className="wc-ov-stat-top"><span className="wc-ov-stat-icon" aria-hidden="true">{stat.icon}</span><span className="wc-ov-stat-label">{stat.label}</span><ArrowUpRight size={14} className="wc-ov-stat-go" aria-hidden="true" /></span>
+        <span className="wc-ov-stat-bottom">
+          <span><strong>{stat.value}</strong><small>{stat.note}</small></span>
+          {stat.series && <Sparkline values={stat.series} />}
+        </span>
+      </button>)}
+    </section>
+
+    <OverviewAnalytics state={analyticsState} />
+
+    <div className="wc-ov-row">
+      <section className="wc-ov-card wc-ov-recipes" aria-labelledby="latest-recipes-heading">
+        <header className="wc-ov-card-head"><h2 id="latest-recipes-heading">Latest recipes</h2><button type="button" className="wc-ov-link" onClick={() => onNavigate('recipes')}>View catalog <ArrowRight size={13} /></button></header>
+        {recipeStatus === 'loading' || recipeStatus === 'idle' ? (
+          <p className="wc-ov-empty" role="status">Loading recipe data…</p>
+        ) : recipeStatus === 'error' ? (
+          <p className="wc-ov-empty">Recipe data is unavailable.</p>
+        ) : latestRecipes.length === 0 ? (
+          <p className="wc-ov-empty">No recipes are currently in the catalog.</p>
+        ) : (
+          <ul>
+            {latestRecipes.map((recipe) => (
+              <li key={recipe.id}>
+                <span className="wc-ov-act-icon" aria-hidden="true"><ChefHat size={15} /></span>
+                <span><strong>{recipe.title}</strong><small>{categoryLabel(recipe.category) || regionLabel(recipe.region) || 'Recipe'}</small></span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="wc-ov-card wc-ov-subs" aria-labelledby="ov-subs-heading">
+        <header className="wc-ov-card-head">
+          <div><h2 id="ov-subs-heading">Substitutions</h2><p>Latest active swaps</p></div>
+          <button type="button" className="wc-ov-link" onClick={() => onNavigate('substitutions')}>Manage</button>
+        </header>
+        {substitutions.status === 'loading' || substitutions.status === 'idle'
+          ? <p className="wc-ov-empty" role="status">Loading substitutions…</p>
+          : substitutions.status === 'error'
+            ? <p className="wc-ov-empty">Substitutions are unavailable.</p>
+            : substitutions.items.length === 0
+              ? <p className="wc-ov-empty">No substitutions to show yet.</p>
+              : <ul>
+                {substitutions.items.slice(0, 5).map((sub) => <li key={sub.id}>
+                  <span><strong>{sub.substituteIngredient?.name}</strong> <small>for {sub.sourceIngredient?.name?.toLowerCase()}</small></span>
+                  <b>{formatRatio(sub.ratio)}</b>
+                </li>)}
+              </ul>}
+      </section>
     </div>
-  );
+  </div>;
 }
 
 function checkPasswordRules(password, name, email) {

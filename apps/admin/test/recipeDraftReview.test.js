@@ -186,7 +186,7 @@ test('Moderator alone sees the production Draft review entry', () => {
   assert.match(moderator, />Draft review<\/button>/u);
   assert.doesNotMatch(admin, />Draft review<\/button>/u);
   assert.match(moderator, /class="[^"]*wc-recipes-page/u);
-  assert.match(moderator, /data-slot="card"[^>]*class="[^"]*wc-catalog-controls/u);
+  assert.match(moderator, /class="wc-rcp2-filters"/u);
   assert.match(moderator, /aria-label="Filter by region"/u);
   assert.match(moderator, /aria-label="Recipe view"/u);
   assert.doesNotMatch(admin, />Add recipe<\/button>/u);
@@ -469,7 +469,7 @@ test('late READY1 response after Draft review unmount on view change cannot rend
   } }));
   await act(async () => { await pendingReadiness.promise; });
   assert.doesNotMatch(mounted.container.textContent, /Ready to publish/u);
-  assert.ok(findOne(mounted.container, (node) => node.nodeName === 'INPUT' && /Search title or description/u.test(node.getAttribute?.('placeholder') || ''), 'Catalog search'));
+  assert.ok(findOne(mounted.container, (node) => node.nodeName === 'INPUT' && /Find a recipe/u.test(node.getAttribute?.('placeholder') || ''), 'Catalog search'));
   await mounted.unmount();
 });
 
@@ -483,7 +483,7 @@ test('conflict/error/identity states fail closed, retry is explicit, and Open Dr
       prepTimeMinutes: null, cookTimeMinutes: null, servings: null, ingredients: [],
       instructions: [], dietaryTags: [], imageUrl: null,
     } });
-    if (!value.includes('/publish-readiness')) { listCalls += 1; return response(listData()); }
+    if (!value.includes('/publish-readiness')) { if (new URL(value).searchParams.get('limit') === '20') listCalls += 1; return response(listData()); }
     readinessAttempt += 1;
     if (readinessAttempt === 1) return response({ error: { code: 'SERVER_ERROR', message: 'Safe failure', details: [] } }, { status: 500 });
     if (readinessAttempt === 2) return response({ publishReadiness: {

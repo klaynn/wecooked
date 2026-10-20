@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ImageOff, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Flame, ImageOff, Minus, Plus, Trash2, Upload } from 'lucide-react';
 import IngredientPicker from '../IngredientPicker.jsx';
 import { IngredientModal } from '../IngredientsTab.jsx';
 import { createIngredient, resolveIngredients } from '../ingredientApi.js';
@@ -13,7 +13,7 @@ import {
   blankIngredient, blankNutrition, blankSpiceAlternative, blankStepTimer,
   cookingForMode, cookingMode, NUTRIENT_FIELDS, SPICE_LEVELS, servingTimePreviewInput,
   spicePreviewSnapshot, spicePreviewBlockReason, spicePreviewDisplayRows,
-  parseIngredientQuantity, spiceDraftPayload,
+  parseIngredientQuantity, spiceDraftPayload, combineDuration, splitDuration,
 } from './recipeAuthoringModel.js';
 import {
   previewRecipeTimeEstimate, previewRecipeSpiceSuggestions, listRecipeSpiceDrafts,
@@ -337,7 +337,7 @@ export function SpicePreview({
             ? [...previous.marks.filter((value) => value !== index), index].sort((a, b) => a - b)
             : previous.marks.filter((value) => value !== index),
         }))} />
-      <span>Adjust with Spice Level</span>
+      <span><Flame size={13} aria-hidden="true" /> Changes with spice</span>
       {checked && !persisted && <small>Unsaved</small>}
     </label>;
   };
@@ -353,13 +353,14 @@ export function SpicePreview({
     aria-labelledby="wc-spice-setup-title">
     <div className="wc-spice-setup-header">
       <div>
-        <span className="wc-spice-eyebrow">Spice Level Setup</span>
-        <h3 id="wc-spice-setup-title">Adjust selected ingredients</h3>
+        <span className="wc-spice-eyebrow">Spicy versions · optional</span>
+        <h3 id="wc-spice-setup-title">Make it mild, medium or hot</h3>
       </div>
       <span className="wc-spice-selection-count" role="status">
         {heatRowsMatch ? current.marks.length : 0} selected
       </span>
     </div>
+    <p className="wc-spice-intro">Skip this if the dish has only one heat level. Otherwise, tick “Changes with spice” on the ingredients that get hotter or milder (chilies, chili flakes, hot sauce).</p>
     {current.marks.length === 0 && <p className="wc-spice-empty-message">
       Mark an ingredient in the list to suggest quantities for other Spice Levels.
     </p>}
@@ -367,7 +368,7 @@ export function SpicePreview({
       Save the recipe first so each selection belongs to a saved ingredient use.
     </p>}
     {current.marks.length > 0 && <>
-      <label className="wc-spice-baseline">Recipe baseline spice level
+      <label className="wc-spice-baseline">How spicy is the recipe as written?
         <select aria-label="Recipe baseline spice level" value={baseFormValue}
           disabled={Boolean(busy || baselineLocked)}
           onChange={(event) => {
@@ -774,7 +775,7 @@ setSelected(event.target.value);
   };
   const suggestedMetadata = preview?.metadata.filter(({ status }) => status === 'suggested') || [];
   const unsupportedMetadata = preview?.metadata.filter(({ status }) => status !== 'suggested') || [];
-  return <section className="wc-recipe-intake" aria-labelledby="recipe-intake-title">    <h2 id="recipe-intake-title">Prefill from Recipe JSON-LD</h2>    <p>Paste one Recipe object to preview safe fields. Nothing is saved or published automatically.</p>    <RecipeUrlImportControls      url={url}      urlImport={urlImport}      busy={busy}      onUrlChange={(value) => { setUrl(value);
+  return <details className="wc-intake-fold"><summary>Have a recipe link or JSON-LD? Start from that (optional)</summary><section className="wc-recipe-intake" aria-labelledby="recipe-intake-title">    <h2 id="recipe-intake-title">Prefill from Recipe JSON-LD</h2>    <p>Paste one Recipe object to preview safe fields. Nothing is saved or published automatically.</p>    <RecipeUrlImportControls      url={url}      urlImport={urlImport}      busy={busy}      onUrlChange={(value) => { setUrl(value);
  setUrlImport({ status: 'idle', sourceUrl: '', error: '' });
  }}      onImport={handleUrlImport}    />    <label>Recipe JSON-LD<textarea rows="6" value={input} disabled={busy} onChange={(event) => { setInput(event.target.value);
  setPreview(null);
@@ -828,7 +829,7 @@ setSelected(event.target.value);
 </>}      {application && <p>{application.applied.length} applied;
  {application.skipped.length} existing value{application.skipped.length === 1 ? '' : 's'} preserved.</p>}      {application?.skipped.length > 0 && <ul>{application.skipped.map((item) => <li key={item.field}>{item.field}: {item.reason}
 </li>)}
-</ul>}    </div>}  </section>;
+</ul>}    </div>}  </section></details>;
 }export async function requestIngredientResolutions({ queue, generation, dispatch, request = resolveIngredients }) {  const prepared = prepareIngredientResolutionRequest(queue);
   dispatch({ type: 'INGREDIENT_RESOLUTION_START', request: prepared, generation });
   try {    const resolutions = prepared.lines.length ? await request(prepared.lines) : [];
@@ -873,7 +874,47 @@ setSelected(event.target.value);
     else createButtonsRef.current.delete(key);
   };
   return <IngredientResolutionPanel    {...props}    creationTarget={creationTarget}    onOpenCreation={setCreationTarget}    onCloseCreation={closeCreation}    registerCreateButton={registerCreateButton}  />;
-}export default function RecipeAuthoringSteps({ authoring, canUploadRecipeImage, onAuthorityLost }) {  const { state, change, selectedFile, setSelectedFile, previewUrl, readiness, setStep, busy, dispatch } = authoring;
+}// One ingredient row's picker, with "add it as a new ingredient" using the standard ingredient form.
+function RowIngredientPicker({ row, index, disabled, onPick, onAuthorityLost }) {
+  const [creating, setCreating] = useState(null);
+  return <>
+    <IngredientPicker value={row.ingredient} disabled={disabled} ariaLabel={'Ingredient ' + (index + 1)}
+      onChange={onPick} onCreate={(name) => setCreating(name)} />
+    {creating !== null && <IngredientModal elevated initialValues={{ name: creating, aliases: [], category: '', allergenTags: [] }}
+      onClose={() => setCreating(null)} onSubmit={createIngredient} onAuthorityLost={onAuthorityLost}
+      onSuccess={(ingredient) => { onPick({ id: ingredient.id, name: ingredient.name }); setCreating(null); }} />}
+  </>;
+}
+
+const PREP_PRESETS = [5, 10, 15, 20, 30, 45, 60];
+const COOK_PRESETS = [10, 15, 30, 45, 60, 90, 120, 180];
+const COMMON_UNITS = ['g', 'kg', 'ml', 'l', 'tsp', 'tbsp', 'cup', 'piece', 'clove', 'pinch', TO_TASTE_UNIT];
+const QUANTITY_QUICK = [['¼', '1/4'], ['½', '1/2'], ['¾', '3/4'], ['1', '1'], ['2', '2']];
+const presetLabel = (minutes) => (minutes >= 60 ? `${minutes / 60 % 1 ? (minutes / 60).toFixed(1) : minutes / 60} hr` : `${minutes} min`);
+
+// Tap-to-choose group for single-value fields (tap the chosen one again to clear it).
+function ChoiceChips({ label, field, options, value, onChange, error, disabled, hint }) {
+  return <fieldset className="wc-choice" aria-invalid={Boolean(error)} tabIndex={error ? -1 : undefined}
+    aria-describedby={error ? fieldErrorId(field) : undefined}>
+    <legend>{label}</legend>
+    {hint && <p className="wc-author-hint">{hint}</p>}
+    <div className="wc-choice-row" role="group" aria-label={label}>
+      {options.map((option) => <button key={option.value} type="button" className="wc-chip" disabled={disabled}
+        aria-pressed={value === option.value}
+        onClick={() => onChange(value === option.value ? '' : option.value)}>{option.label}</button>)}
+    </div>
+    <FieldError field={field} message={error} />
+  </fieldset>;
+}
+
+function AdvancedSection({ title, status, open, children }) {
+  return <details className="wc-adv" open={open || undefined}>
+    <summary><span>{title}</span><em>{status}</em><ChevronDown size={16} aria-hidden="true" /></summary>
+    <div className="wc-adv-body">{children}</div>
+  </details>;
+}
+
+export default function RecipeAuthoringSteps({ authoring, canUploadRecipeImage, onAuthorityLost }) {  const { state, change, selectedFile, setSelectedFile, previewUrl, readiness, setStep, busy, dispatch } = authoring;
   const { form, currentStep, fieldErrors } = state;
   if (currentStep === 'review') return <SpicePreview
     state={state} view="review" expectedRecipeId={authoring.spicePreviewRecipeId}
@@ -904,16 +945,15 @@ if (currentStep === 'basics') return <div className="wc-author-fields">    {!sta
 <div className="wc-author-hint">{form.description.length}/{MAX_DESCRIPTION_LENGTH}
 </div>
 <FieldError field="description" message={fieldErrors.description} />    <fieldset className="wc-author-image">
-<legend>Image (optional)</legend>      {(selectedFile || form.imageUrl) ? <img src={selectedFile ? previewUrl : form.imageUrl} alt="Recipe preview" /> : <div className="wc-author-image-fallback">
-<ImageOff size={25} /> No image selected</div>}      {canUploadRecipeImage && <input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} aria-invalid={Boolean(fieldErrors.image)} aria-describedby={fieldErrors.image ? fieldErrorId('image') : undefined} onChange={(e) => {        const file = e.target.files?.[0] || null;
+<legend>Photo (optional)</legend>      {(selectedFile || form.imageUrl) ? <img src={selectedFile ? previewUrl : form.imageUrl} alt="Recipe preview" /> : <div className="wc-author-image-fallback">
+<ImageOff size={25} /> No image selected</div>}      {canUploadRecipeImage && <label className="wc-dropzone"><Upload size={20} aria-hidden="true" /><span><strong>Choose a photo</strong> or drop it here</span><small>JPEG, PNG or WebP, up to 5 MB</small><input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} aria-invalid={Boolean(fieldErrors.image)} aria-describedby={fieldErrors.image ? fieldErrorId('image') : undefined} onChange={(e) => {        const file = e.target.files?.[0] || null;
         if (file && (file.size > 5 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type))) {          dispatch({ type: 'SET_ERRORS', fieldErrors: { image: 'Choose a JPEG, PNG, or WebP image no larger than 5 MiB.' } });
  e.target.value = '';
  return;
         }        setSelectedFile(file);
-      }} />}      <FieldError field="image" message={fieldErrors.image} />      {(selectedFile || form.imageUrl) && <button type="button" className="wc-btn-secondary" disabled={busy} onClick={() => { setSelectedFile(null);
+      }} /></label>}      <FieldError field="image" message={fieldErrors.image} />      {(selectedFile || form.imageUrl) && <button type="button" className="wc-btn-secondary" disabled={busy} onClick={() => { setSelectedFile(null);
  change('imageUrl', null);
- }}>Remove image</button>}      <div className="wc-author-hint">JPEG, PNG, or WebP;
- maximum 5 MiB. The Draft is created before upload.</div>    </fieldset>  </div>;
+ }}>Remove photo</button>}      <div className="wc-author-hint">The photo is uploaded when you save the draft.</div>    </fieldset>  </div>;
   if (currentStep === 'ingredients') {
     const updateRow = (index, patch) => change('ingredients',
       form.ingredients.map((row, i) => i === index ? { ...row, ...patch } : row));
@@ -961,20 +1001,26 @@ if (currentStep === 'basics') return <div className="wc-author-fields">    {!sta
                 aria-describedby={fieldErrors[`ingredients.${index}.ingredient`]
                   ? fieldErrorId(`ingredients.${index}.ingredient`) : undefined}
                 tabIndex={fieldErrors['ingredients.' + index + '.ingredient'] ? -1 : undefined}>
-                <IngredientPicker value={row.ingredient} disabled={busy}
-                  ariaLabel={'Ingredient ' + (index + 1)}
-                  onChange={(ingredient) => updateRow(index, { ingredient })} />
+                <RowIngredientPicker row={row} index={index} disabled={busy} onAuthorityLost={onAuthorityLost}
+                  onPick={(ingredient) => updateRow(index, { ingredient })} />
                 <FieldError field={'ingredients.' + index + '.ingredient'}
                   message={fieldErrors['ingredients.' + index + '.ingredient']} />
               </div>
-              <label>Quantity
-                <input type="text" inputMode="decimal" placeholder="e.g. 1 1/2"
-                  disabled={row.unit === TO_TASTE_UNIT || busy} value={row.quantity}
-                  {...fieldErrorProps(fieldErrors, 'ingredients.' + index + '.quantity')}
-                  onChange={(event) => updateRow(index, { quantity: event.target.value })} />
-                <FieldError field={'ingredients.' + index + '.quantity'}
-                  message={fieldErrors['ingredients.' + index + '.quantity']} />
-              </label>
+              <div className="wc-qty">
+                <label>Quantity
+                  <input type="text" inputMode="decimal" placeholder="e.g. 1 1/2"
+                    disabled={row.unit === TO_TASTE_UNIT || busy} value={row.quantity}
+                    {...fieldErrorProps(fieldErrors, 'ingredients.' + index + '.quantity')}
+                    onChange={(event) => updateRow(index, { quantity: event.target.value })} />
+                  <FieldError field={'ingredients.' + index + '.quantity'}
+                    message={fieldErrors['ingredients.' + index + '.quantity']} />
+                </label>
+                <div className="wc-qty-quick" role="group" aria-label={'Quick amounts for ingredient ' + (index + 1)}>
+                  {QUANTITY_QUICK.map(([shown, value]) => <button key={value} type="button"
+                    disabled={row.unit === TO_TASTE_UNIT || busy} aria-label={'Set amount to ' + value}
+                    onClick={() => updateRow(index, { quantity: value })}>{shown}</button>)}
+                </div>
+              </div>
               <label>Unit
                 <select value={row.unit} disabled={busy}
                   {...fieldErrorProps(fieldErrors, 'ingredients.' + index + '.unit')}
@@ -982,7 +1028,8 @@ if (currentStep === 'basics') return <div className="wc-author-fields">    {!sta
                     unit: event.target.value,
                     quantity: event.target.value === TO_TASTE_UNIT ? '' : row.quantity,
                   })}>
-                  {RECIPE_UNITS.map((unit) => <option key={unit.value} value={unit.value}>{unit.label}</option>)}
+                  <optgroup label="Common">{RECIPE_UNITS.filter((unit) => COMMON_UNITS.includes(unit.value)).map((unit) => <option key={unit.value} value={unit.value}>{unit.label}</option>)}</optgroup>
+                  <optgroup label="Other">{RECIPE_UNITS.filter((unit) => !COMMON_UNITS.includes(unit.value)).map((unit) => <option key={unit.value} value={unit.value}>{unit.label}</option>)}</optgroup>
                 </select>
                 <FieldError field={'ingredients.' + index + '.unit'}
                   message={fieldErrors['ingredients.' + index + '.unit']} />
@@ -1010,6 +1057,11 @@ if (currentStep === 'basics') return <div className="wc-author-fields">    {!sta
               </div>
             </details>
           </article>)}
+          <button type="button" className="wc-btn-secondary wc-add-row"
+            disabled={form.ingredients.length >= MAX_INGREDIENTS || busy}
+            onClick={() => change('ingredients', [...form.ingredients, blankIngredient()])}>
+            <Plus size={15} /> Add another ingredient
+          </button>
         </div>
         {selectedHeatUsageCount > 0 && <p className="wc-author-inline-note">
           {selectedHeatUsageCount} {selectedHeatUsageCount === 1 ? 'ingredient use' : 'ingredient uses'}
@@ -1032,7 +1084,7 @@ if (currentStep === 'instructions') {    const move = (from, to) => { const rows
  };
     return <div>
 <div className="wc-author-section-intro">
-<p>Blank instructions are ignored and saved steps are renumbered automatically.</p>
+<p>Write one step in each box. Blank boxes are ignored and steps are renumbered for you. Tip: press Ctrl+Enter to add the next step.</p>
 <button type="button" className="wc-btn-secondary" disabled={form.instructions.length >= MAX_INSTRUCTIONS || busy} onClick={() => change('instructions', [...form.instructions, ''])}>
 <Plus size={15} /> Add instruction</button>
 </div>
@@ -1042,8 +1094,9 @@ if (currentStep === 'instructions') {    const move = (from, to) => { const rows
 <label className="wc-author-instruction-field">
 <span className="wc-visually-hidden">Instruction {index + 1}
 </span>
-<textarea rows="3" value={text} maxLength={MAX_INSTRUCTION_LENGTH} disabled={busy} aria-label={`Instruction ${index + 1}`} {...fieldErrorProps(fieldErrors, `instructions.${index}`)} onChange={(e) => change('instructions', form.instructions.map((value, i) => i === index ? e.target.value : value))} />
+<textarea rows="3" value={text} maxLength={MAX_INSTRUCTION_LENGTH} disabled={busy} aria-label={`Instruction ${index + 1}`} {...fieldErrorProps(fieldErrors, `instructions.${index}`)} onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && form.instructions.length < MAX_INSTRUCTIONS) { e.preventDefault(); change('instructions', [...form.instructions.slice(0, index + 1), '', ...form.instructions.slice(index + 1)]); } }} onChange={(e) => change('instructions', form.instructions.map((value, i) => i === index ? e.target.value : value))} />
 <FieldError field={`instructions.${index}`} message={fieldErrors[`instructions.${index}`]} />
+<span className="wc-author-hint wc-author-count">{text.length}/{MAX_INSTRUCTION_LENGTH}</span>
 </label>        <div>
 <button type="button" aria-label="Move up" disabled={index === 0 || busy} onClick={() => move(index, index - 1)}>
 <ArrowUp size={14} />
@@ -1055,50 +1108,76 @@ if (currentStep === 'instructions') {    const move = (from, to) => { const rows
 <Trash2 size={14} />
 </button>
 </div>
-</div>)}    </div>;
-  }  return <div className="wc-author-fields wc-author-details">    <ServingTimePolicyEditor form={form} change={change} busy={busy} errors={fieldErrors}/>    <ServingTimePreview key={state.recipeId||'unsaved'} form={form} recipeId={state.recipeId} revision={state.updatedAt} busy={busy} onAuthorityLost={onAuthorityLost}/>    <label>Difficulty<select value={form.difficulty} {...fieldErrorProps(fieldErrors, 'difficulty')} onChange={(e) => change('difficulty', e.target.value)}>
-<option value="">Not set</option>{RECIPE_DIFFICULTIES.map((item) => <option key={item.value} value={item.value}>{item.label}
-</option>)}
-</select>
-</label>
-<FieldError field="difficulty" message={fieldErrors.difficulty} />    <div className="wc-author-grid">
-<label>Prep time (minutes)<input type="number" inputMode="numeric" min="1" max={MAX_PREP_TIME_MINUTES} step="1" value={form.prepTimeMinutes} {...fieldErrorProps(fieldErrors, 'prepTimeMinutes')} onChange={(e) => change('prepTimeMinutes', e.target.value)} />
-<FieldError field="prepTimeMinutes" message={fieldErrors.prepTimeMinutes} />
-</label>
-<fieldset className="wc-author-duration" aria-invalid={Boolean(fieldErrors.cookTimeMinutes)} aria-describedby={fieldErrors.cookTimeMinutes ? fieldErrorId('cookTimeMinutes') : undefined}>
-<legend>Cooking time</legend>
-<div>
-<label>Hours<input type="number" inputMode="numeric" min="0" max="24" step="1" value={form.cookTimeHours} {...fieldErrorProps(fieldErrors, 'cookTimeMinutes')} onChange={(e) => change('cookTimeHours', e.target.value)} />
-</label>
-<label>Minutes<input type="number" inputMode="numeric" min="0" max="59" step="1" value={form.cookTimeMinutePart} {...fieldErrorProps(fieldErrors, 'cookTimeMinutes')} onChange={(e) => change('cookTimeMinutePart', e.target.value)} />
-</label>
-</div>
-<FieldError field="cookTimeMinutes" message={fieldErrors.cookTimeMinutes} />
-</fieldset>
-<label>Servings<input type="number" inputMode="numeric" min="1" max={MAX_SERVINGS} step="1" value={form.servings} {...fieldErrorProps(fieldErrors, 'servings')} onChange={(e) => change('servings', e.target.value)} />
-<FieldError field="servings" message={fieldErrors.servings} />
-</label>
-</div>    <div className="wc-author-grid">
-<label>Region<select value={form.region} {...fieldErrorProps(fieldErrors, 'region')} onChange={(e) => change('region', e.target.value)}>
-<option value="">Not set</option>{RECIPE_REGIONS.map((item) => <option key={item.value} value={item.value}>{item.label}
-</option>)}
-</select>
-<FieldError field="region" message={fieldErrors.region} />
-</label>
-<label>Category<select value={form.category} {...fieldErrorProps(fieldErrors, 'category')} onChange={(e) => change('category', e.target.value)}>
-<option value="">Not set</option>{RECIPE_CATEGORIES.map((item) => <option key={item.value} value={item.value}>{item.label}
-</option>)}
-</select>
-<FieldError field="category" message={fieldErrors.category} />
-</label>
-</div>    <fieldset aria-invalid={Boolean(fieldErrors.dietaryTags)} aria-describedby={fieldErrors.dietaryTags ? fieldErrorId('dietaryTags') : undefined}>
-<legend>Dietary tags</legend>
-<div className="wc-author-tags">{RECIPE_DIETARY_TAGS.map((tag) => <label className="wc-author-check" key={tag.value}>
-<input type="checkbox" checked={form.dietaryTags.includes(tag.value)} onChange={(e) => change('dietaryTags', e.target.checked ? [...form.dietaryTags, tag.value] : form.dietaryTags.filter((value) => value !== tag.value))} /> {tag.label}
-</label>)}
-</div>
-</fieldset>
-<FieldError field="dietaryTags" message={fieldErrors.dietaryTags} />    <fieldset className="wc-author-nutrition">
+</div>)}
+<button type="button" className="wc-btn-secondary wc-add-row" disabled={form.instructions.length >= MAX_INSTRUCTIONS || busy} onClick={() => change('instructions', [...form.instructions, ''])}><Plus size={15} /> Add another step</button>    </div>;
+  }
+  const cookTotal = combineDuration(form.cookTimeHours, form.cookTimeMinutePart);
+  const setCook = (minutes) => { const parts = splitDuration(minutes); change('cookTimeHours', parts.hours); change('cookTimeMinutePart', parts.minutes); };
+  const bumpServings = (delta) => change('servings', String(Math.min(MAX_SERVINGS, Math.max(1, (Number.parseInt(form.servings, 10) || 0) + delta))));
+  const advancedHasError = Object.keys(fieldErrors).some((key) => /^(servingTimePolicy|cooking|nutrition)/.test(key));
+  return <div className="wc-author-fields wc-author-details wc-details-v2">
+    <section className="wc-quick" aria-label="Essentials">
+      <ChoiceChips label="Difficulty" field="difficulty" options={RECIPE_DIFFICULTIES} value={form.difficulty}
+        error={fieldErrors.difficulty} disabled={busy} onChange={(value) => change('difficulty', value)} />
+
+      <div className="wc-quick-grid">
+        <fieldset className="wc-choice" aria-invalid={Boolean(fieldErrors.prepTimeMinutes)} tabIndex={fieldErrors.prepTimeMinutes ? -1 : undefined}>
+          <legend>Prep time</legend>
+          <div className="wc-choice-row" role="group" aria-label="Prep time presets">
+            {PREP_PRESETS.map((minutes) => <button key={minutes} type="button" className="wc-chip" disabled={busy}
+              aria-pressed={Number(form.prepTimeMinutes) === minutes}
+              onClick={() => change('prepTimeMinutes', Number(form.prepTimeMinutes) === minutes ? '' : String(minutes))}>{presetLabel(minutes)}</button>)}
+          </div>
+          <label className="wc-inline-field">Prep time (minutes)<input type="number" inputMode="numeric" min="1" max={MAX_PREP_TIME_MINUTES} step="1" value={form.prepTimeMinutes} {...fieldErrorProps(fieldErrors, 'prepTimeMinutes')} onChange={(e) => change('prepTimeMinutes', e.target.value)} /></label>
+          <FieldError field="prepTimeMinutes" message={fieldErrors.prepTimeMinutes} />
+        </fieldset>
+
+        <fieldset className="wc-choice wc-author-duration" aria-invalid={Boolean(fieldErrors.cookTimeMinutes)} tabIndex={fieldErrors.cookTimeMinutes ? -1 : undefined} aria-describedby={fieldErrors.cookTimeMinutes ? fieldErrorId('cookTimeMinutes') : undefined}>
+          <legend>Cooking time</legend>
+          <div className="wc-choice-row" role="group" aria-label="Cooking time presets">
+            {COOK_PRESETS.map((minutes) => <button key={minutes} type="button" className="wc-chip" disabled={busy}
+              aria-pressed={cookTotal === minutes}
+              onClick={() => (cookTotal === minutes ? setCook('') : setCook(minutes))}>{presetLabel(minutes)}</button>)}
+          </div>
+          <div className="wc-inline-pair">
+            <label className="wc-inline-field">Hours<input type="number" inputMode="numeric" min="0" max="24" step="1" value={form.cookTimeHours} {...fieldErrorProps(fieldErrors, 'cookTimeMinutes')} onChange={(e) => change('cookTimeHours', e.target.value)} /></label>
+            <label className="wc-inline-field">Minutes<input type="number" inputMode="numeric" min="0" max="59" step="1" value={form.cookTimeMinutePart} {...fieldErrorProps(fieldErrors, 'cookTimeMinutes')} onChange={(e) => change('cookTimeMinutePart', e.target.value)} /></label>
+          </div>
+          <FieldError field="cookTimeMinutes" message={fieldErrors.cookTimeMinutes} />
+        </fieldset>
+
+        <fieldset className="wc-choice" aria-invalid={Boolean(fieldErrors.servings)} tabIndex={fieldErrors.servings ? -1 : undefined}>
+          <legend>Servings</legend>
+          <div className="wc-stepper-input">
+            <button type="button" aria-label="Fewer servings" disabled={busy || (Number.parseInt(form.servings, 10) || 0) <= 1} onClick={() => bumpServings(-1)}><Minus size={15} /></button>
+            <label className="wc-servings-field"><span className="wc-visually-hidden">Servings</span><input type="number" inputMode="numeric" min="1" max={MAX_SERVINGS} step="1" value={form.servings} {...fieldErrorProps(fieldErrors, 'servings')} onChange={(e) => change('servings', e.target.value)} /></label>
+            <button type="button" aria-label="More servings" disabled={busy || (Number.parseInt(form.servings, 10) || 0) >= MAX_SERVINGS} onClick={() => bumpServings(1)}><Plus size={15} /></button>
+          </div>
+          <FieldError field="servings" message={fieldErrors.servings} />
+        </fieldset>
+      </div>
+
+      <ChoiceChips label="Category" field="category" options={RECIPE_CATEGORIES} value={form.category}
+        error={fieldErrors.category} disabled={busy} onChange={(value) => change('category', value)} />
+      <ChoiceChips label="Region" field="region" options={RECIPE_REGIONS} value={form.region}
+        error={fieldErrors.region} disabled={busy} onChange={(value) => change('region', value)} />
+
+      <fieldset className="wc-choice" aria-invalid={Boolean(fieldErrors.dietaryTags)} aria-describedby={fieldErrors.dietaryTags ? fieldErrorId('dietaryTags') : undefined}>
+        <legend>Dietary tags <span className="wc-optional">(choose any that apply)</span></legend>
+        <div className="wc-choice-row wc-tag-chips">{RECIPE_DIETARY_TAGS.map((tag) => <label className="wc-chip-check" key={tag.value}>
+          <input type="checkbox" checked={form.dietaryTags.includes(tag.value)} disabled={busy} onChange={(e) => change('dietaryTags', e.target.checked ? [...form.dietaryTags, tag.value] : form.dietaryTags.filter((value) => value !== tag.value))} /><span>{tag.label}</span>
+        </label>)}</div>
+        <FieldError field="dietaryTags" message={fieldErrors.dietaryTags} />
+      </fieldset>
+    </section>
+
+    <section className="wc-advanced" aria-label="Optional advanced settings">
+      <h2>Optional extras</h2>
+      <AdvancedSection title="Serving time" status={form.servingTimePolicy ? 'Custom batch rule' : 'Automatic estimate'} open={advancedHasError || Boolean(form.servingTimePolicy)}>
+        <ServingTimePolicyEditor form={form} change={change} busy={busy} errors={fieldErrors}/>    <ServingTimePreview key={state.recipeId||'unsaved'} form={form} recipeId={state.recipeId} revision={state.updatedAt} busy={busy} onAuthorityLost={onAuthorityLost}/>
+      </AdvancedSection>
+      <AdvancedSection title="Nutrition per serving" status={form.nutrition ? 'Added' : 'Not added'} open={advancedHasError || form.nutrition !== null}>
+        <fieldset className="wc-author-nutrition">
 <legend>Authoritative nutrition</legend>      <label className="wc-author-check">
 <input type="checkbox" checked={form.nutrition !== null} disabled={busy} onChange={(event) => {        change('nutrition', event.target.checked ? blankNutrition() : null);
         if (event.target.checked) change('nutritionSource', { kind: 'manual', label: '', url: '' });
@@ -1107,5 +1186,8 @@ if (currentStep === 'instructions') {    const move = (from, to) => { const rows
 </label>)}
 </div>        <label>Source description<input value={form.nutritionSource.label} maxLength="500" {...fieldErrorProps(fieldErrors, 'nutritionSource.label')} onChange={(event) => change('nutritionSource', { ...form.nutritionSource, label: event.target.value })} />
 </label>        <FieldError field="nutritionSource.label" message={fieldErrors['nutritionSource.label']} />        <label>Source URL (optional)<input type="url" value={form.nutritionSource.url} {...fieldErrorProps(fieldErrors, 'nutritionSource.url')} onChange={(event) => change('nutritionSource', { ...form.nutritionSource, url: event.target.value })} />
-</label>        <FieldError field="nutritionSource.url" message={fieldErrors['nutritionSource.url']} />      </>}    </fieldset>  </div>;
+</label>        <FieldError field="nutritionSource.url" message={fieldErrors['nutritionSource.url']} />      </>}    </fieldset>
+      </AdvancedSection>
+    </section>
+  </div>;
 }

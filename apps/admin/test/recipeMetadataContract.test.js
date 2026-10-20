@@ -58,10 +58,11 @@ test('optional values remain valid and unknown values fail client-side validatio
 test('authoring and catalog use controlled optional selectors backed by shared options', () => {
   const authoring = readFileSync(path.join(root, 'src/recipeAuthoring/RecipeAuthoringSteps.jsx'), 'utf8');
   const catalog = readFileSync(path.join(root, 'src/RecipesTab.jsx'), 'utf8');
-  assert.match(authoring, /<label>Region<select[\s\S]*RECIPE_REGIONS\.map/);
-  assert.match(authoring, /<label>Category<select[\s\S]*RECIPE_CATEGORIES\.map/);
-  assert.match(authoring, /<option value="">Not set<\/option>/);
+  assert.match(authoring, /<ChoiceChips label="Region"[\s\S]*options=\{RECIPE_REGIONS\}/);
+  assert.match(authoring, /<ChoiceChips label="Category"[\s\S]*options=\{RECIPE_CATEGORIES\}/);
+  // Tapping the chosen option again clears it, so an unset value stays possible.
+  assert.match(authoring, /onChange\(value === option\.value \? '' : option\.value\)/);
   assert.doesNotMatch(authoring, /recipeCuisine|recipeCategory|suitableForDiet/);
   assert.match(catalog, /aria-label="Filter by region"[\s\S]*RECIPE_REGIONS\.map/);
-  assert.match(catalog, /aria-label="Filter by category"[\s\S]*RECIPE_CATEGORIES\.map/);
+  assert.match(catalog, /aria-label="Recipe category"[\s\S]*RECIPE_CATEGORIES\.map/);
 });

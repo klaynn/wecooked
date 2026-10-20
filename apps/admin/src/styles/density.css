@@ -1,0 +1,255 @@
+/* Admin density scale. ONE set of sizes for every signed-in screen (shell, Overview, all management pages).
+   Loaded last so it wins over the ported teammate styles, whose sizes are intentionally NOT used.
+   To resize the whole app, change the variables below. */
+.wc-admin.wc-staff-authenticated {
+  --sz-radius-card: 12px;   /* cards, panels, tables, dialogs use 16px */
+  --sz-radius-ctl: 8px;     /* buttons, inputs, selects */
+  --sz-ctl-h: 34px;         /* standard control height */
+  --sz-ctl-h-sm: 30px;      /* secondary / pager controls */
+  --sz-pad-card: 14px 16px;
+  --sz-gap: 12px;
+  --sz-title: 22px;         /* page title (h1) */
+  --sz-section: 16px;       /* card / section title (h2) */
+  --sz-stat: 26px;          /* big numbers */
+  --sz-body: 13px;
+  --sz-small: 12px;
+  --sz-label: 10px;         /* eyebrows and table headers */
+}
+
+/* ---------- Shell ---------- */
+.wc-admin .wc-staff-sidebar { width: 224px; flex-basis: 224px; padding: 16px 10px 10px; }
+.wc-admin .wc-staff-sidebar .wc-brand { gap: 9px; padding: 0 6px 12px; margin-bottom: 12px; }
+.wc-admin .wc-staff-sidebar .wc-brand-badge { width: 34px; height: 34px; flex-basis: 34px; }
+.wc-admin .wc-staff-sidebar .wc-brand-image { width: 22px; height: 22px; }
+.wc-admin .wc-staff-sidebar .wc-brand-name { font-size: 18px; }
+.wc-admin .wc-staff-sidebar .wc-brand-subtitle { font-size: 9px; }
+.wc-admin .wc-staff-sidebar .wc-nav { gap: 12px; }
+.wc-admin .wc-nav-section-label { margin: 0 10px 4px; font-size: var(--sz-label); }
+.wc-admin .wc-staff-sidebar .wc-nav-item { min-height: var(--sz-ctl-h); gap: 9px; padding: 6px 10px; border-radius: var(--sz-radius-ctl); font-size: var(--sz-body); }
+.wc-admin .wc-nav-badge { min-width: 22px; height: 18px; padding: 0 6px; font-size: 10px; }
+.wc-admin .wc-profile-btn, .wc-admin .wc-staff-identity { padding: 7px 8px; border-radius: 10px; }
+.wc-admin .wc-profile-avatar { width: 30px; height: 30px; flex-basis: 30px; }
+.wc-admin .wc-shell-header { height: 52px; padding: 0 20px; gap: 12px; }
+.wc-admin .wc-breadcrumb { font-size: var(--sz-small); }
+.wc-admin .wc-shell-header .wc-shell-search { flex-basis: 340px; max-width: 340px; height: var(--sz-ctl-h); padding: 0 12px; font-size: var(--sz-small); }
+.wc-admin .wc-date-chip { height: 32px; padding: 0 12px; font-size: var(--sz-small); }
+.wc-admin .wc-shell-header .wc-notifications-trigger { width: 32px; height: 32px; }
+.wc-admin .wc-shell-header .wc-theme-control button { width: 26px; height: 26px; min-width: 26px; padding: 4px; }
+.wc-admin .wc-staff-main { padding: 18px clamp(16px, 2vw, 28px) 32px; }
+.wc-admin .wc-shell-search-popover, .wc-admin .wc-shell-notifications { top: 56px; }
+.wc-admin .wc-shell-search-popover { left: 290px; }
+.wc-admin .wc-shell-notifications { right: 150px; }
+
+/* ---------- Page headings (every management page) ---------- */
+.wc-admin.wc-staff-authenticated .wc-management-page { max-width: 1320px; }
+.wc-admin.wc-staff-authenticated .wc-management-page :is(h1, .wc-substitutions-title),
+.wc-admin.wc-staff-authenticated .wc-page-heading h1,
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-page-heading h1,
+.wc-admin.wc-staff-authenticated .wc-audit-header h1,
+.wc-admin .wc-ingredients-page .wc-ing-heading h1, .wc-admin .wc-substitutions-title h1 { font: 600 var(--sz-title)/1.2 var(--font-ui); letter-spacing: -.01em; }
+.wc-admin.wc-staff-authenticated .wc-page-heading .wc-page-eyebrow, .wc-admin .wc-audit-eyebrow,
+.wc-admin .wc-ingredients-page .wc-ing-heading .wc-page-eyebrow, .wc-admin.wc-staff-authenticated .wc-management-page .wc-page-heading .wc-page-eyebrow { margin: 0 0 4px; font-size: var(--sz-label); letter-spacing: .14em; }
+.wc-admin.wc-staff-authenticated .wc-page-heading p:not(.wc-page-eyebrow), .wc-admin .wc-substitutions-title p,
+.wc-admin .wc-audit-header p:last-child, .wc-admin .wc-ingredients-page .wc-ing-heading p:last-child,
+.wc-admin .wc-management-page :is(.wc-page-heading, .wc-topbar) > div > p:not(.wc-page-eyebrow), .wc-admin .wc-topbar-sub { margin: 4px 0 0; font-size: var(--sz-body); line-height: 1.5; }
+.wc-admin .wc-management-page > :is(.wc-page-heading, .wc-topbar), .wc-admin .wc-audit-header { margin-bottom: 14px; }
+
+/* ---------- Controls ---------- */
+.wc-admin.wc-staff-authenticated .wc-management-page :is(input:not([type="checkbox"], [type="radio"]), select),
+.wc-admin .wc-audit-filter-grid :is(input, select) { min-height: var(--sz-ctl-h); border-radius: var(--sz-radius-ctl); font-size: var(--sz-body); }
+.wc-admin .wc-management-page .wc-topbar-actions > :is(input, select),
+.wc-admin .wc-management-page :is(.wc-rcp-select, .wc-ing-select, .wc-sub-select, .wc-usr-select) { height: var(--sz-ctl-h); border-radius: var(--sz-radius-ctl); }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-search,
+.wc-admin .wc-management-page .wc-ipick-input, .wc-admin .wc-management-page .wc-ipick-selected,
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-catalog-filter-row .wc-search { height: var(--sz-ctl-h); border-radius: var(--sz-radius-ctl); }
+.wc-admin .wc-management-page .wc-search { width: 280px; flex-basis: 280px; }
+.wc-admin .wc-management-page :is(.wc-btn-primary, .wc-staff-button:not(.secondary, .danger)), .wc-admin .wc-modal .wc-btn-primary { min-height: var(--sz-ctl-h); padding: 0 14px; border-radius: var(--sz-radius-ctl); font-size: var(--sz-body); }
+.wc-admin .wc-management-page :is(.wc-btn-secondary, .wc-staff-button.secondary), .wc-admin .wc-modal .wc-btn-secondary { min-height: var(--sz-ctl-h-sm); padding: 0 12px; border-radius: var(--sz-radius-ctl); font-size: var(--sz-body); }
+.wc-admin .wc-management-page .wc-icon-btn { width: var(--sz-ctl-h-sm); height: var(--sz-ctl-h-sm); border-radius: var(--sz-radius-ctl); }
+.wc-admin .wc-audit-filter-actions :is(button) { min-height: var(--sz-ctl-h); border-radius: var(--sz-radius-ctl); }
+.wc-admin .wc-view-tabs { padding: 3px; }
+.wc-admin .wc-view-tabs .wc-btn-secondary { min-height: 28px; }
+
+/* ---------- Cards, tables, empty states, dialogs ---------- */
+.wc-admin .wc-management-page :is(.wc-catalog-controls, .wc-ing-controls, .wc-substitutions-controls, .wc-audit-filters),
+.wc-admin .wc-audit-filters { padding: 12px 14px; margin-bottom: var(--sz-gap); border-radius: var(--sz-radius-card); }
+.wc-admin .wc-catalog-filters { margin-top: 10px; padding-top: 10px; }
+.wc-admin .wc-management-page .wc-table-wrap, .wc-admin .wc-audit .wc-table-wrap, .wc-admin .wc-audit-results,
+.wc-admin.wc-staff-authenticated .wc-audit-results { border-radius: var(--sz-radius-card); }
+.wc-admin .wc-management-page .wc-table th, .wc-admin .wc-audit .wc-table th { padding: 9px 12px; font-size: var(--sz-label); letter-spacing: .1em; }
+.wc-admin .wc-management-page .wc-table td, .wc-admin .wc-audit .wc-table td { padding: 9px 12px; font-size: var(--sz-body); }
+.wc-admin .wc-management-page :is(.wc-pill, .wc-tag) { padding: 2px 9px; font-size: 11px; }
+.wc-admin .wc-management-pagination { margin-bottom: 10px; }
+.wc-admin .wc-management-pagination button { min-height: var(--sz-ctl-h-sm); padding: 0 12px; }
+.wc-admin .wc-management-page :is(.wc-empty, .wc-staff-empty, .wc-audit-state) { padding: 28px 16px; border-radius: var(--sz-radius-card); }
+.wc-admin .wc-modal { border-radius: 16px; }
+
+/* ---------- Overview ---------- */
+.wc-admin .wc-ov { gap: var(--sz-gap); }
+.wc-admin .wc-ov-btn { height: 32px; padding: 0 12px; border-radius: var(--sz-radius-ctl); font-size: var(--sz-small); }
+.wc-admin .wc-ov-stats { gap: 10px; }
+.wc-admin .wc-ov-stat { padding: 12px 14px; border-radius: var(--sz-radius-card); }
+.wc-admin .wc-ov-stat strong { font-size: var(--sz-stat); }
+.wc-admin .wc-ov-card { padding: var(--sz-pad-card); border-radius: var(--sz-radius-card); }
+.wc-admin .wc-ov-card-head { margin-bottom: 10px; }
+.wc-admin .wc-ov-card-head h2 { font-size: var(--sz-section); }
+.wc-admin .wc-ov-row { gap: var(--sz-gap); }
+.wc-admin .wc-ov-analytics { padding: 14px 16px 16px; }
+.wc-admin .wc-ov-analytics-body { grid-template-columns: minmax(0, 1fr) 240px; gap: 18px; margin-top: 4px; }
+.wc-admin .wc-ov-bignum { margin: 12px 0 4px; }
+.wc-admin .wc-ov-bignum strong { font-size: 36px; }
+.wc-admin .wc-ov-rail { gap: 8px; }
+.wc-admin .wc-ov-rail-card { padding: 10px 12px; border-radius: 10px; }
+.wc-admin .wc-ov-rail-card > strong { font-size: var(--sz-stat); }
+.wc-admin .wc-ov-segment button { height: 28px; padding: 0 12px; font-size: var(--sz-small); }
+.wc-admin .wc-ov-series-tabs button { padding: 6px 0 9px; font-size: var(--sz-body); }
+
+/* ---------- Recipes ---------- */
+.wc-admin .wc-rcp2 { gap: var(--sz-gap); }
+.wc-admin .wc-rcp2-head { padding: 12px 16px; border-radius: var(--sz-radius-card); }
+.wc-admin.wc-staff-authenticated .wc-rcp2 .wc-rcp2-head h1 { font-size: var(--sz-title); }
+.wc-admin .wc-rcp2-head-copy > p:not(.wc-rcp2-eyebrow) { font-size: var(--sz-body); }
+.wc-admin .wc-rcp2-stats { border-radius: 10px; padding: 3px; }
+.wc-admin .wc-rcp2-stats button { min-width: 60px; padding: 6px 10px; border-radius: 8px; }
+.wc-admin .wc-rcp2-stats strong { font-size: 18px; }
+.wc-admin .wc-rcp2-chips button { height: 30px; padding: 0 12px; font-size: var(--sz-small); }
+.wc-admin .wc-rcp2-filters :is(.wc-rcp-select, .wc-rcp-num, .wc-ipick-input), .wc-admin .wc-rcp2-filters .wc-search { border-radius: var(--sz-radius-ctl); }
+.wc-admin .wc-rcp2-card { padding: 8px 12px; border-radius: 10px; grid-template-columns: 26px 40px minmax(0, 1fr) auto; gap: 10px; }
+.wc-admin .wc-rcp2-thumb { width: 40px; height: 40px; }
+.wc-admin .wc-rcp2-title strong { font-size: 14px; }
+.wc-admin .wc-rcp2-desc, .wc-admin .wc-rcp2-meta { font-size: var(--sz-small); }
+.wc-admin .wc-rcp2-preview { border-radius: var(--sz-radius-card); top: 68px; }
+.wc-admin .wc-rcp2-photo { height: 130px; }
+.wc-admin .wc-rcp2-preview-body { padding: 12px 14px 14px; }
+.wc-admin.wc-staff-authenticated .wc-rcp2 .wc-rcp2-preview h2 { font-size: 18px; }
+.wc-admin .wc-rcp2-facts > div { padding: 8px 6px; }
+.wc-admin .wc-rcp2-facts dd { font-size: 15px; }
+
+/* ---------- Table + filter fit ---------- */
+.wc-admin .wc-management-page .wc-table { width: 100%; }
+.wc-admin .wc-management-page .wc-rcp2-filters .wc-rcp-select { max-width: 152px; }
+
+/* ---------- Beat older page rules and utility heights ---------- */
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-icon-btn,
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-row-actions .wc-icon-btn { width: var(--sz-ctl-h-sm); height: var(--sz-ctl-h-sm); min-width: 0; border-radius: var(--sz-radius-ctl); }
+.wc-admin.wc-staff-authenticated :is(.wc-management-page, .wc-modal) .wc-btn-primary { height: var(--sz-ctl-h); }
+.wc-admin.wc-staff-authenticated :is(.wc-management-page, .wc-modal) .wc-btn-secondary { height: var(--sz-ctl-h-sm); }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-row-actions { gap: 6px; }
+.wc-admin .wc-management-page .wc-table th { text-align: left; }
+
+/* ---------- Users / Ingredients / Substitutions (ported layouts, density scale applied) ---------- */
+.wc-admin .wc-usr2, .wc-admin .wc-ing2, .wc-admin .wc-swp { gap: var(--sz-gap); }
+.wc-admin .wc-usr2-head, .wc-admin .wc-ing2-head { padding: 12px 16px; border-radius: var(--sz-radius-card); }
+.wc-admin.wc-staff-authenticated .wc-usr2 .wc-usr2-head h1, .wc-admin.wc-staff-authenticated .wc-ing2 .wc-ing2-head h1 { font-size: var(--sz-title); }
+.wc-admin .wc-usr2-head-copy > p:not(.wc-usr2-eyebrow), .wc-admin .wc-ing2-head-copy > p:not(.wc-ing2-eyebrow) { margin-top: 4px; font-size: var(--sz-body); }
+.wc-admin .wc-usr2-eyebrow, .wc-admin .wc-ing2-eyebrow, .wc-admin .wc-swp-eyebrow { font-size: var(--sz-label); }
+.wc-admin .wc-usr2-stats, .wc-admin .wc-ing2-stats { border-radius: var(--sz-radius-card); }
+.wc-admin .wc-usr2-stats > div, .wc-admin .wc-ing2-stats > div { padding: 10px 16px; gap: 8px; }
+.wc-admin .wc-usr2-stats dd, .wc-admin .wc-ing2-stats dd { font-size: var(--sz-stat); }
+.wc-admin .wc-usr2-stats dt, .wc-admin .wc-ing2-stats dt { font-size: var(--sz-small); }
+.wc-admin .wc-usr2-tabs, .wc-admin .wc-ing2-tabs { padding: 3px; }
+.wc-admin .wc-usr2-tabs button, .wc-admin .wc-ing2-tabs button { height: 28px; padding: 0 12px; font-size: var(--sz-small); }
+.wc-admin .wc-management-page .wc-usr2-toolbar .wc-usr-select, .wc-admin .wc-management-page .wc-ing2-toolbar .wc-ing-select { height: var(--sz-ctl-h); padding-inline: 12px; border-radius: var(--sz-radius-ctl); }
+.wc-admin.wc-staff-authenticated .wc-management-page :is(.wc-usr2-toolbar, .wc-ing2-toolbar, .wc-swp-toolbar) .wc-search { border-radius: var(--sz-radius-ctl); }
+.wc-admin .wc-usr2-layout, .wc-admin .wc-swp-layout { gap: var(--sz-gap); }
+.wc-admin .wc-usr2-list, .wc-admin .wc-swp-list { gap: 8px; }
+.wc-admin .wc-usr2-row { grid-template-columns: 26px 38px minmax(0, 1fr) auto auto; gap: 12px; padding: 8px 14px; border-radius: 10px; }
+.wc-admin .wc-usr2-avatar { width: 38px; height: 38px; font-size: 13px; }
+.wc-admin .wc-usr2-avatar.big { width: 56px; height: 56px; font-size: 18px; }
+.wc-admin .wc-usr2-name strong { font-size: 14px; }
+.wc-admin .wc-usr2-email, .wc-admin .wc-usr2-joined b, .wc-admin .wc-usr2-status { font-size: var(--sz-small); }
+.wc-admin .wc-usr2-panel, .wc-admin .wc-swp-panel { border-radius: var(--sz-radius-card); top: 68px; }
+.wc-admin .wc-usr2-panel-top { padding: 16px 16px 12px; }
+.wc-admin.wc-staff-authenticated .wc-usr2 .wc-usr2-panel h2 { margin-top: 6px; font-size: var(--sz-section); }
+.wc-admin .wc-usr2-panel-body { gap: 10px; padding: 12px 16px 16px; }
+.wc-admin .wc-usr2-facts { border-radius: 10px; }
+.wc-admin .wc-usr2-facts > div { padding: 8px 12px; }
+.wc-admin .wc-usr2-toggle { padding: 10px 12px; border-radius: 10px; }
+.wc-admin .wc-usr2-toggle button { width: 42px; height: 24px; flex-basis: 42px; }
+.wc-admin .wc-usr2-toggle button i { width: 18px; height: 18px; }
+.wc-admin .wc-usr2-confirm, .wc-admin .wc-usr2-alert, .wc-admin .wc-usr2-rules { border-radius: 10px; padding: 10px 12px; }
+
+.wc-admin .wc-ing2-layout { grid-template-columns: 200px minmax(0, 1fr); gap: var(--sz-gap); }
+.wc-admin .wc-ing2-side { top: 68px; gap: 10px; }
+.wc-admin .wc-ing2-panel { padding: 10px 8px 8px; border-radius: var(--sz-radius-card); }
+.wc-admin .wc-ing2-shelf { padding: 5px 8px; border-radius: 8px; font-size: var(--sz-body); }
+.wc-admin .wc-ing2-allergens button { padding: 3px 9px; font-size: var(--sz-small); }
+.wc-admin .wc-ing2-main { gap: var(--sz-gap); }
+.wc-admin.wc-staff-authenticated .wc-ing2 .wc-ing2-group h2 { margin-bottom: 8px; font-size: var(--sz-section); }
+.wc-admin .wc-ing2-grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+.wc-admin .wc-ing2-card { gap: 8px; padding: 10px 12px; border-radius: 10px; }
+.wc-admin .wc-ing2-avatar { width: 32px; height: 32px; flex-basis: 32px; border-radius: 9px; font-size: 14px; }
+.wc-admin .wc-ing2-name strong { font-size: var(--sz-body); }
+.wc-admin .wc-ing2-name em { font-size: var(--sz-small); }
+.wc-admin .wc-ing2-tags { min-height: 0; gap: 4px; }
+.wc-admin .wc-ing2-tags span { padding: 2px 8px; font-size: 11px; }
+
+.wc-admin.wc-staff-authenticated .wc-swp .wc-swp-head h1 { margin-top: 4px; font: 600 var(--sz-title)/1.2 var(--font-ui); letter-spacing: -.01em; }
+.wc-admin .wc-swp-head-copy > p:not(.wc-swp-eyebrow) { margin-top: 4px; font-size: var(--sz-body); }
+.wc-admin .wc-swp-new { height: var(--sz-ctl-h); padding: 0 14px; border-radius: var(--sz-radius-ctl); font-size: var(--sz-body); }
+.wc-admin .wc-swp-readonly { padding: 6px 12px; font-size: var(--sz-small); }
+.wc-admin .wc-swp-cards { gap: 10px; }
+.wc-admin .wc-swp-card { padding: 10px 14px; gap: 10px; border-radius: var(--sz-radius-card); }
+.wc-admin .wc-swp-card-icon { width: 32px; height: 32px; flex-basis: 32px; border-radius: 9px; }
+.wc-admin .wc-swp-card-copy strong { font-size: var(--sz-body); }
+.wc-admin .wc-swp-card-copy small { font-size: 11px; }
+.wc-admin .wc-swp-card b { font-size: var(--sz-stat); }
+.wc-admin .wc-swp-diets button { height: 30px; padding: 0 12px; font-size: var(--sz-small); }
+.wc-admin .wc-swp-sort { padding: 3px 3px 3px 12px; }
+.wc-admin .wc-swp-sort button { height: 26px; padding: 0 12px; }
+.wc-admin .wc-swp-main { gap: 10px; }
+.wc-admin .wc-swp-row { gap: 12px; padding: 10px 14px; border-radius: 10px; }
+.wc-admin .wc-swp-line b, .wc-admin .wc-swp-line em { font: 600 15px/1.2 var(--font-ui); }
+.wc-admin .wc-swp-line i { width: 24px; }
+.wc-admin .wc-swp-chip { padding: 4px 10px; font-size: 11px; }
+.wc-admin .wc-swp-coverage { padding: 12px 16px; gap: 14px; border-radius: var(--sz-radius-card); }
+.wc-admin .wc-swp-ring { width: 44px; height: 44px; flex-basis: 44px; }
+.wc-admin.wc-staff-authenticated .wc-swp .wc-swp-coverage h2 { font: 600 var(--sz-section)/1.2 var(--font-ui); }
+.wc-admin .wc-swp-panel { padding: 14px 16px; gap: 10px; }
+.wc-admin .wc-swp-pill { padding: 8px 8px; border-radius: 10px; }
+.wc-admin .wc-swp-pill strong { font: 600 16px/1.2 var(--font-ui); }
+.wc-admin .wc-swp-lede { font-size: var(--sz-body); line-height: 1.5; }
+.wc-admin.wc-staff-authenticated .wc-swp .wc-swp-panel h3 { font-size: 14px; }
+.wc-admin .wc-swp-fix { padding: 10px 12px; border-radius: 10px; }
+
+/* ---------- Staff management (ported layout, density scale applied) ---------- */
+.wc-admin .wc-stf2 { gap: var(--sz-gap); }
+.wc-admin .wc-stf2-head { padding: 12px 16px; border-radius: var(--sz-radius-card); gap: 10px 20px; }
+.wc-admin.wc-staff-authenticated .wc-stf2 .wc-stf2-head h1 { font-size: var(--sz-title); }
+.wc-admin .wc-stf2-head-copy > p:not(.wc-stf2-eyebrow) { margin-top: 4px; font-size: var(--sz-body); }
+.wc-admin .wc-stf2-eyebrow { font-size: var(--sz-label); }
+.wc-admin .wc-stf2 .wc-staff-button { min-height: var(--sz-ctl-h); padding: 0 14px; border-radius: var(--sz-radius-ctl); font-size: var(--sz-body); }
+.wc-admin .wc-stf2-cards { gap: 10px; }
+.wc-admin .wc-stf2-card { padding: 10px 14px; gap: 10px; border-radius: var(--sz-radius-card); }
+.wc-admin .wc-stf2-card-icon { width: 32px; height: 32px; flex-basis: 32px; border-radius: 9px; }
+.wc-admin .wc-stf2-card-copy strong { font-size: var(--sz-body); }
+.wc-admin .wc-stf2-card-copy small { font-size: 11px; }
+.wc-admin .wc-stf2-card b { font-size: var(--sz-stat); }
+.wc-admin .wc-stf2-notice { padding: 8px 14px; border-radius: 10px; font-size: var(--sz-body); }
+.wc-admin .wc-stf2-layout { gap: var(--sz-gap); }
+.wc-admin .wc-stf2-main { gap: 10px; }
+.wc-admin .wc-stf2-list { gap: 8px; }
+.wc-admin .wc-stf2-row { grid-template-columns: 38px minmax(0, 1fr) auto auto 16px; gap: 12px; padding: 8px 14px; border-radius: 10px; }
+.wc-admin .wc-stf2-avatar { width: 38px; height: 38px; font-size: 13px; }
+.wc-admin .wc-stf2-avatar.big { width: 44px; height: 44px; font-size: 15px; }
+.wc-admin .wc-stf2-name strong { font-size: 14px; }
+.wc-admin .wc-stf2-email, .wc-admin .wc-stf2-applied b { font-size: var(--sz-small); }
+.wc-admin .wc-stf2-chip { padding: 3px 10px; font-size: 11px; }
+.wc-admin .wc-stf2-how { padding: 12px 16px; border-radius: var(--sz-radius-card); }
+.wc-admin.wc-staff-authenticated .wc-stf2 .wc-stf2-how h2 { margin-bottom: 8px; font-size: var(--sz-label); }
+.wc-admin .wc-stf2-how li { font-size: var(--sz-small); }
+.wc-admin .wc-stf2-panel { top: 68px; gap: 10px; padding: 14px 16px; border-radius: var(--sz-radius-card); }
+.wc-admin.wc-staff-authenticated .wc-stf2 .wc-stf2-panel h2 { font-size: var(--sz-section); }
+.wc-admin .wc-stf2-checks { padding: 10px 12px; border-radius: 10px; }
+.wc-admin .wc-stf2-checks li { padding: 7px 0; font-size: var(--sz-body); }
+.wc-admin .wc-stf2-tick { width: 22px; height: 22px; }
+.wc-admin .wc-stf2-warning, .wc-admin .wc-stf2-reason { padding: 10px 12px; border-radius: 10px; font-size: var(--sz-small); }
+.wc-admin .wc-stf2-facts { border-radius: 10px; }
+.wc-admin .wc-stf2-facts > div { padding: 8px 12px; }
+
+/* ---------- Audit logs (existing cursor-paged viewer, same scale) ---------- */
+.wc-admin .wc-audit { display: grid; gap: var(--sz-gap); }
+.wc-admin .wc-audit-filters { padding: 12px 14px; }
+.wc-admin .wc-audit-filter-grid { gap: 8px; }
+.wc-admin .wc-audit-results { border-radius: var(--sz-radius-card); }
+.wc-admin .wc-management-page .wc-audit-header .wc-audit-eyebrow, .wc-admin.wc-staff-authenticated .wc-audit-header .wc-audit-eyebrow { margin: 0 0 4px; color: var(--ov-gold-ink); font-size: var(--sz-label); font-weight: 700; letter-spacing: .14em; }

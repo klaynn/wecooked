@@ -114,7 +114,7 @@ test('Admin navigation exposes Audit Logs while Moderator navigation excludes it
     tab: 'audit-logs',
     setTab: noop,
   }));
-  assert.match(adminMarkup, /Audit Logs/);
+  assert.match(adminMarkup, /Audit logs/);
   assert.match(adminMarkup, /aria-current="page"/);
 
   const moderatorMarkup = renderToStaticMarkup(React.createElement(ModeratorWorkspace, {
@@ -125,7 +125,7 @@ test('Admin navigation exposes Audit Logs while Moderator navigation excludes it
     onSignOut: noop,
     onAuthorityLost: noop,
   }));
-  assert.doesNotMatch(moderatorMarkup, /Audit Logs/);
+  assert.doesNotMatch(moderatorMarkup, /Audit logs/i);
 });
 
 test('audit API uses the shared authenticated client and only approved query keys', async () => {

@@ -190,6 +190,18 @@ function button(root, label) {
   );
 }
 
+const catalogRequests = (requests) => requests.filter(({ url }) => new URL(url).searchParams.get('limit') === '20');
+
+function chip(root, groupLabel, label) {
+  const group = findOne(root, (node) => node.getAttribute?.('aria-label') === groupLabel, groupLabel);
+  return findOne(group, (node) => node.tagName === 'BUTTON' && node.textContent.replace(/[\d—]+$/u, '').trim() === label, label + ' chip');
+}
+
+function shelf(root, label) {
+  return findOne(root, (node) => node.tagName === 'BUTTON' && node.getAttribute?.('class') === 'wc-ing2-shelf'
+    && node.textContent.replace(/[\d—]+$/u, '').trim() === label, label + ' category');
+}
+
 async function changeMany(changes) {
   await act(async () => {
     for (const [node, value] of changes) {
@@ -277,36 +289,37 @@ test('mounted allergen filter preserves canonical options, composition, paginati
 
   const mounted = await mount(createElement(IngredientsTab, { canWrite: true }));
   try {
-    const allergen = control(mounted.container, 'Filter by allergen');
-    assert.equal(allergen.value, '', 'All allergens must be selected by default');
+    const allergenGroup = control(mounted.container, 'Filter by allergen');
+    const allergenChips = findAll(allergenGroup, (node) => node.tagName === 'BUTTON');
     assert.deepEqual(
-      allergen.options.map((option) => ({ value: option.value, label: option.textContent })),
-      [{ value: '', label: 'All allergens' }, ...INGREDIENT_ALLERGEN_TAGS],
+      allergenChips.map((node) => node.textContent.replace(/[\d—]+$/u, '').trim()),
+      INGREDIENT_ALLERGEN_TAGS.map((tag) => tag.label),
       'filter options must exactly reuse the canonical Admin contract',
     );
+    assert.ok(allergenChips.every((node) => node.getAttribute('aria-pressed') === 'false'), 'no allergen selected by default');
 
     await settleDebouncedRequest();
-    assert.equal(requests.length, 1);
-    assert.equal(queryOf(requests[0]).has('allergen'), false);
+    assert.equal(catalogRequests(requests).length, 1);
+    assert.equal(queryOf(catalogRequests(requests)[0]).has('allergen'), false);
 
     await click(button(mounted.container, 'Next'));
     await settleDebouncedRequest();
-    assert.equal(queryOf(requests.at(-1)).get('page'), '2');
+    assert.equal(queryOf(catalogRequests(requests).at(-1)).get('page'), '2');
 
     const search = findOne(
       mounted.container,
-      (node) => node.tagName === 'INPUT' && node.getAttribute('placeholder') === 'Search name or alias…',
+      (node) => node.tagName === 'INPUT' && node.getAttribute('placeholder')?.startsWith('Search a name or local alias'),
       'Ingredient search input',
     );
-    await changeMany([
-      [search, '  butter  '],
-      [control(mounted.container, 'Filter by category'), 'dairy'],
-      [control(mounted.container, 'Filter by status'), 'inactive'],
-      [allergen, 'milk'],
-    ]);
+    await act(async () => {
+      reactProps(search).onChange({ target: { value: '  butter  ' } });
+      reactProps(shelf(mounted.container, 'Dairy')).onClick({ currentTarget: null });
+      reactProps(chip(mounted.container, 'Ingredient status', 'Archived')).onClick({ currentTarget: null });
+      reactProps(chip(mounted.container, 'Filter by allergen', 'Milk')).onClick({ currentTarget: null });
+    });
     await settleDebouncedRequest();
 
-    const milkQuery = queryOf(requests.at(-1));
+    const milkQuery = queryOf(catalogRequests(requests).at(-1));
     assert.equal(milkQuery.get('allergen'), 'milk');
     assert.equal(milkQuery.get('search'), 'butter');
     assert.equal(milkQuery.get('category'), 'dairy');
@@ -322,22 +335,22 @@ test('mounted allergen filter preserves canonical options, composition, paginati
     );
     assert.ok(button(mounted.container, 'Clear filters'), 'the no-match state must offer recovery');
 
-    await changeMany([[allergen, 'treeNut']]);
+    await click(chip(mounted.container, 'Filter by allergen', 'Tree nut'));
     await settleDebouncedRequest();
-    const treeNutQuery = queryOf(requests.at(-1));
+    const treeNutQuery = queryOf(catalogRequests(requests).at(-1));
     assert.equal(treeNutQuery.get('allergen'), 'treeNut');
     assert.equal(treeNutQuery.get('search'), 'butter');
     assert.equal(treeNutQuery.get('category'), 'dairy');
     assert.equal(treeNutQuery.get('status'), 'inactive');
     assert.equal(
-      reactProps(allergen).value,
-      'treeNut',
+      chip(mounted.container, 'Filter by allergen', 'Tree nut').getAttribute('aria-pressed'),
+      'true',
       'treeNut must remain selected before paging',
     );
 
     await click(button(mounted.container, 'Next'));
     await settleDebouncedRequest();
-    const laterPageQuery = queryOf(requests.at(-1));
+    const laterPageQuery = queryOf(catalogRequests(requests).at(-1));
     assert.equal(laterPageQuery.get('allergen'), 'treeNut');
     assert.equal(laterPageQuery.get('page'), '2', 'allergen must be selected on a later page');
     assert.equal(laterPageQuery.get('search'), 'butter');
@@ -346,9 +359,9 @@ test('mounted allergen filter preserves canonical options, composition, paginati
     assert.equal(laterPageQuery.get('sort'), 'nameAsc');
     assert.equal(laterPageQuery.get('limit'), '20');
 
-    await changeMany([[allergen, '']]);
+    await click(chip(mounted.container, 'Filter by allergen', 'Tree nut'));
     await settleDebouncedRequest();
-    const clearedQuery = queryOf(requests.at(-1));
+    const clearedQuery = queryOf(catalogRequests(requests).at(-1));
     assert.equal(clearedQuery.has('allergen'), false, 'All allergens must omit the query key');
     assert.equal(clearedQuery.get('search'), 'butter');
     assert.equal(clearedQuery.get('category'), 'dairy');
@@ -359,7 +372,7 @@ test('mounted allergen filter preserves canonical options, composition, paginati
 
     await click(button(mounted.container, 'Clear filters'));
     await settleDebouncedRequest();
-    const resetQuery = queryOf(requests.at(-1));
+    const resetQuery = queryOf(catalogRequests(requests).at(-1));
     assert.equal(resetQuery.has('search'), false);
     assert.equal(resetQuery.has('category'), false);
     assert.equal(resetQuery.has('allergen'), false);
@@ -372,11 +385,11 @@ test('mounted allergen filter preserves canonical options, composition, paginati
     );
     assert.match(mounted.container.textContent, /Milk/u, 'reset returns to the unfiltered server list');
 
-    assert.ok(requests.length >= 5);
+    assert.ok(catalogRequests(requests).length >= 5);
     assert.ok(
       requests.every(({ url, options }) => (
         (options.method || 'GET') === 'GET'
-        && new URL(url).pathname.endsWith('/ingredients')
+        && /\/(ingredients|substitutions)$/u.test(new URL(url).pathname)
       )),
       'filter interactions must only issue Ingredient list GET requests',
     );

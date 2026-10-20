@@ -1,0 +1,413 @@
+/* Staff sign-in: "Behind the pass" hero with a paper-ticket sign-in card. */
+.wc-ticket-auth {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  column-gap: clamp(2rem, 6vw, 6rem);
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: clamp(1.25rem, 2.5vw, 2.5rem) clamp(1.5rem, 4vw, 3.5rem) clamp(2rem, 4vw, 3rem);
+  overflow: hidden;
+  color: var(--text-primary);
+  background-color: var(--background);
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--border) 45%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--border) 45%, transparent) 1px, transparent 1px);
+  background-size: 2.5rem 2.5rem;
+  font-family: var(--font-ui);
+}
+
+.wc-ticket-auth__bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: clamp(1.5rem, 4vw, 3rem);
+}
+
+.wc-ticket-auth__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.wc-ticket-auth__brand img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.wc-ticket-auth__open {
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* Left column */
+.wc-ticket-auth__intro {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+}
+
+.wc-ticket-auth__headline {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(3rem, 6vw, 5.25rem);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+.wc-ticket-auth__headline span {
+  display: block;
+}
+
+.wc-ticket-auth__headline-accent {
+  color: var(--primary);
+}
+
+.wc-ticket-auth__lede {
+  max-width: 30rem;
+  margin: var(--space-6) 0 0;
+  color: var(--text-secondary);
+  font-size: 1rem;
+  line-height: 1.65;
+}
+
+.wc-ticket-auth__plate {
+  grid-column: 1;
+  grid-row: 3;
+  position: relative;
+  align-self: start;
+  width: min(100%, 25rem);
+  aspect-ratio: 1;
+  margin: var(--space-8) 0 0 0;
+}
+
+.wc-ticket-auth__ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 15px;
+  letter-spacing: 0.32em;
+}
+
+.wc-ticket-auth__dish {
+  position: absolute;
+  inset: 12%;
+  overflow: hidden;
+  border: 0.75rem solid var(--surface);
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+}
+
+.wc-ticket-auth__dish img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 55% 50%;
+}
+
+.wc-ticket-auth__tag {
+  position: absolute;
+  right: 0;
+  bottom: 8%;
+  display: grid;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-soft);
+  transform: rotate(-4deg);
+}
+
+.wc-ticket-auth__tag small {
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.62rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.wc-ticket-auth__tag strong {
+  font-size: 1rem;
+}
+
+/* Right column: rail + ticket */
+.wc-ticket-auth__access {
+  grid-column: 2;
+  grid-row: 2 / span 2;
+  position: relative;
+  align-self: start;
+  width: min(100%, 27rem);
+  justify-self: center;
+  padding-top: var(--space-6);
+}
+
+.wc-ticket-auth__rail {
+  position: relative;
+  height: 0.5rem;
+  width: 118%;
+  margin: 0 -9% -0.1rem;
+  border-radius: 999px;
+  background: var(--border-strong);
+  opacity: 0.55;
+}
+
+.wc-ticket-auth__rail span {
+  position: absolute;
+  top: -0.3rem;
+  left: 50%;
+  width: 3.4rem;
+  height: 1.6rem;
+  border-radius: var(--radius-sm);
+  background: var(--border-strong);
+  transform: translateX(-50%);
+}
+
+.wc-ticket-auth__ticket {
+  position: relative;
+  padding: var(--space-8) var(--space-6) var(--space-6);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-soft);
+}
+
+.wc-ticket-auth__ticket::before {
+  position: absolute;
+  top: 0.9rem;
+  right: var(--space-4);
+  left: var(--space-4);
+  height: 4px;
+  content: '';
+  background: radial-gradient(circle, var(--border) 1.5px, transparent 2px) 0 0 / 0.9rem 4px repeat-x;
+}
+
+.wc-ticket-auth__ticket::after {
+  position: absolute;
+  right: 0;
+  bottom: -6px;
+  left: 0;
+  height: 6px;
+  content: '';
+  background:
+    linear-gradient(135deg, var(--surface-elevated) 25%, transparent 25%) 0 0 / 12px 12px,
+    linear-gradient(225deg, var(--surface-elevated) 25%, transparent 25%) 0 0 / 12px 12px;
+}
+
+.wc-ticket-auth__meta {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.wc-ticket-auth__ticket h2 {
+  margin: var(--space-3) 0 var(--space-2);
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.wc-ticket-auth__support {
+  margin: 0 0 var(--space-4);
+  padding-bottom: var(--space-4);
+  border-bottom: var(--border-width) dashed var(--border);
+  color: var(--text-secondary);
+  font-size: 0.92rem;
+}
+
+.wc-ticket-auth__note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: var(--space-6) 0 0;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
+/* Form */
+.wc-ticket-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.wc-ticket-field {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.wc-ticket-field__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.wc-ticket-field label {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.wc-ticket-field label b {
+  margin-right: 6px;
+  color: var(--warning);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.72rem;
+}
+
+.wc-ticket-field input {
+  width: 100%;
+  min-width: 0;
+  height: 3rem;
+  padding: 0 var(--space-4);
+  color: var(--text-primary);
+  border: var(--border-width) solid var(--input-border);
+  border-radius: var(--radius-md);
+  background: var(--input-background);
+  font: inherit;
+  font-size: 0.95rem;
+}
+
+.wc-ticket-field__wrap {
+  position: relative;
+}
+
+.wc-ticket-field__wrap input {
+  padding-right: 4.5rem;
+}
+
+.wc-ticket-field input:focus-visible {
+  border-color: var(--input-border-focus);
+  outline: var(--border-width-strong) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.wc-ticket-show,
+.wc-ticket-link,
+.wc-ticket-switch button {
+  border: 0;
+  color: var(--text-primary);
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wc-ticket-show {
+  position: absolute;
+  top: 50%;
+  right: var(--space-4);
+  font-size: 0.82rem;
+  transform: translateY(-50%);
+}
+
+.wc-ticket-link {
+  padding: 0;
+  font-size: 0.82rem;
+}
+
+.wc-ticket-submit {
+  display: inline-flex;
+  height: 3.25rem;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--primary-foreground);
+  background: var(--primary);
+  box-shadow: var(--shadow-soft);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.wc-ticket-submit:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.wc-ticket-submit:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.wc-ticket-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: var(--border-width) dashed var(--border);
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.wc-ticket-switch button {
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 62rem) {
+  .wc-ticket-auth {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    overflow: visible;
+  }
+
+  .wc-ticket-auth__intro,
+  .wc-ticket-auth__access,
+  .wc-ticket-auth__plate {
+    grid-column: 1;
+    grid-row: auto;
+  }
+
+  .wc-ticket-auth__access {
+    justify-self: stretch;
+    width: 100%;
+    max-width: 30rem;
+    margin: var(--space-6) auto 0;
+  }
+
+  .wc-ticket-auth__plate {
+    justify-self: center;
+    width: min(100%, 22rem);
+  }
+}
+
+@media (max-width: 37.5rem) {
+  .wc-ticket-auth__open {
+    display: none;
+  }
+
+  .wc-ticket-auth__rail {
+    width: 100%;
+    margin: 0 0 -0.1rem;
+  }
+
+  .wc-ticket-auth__ticket {
+    padding: var(--space-8) var(--space-4) var(--space-6);
+  }
+}

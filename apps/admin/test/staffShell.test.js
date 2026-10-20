@@ -48,14 +48,16 @@ const profileProps = {
 test('authenticated navigation exposes labels and current-page semantics', () => {
   assert.match(appSource, /<nav className="wc-nav" aria-label="Admin workspace">/);
   assert.match(appSource, /<nav className="wc-nav" aria-label="Moderator workspace">/);
-  assert.match(appSource, /aria-current=\{tab === 'overview' \? 'page' : undefined\}/);
   assert.match(appSource, /aria-current=\{tab === 'moderator-home' \? 'page' : undefined\}/);
   assert.match(appSource, /aria-current=\{tab === id \? 'page' : undefined\}/);
 });
 
 test('Admin and Moderator navigation use role-appropriate visual groups', () => {
+  assert.match(appSource, /\['Main', \[\['overview', 'Overview'/);
+  assert.match(appSource, /\['Catalog', \[/);
+  assert.match(appSource, /\['Management', \[/);
+  assert.match(appSource, /\['Monitoring', \[/);
   assert.match(appSource, /className="wc-nav-section-label">Main/);
-  assert.match(appSource, /className="wc-nav-section-label">Management/);
   assert.match(appSource, /className="wc-nav-section-label">Catalog/);
   assert.match(shellCss, /\.wc-nav-group/);
   assert.match(shellCss, /\.wc-nav-section-label/);
@@ -67,14 +69,15 @@ test('shell role labels render the supplied backend role and never grant destina
       identity: { role, name: 'Backend identity' }, navigation: null, account: null,
       theme: 'system', onThemeChange() {},
     }));
-    assert.match(markup, new RegExp('class="wc-role-label">' + role.toUpperCase()));
+    assert.match(markup, new RegExp('class="wc-brand-subtitle">' + role.toUpperCase() + ' CONSOLE'));
     assert.match(markup, new RegExp('class="wc-mobile-role">' + role.toUpperCase()));
-    assert.match(markup, /Notifications unavailable/);
-    assert.match(markup, /Search unavailable/);
+    assert.match(markup, /aria-label="Notifications"/);
+    assert.match(markup, /aria-label="Search dashboard sections"/);
+    assert.doesNotMatch(markup, /wc-notification-indicator|wc-assistant-card/);
     assert.doesNotMatch(markup, /unread|revenue|projects/i);
   }
   const unknown = renderToStaticMarkup(React.createElement(StaffShell, { identity: null }));
-  assert.match(unknown, /class="wc-role-label">STAFF/);
+  assert.match(unknown, /class="wc-brand-subtitle">STAFF CONSOLE/);
   assert.doesNotMatch(appSource, /Delete admin account|DeleteAccountModal|confirmDeleteAccount|firebaseAccountAvailable/);
 });
 
@@ -84,8 +87,8 @@ test('sidebar brand uses the supplied pan mark, clear hierarchy, and registered 
     theme: 'system', onThemeChange() {},
   }));
   assert.match(markup, /class="wc-brand-image" src="\/brand\/wecooked-pan-icon\.png" alt=""/);
-  assert.ok(markup.indexOf('wc-brand-subtitle') < markup.indexOf('wc-role-section'));
-  assert.match(markup, /wc-brand-subtitle">STAFF PORTAL/);
+  assert.match(markup, /wc-brand-subtitle">ADMIN CONSOLE/);
+  assert.doesNotMatch(markup, /wc-role-section/);
   assert.match(indexHtml, /rel="icon" type="image\/png" href="\/brand\/wecooked-pan-icon\.png"/);
   assert.ok(fs.existsSync(path.join(adminRoot, 'public/brand/wecooked-pan-icon.png')));
 });
@@ -101,7 +104,7 @@ test('theme controls preserve mutually exclusive Light Dark System choices', () 
 
 test('Admin navigation retains exactly its existing role-authorized destinations', () => {
   const markup = renderToStaticMarkup(React.createElement(AdminNavigation, { tab: 'overview', setTab() {} }));
-  for (const label of ['Overview','Recipes','Ingredients','Substitutions','Users','Staff Management','Audit Logs']) assert.ok(markup.includes(label));
+  for (const label of ['Overview','Recipes','Ingredients','Substitutions','Users','Staff management','Audit logs']) assert.ok(markup.includes(label));
   assert.equal((markup.match(/aria-current="page"/g) || []).length, 1);
 });
 
@@ -156,12 +159,12 @@ test('shell styling stays scoped and covers required responsive widths', () => {
   assert.match(shellCss, /@media \(max-width: 900px\)/);
   assert.match(shellCss, /@media \(max-width: 620px\)/);
   assert.match(shellCss, /width: 240px/);
-  assert.match(shellCss, /height: 56px/);
-  assert.match(shellCss, /--sidebar: #eeeef0/);
+  assert.match(shellCss, /height: 72px/);
+  assert.match(shellCss, /--sidebar: #f2eee3/);
   assert.match(shellCss, /--surface: #ffffff/);
-  assert.match(shellCss, /--text-secondary: #52525b/);
-  assert.match(shellCss, /--border: #d4d4d8/);
-  assert.match(shellCss, /\.wc-admin\.wc-staff-authenticated\.wc-dark\s*\{[^}]*--background: #09090b;[^}]*--sidebar: #111113;[^}]*--surface: #17171a/s);
+  assert.match(shellCss, /--text-secondary: #5f6b60/);
+  assert.match(shellCss, /--border: #e7e1d3/);
+  assert.match(shellCss, /\.wc-admin\.wc-staff-authenticated\.wc-dark\s*\{[^}]*--background: #111a15;[^}]*--sidebar: #0d1511;[^}]*--surface: #18241d/s);
   assert.match(shellCss, /\.wc-nav-drawer::backdrop/);
   assert.match(appSource, /dialog\.showModal\(\)/);
   assert.match(appSource, /event\.key === 'Escape'/);

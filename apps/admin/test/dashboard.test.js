@@ -86,6 +86,11 @@ function renderOverview(overrides = {}) {
     totalRecipes: 42,
     latestRecipes: [{ id: 'recipe-1', title: 'Real API Recipe', category: 'dinner' }],
     recipeStatus: 'ready',
+    counts: { ingredients: 12, substitutions: 7, users: 117 },
+    substitutions: { status: 'ready', items: [{
+      id: 's1', sourceIngredient: { id: 'i1', name: 'Butter' }, substituteIngredient: { id: 'i2', name: 'Olive Oil' },
+      ratio: { sourceAmount: 1, substituteAmount: 0.75 },
+    }] },
     analyticsState,
     onNavigate: () => {},
     ...overrides,
@@ -155,22 +160,25 @@ test('rejected dashboard requests produce unavailable states without error detai
 test('Admin Overview presents only supported REST-backed totals and latest recipes', () => {
   const markup = renderOverview();
 
-  for (const value of ['42', '117', '104', '13', 'Real API Recipe', 'Dinner']) {
+  for (const value of ['42', '12', '7', '117', '104', '13', 'Real API Recipe', 'Dinner']) {
     assert.match(markup, new RegExp(`>${value}<`));
   }
-  assert.match(markup, /Admin Overview/);
+  assert.match(markup, /What’s cooking in the/);
   assert.match(markup, /Latest recipes/);
-  assert.equal((markup.match(/wc-dashboard-stat-icon/g) || []).length, 1);
-  assert.match(markup, /Active-status accounts/);
+  assert.equal((markup.match(/class="wc-ov-stat"/g) || []).length, 4);
+  assert.match(markup, /Active status/);
+  assert.match(markup, /Retained accounts and community posts/);
+  assert.match(markup, /Olive Oil/);
+  assert.match(markup, />1 : 0.75</);
 });
 
 test('Admin Overview rejects a ready Analytics response missing daily buckets', () => {
   const invalidData = { ...analyticsState.data };
   delete invalidData.daily;
-  const markup = renderOverview({ analyticsState: { status: 'ready', data: invalidData } });
+  const markup = renderOverview({ counts: null, analyticsState: { status: 'ready', data: invalidData } });
 
   assert.match(markup, /Analytics could not be loaded/);
-  assert.doesNotMatch(markup, />117<|>104<|>13</);
+  assert.doesNotMatch(markup, />117<|>104<|>13<|>110<|>39</);
   assert.match(markup, /Real API Recipe/);
 });
 
@@ -191,28 +199,23 @@ test('Admin metadata controls render the exact ordered Region/category labels an
     canUploadRecipeImage: false,
     onAuthorityLost: () => {},
   }));
-  const regionSelect = markup.match(/<label>Region<select[\s\S]*?<\/select><\/label>/)?.[0];
-  const categorySelect = markup.match(/<label>Category<select[\s\S]*?<\/select><\/label>/)?.[0];
-  assert.ok(regionSelect);
-  assert.ok(categorySelect);
-  assert.deepEqual([...regionSelect.matchAll(/<option value="([^"]*)"[^>]*>([^<]*)<\/option>/g)].map((match) => match.slice(1)), [
-    ['', 'Not set'],
-    ['national-capital-region', 'National Capital Region (NCR)'],
-    ['cordillera-administrative-region', 'Cordillera Administrative Region (CAR)'],
-    ['ilocos-region', 'Ilocos Region'], ['cagayan-valley', 'Cagayan Valley'],
-    ['central-luzon', 'Central Luzon'], ['calabarzon', 'CALABARZON'],
-    ['mimaropa-region', 'MIMAROPA Region'], ['bicol-region', 'Bicol Region'],
-    ['western-visayas', 'Western Visayas'], ['negros-island-region', 'Negros Island Region (NIR)'],
-    ['central-visayas', 'Central Visayas'], ['eastern-visayas', 'Eastern Visayas'],
-    ['zamboanga-peninsula', 'Zamboanga Peninsula'], ['northern-mindanao', 'Northern Mindanao'],
-    ['davao-region', 'Davao Region'], ['soccsksargen', 'SOCCSKSARGEN'],
-    ['caraga', 'Caraga'],
-    ['bangsamoro-autonomous-region-in-muslim-mindanao', 'Bangsamoro Autonomous Region in Muslim Mindanao (BARMM)'],
+  // Region and Category are tap-to-choose chips; tapping the chosen chip again clears it (the "unset" choice).
+  const chipLabels = (group) => {
+    const section = markup.match(new RegExp('role="group" aria-label="' + group + '">([\\s\\S]*?)</div>'))?.[1];
+    assert.ok(section, group + ' chips');
+    return [...section.matchAll(/<button[^>]*aria-pressed="false"[^>]*>([^<]*)<\/button>/g)].map((match) => match[1]);
+  };
+  assert.deepEqual(chipLabels('Region'), [
+    'National Capital Region (NCR)', 'Cordillera Administrative Region (CAR)',
+    'Ilocos Region', 'Cagayan Valley', 'Central Luzon', 'CALABARZON',
+    'MIMAROPA Region', 'Bicol Region', 'Western Visayas', 'Negros Island Region (NIR)',
+    'Central Visayas', 'Eastern Visayas', 'Zamboanga Peninsula', 'Northern Mindanao',
+    'Davao Region', 'SOCCSKSARGEN', 'Caraga',
+    'Bangsamoro Autonomous Region in Muslim Mindanao (BARMM)',
   ]);
-  assert.deepEqual([...categorySelect.matchAll(/<option value="([^"]*)"[^>]*>([^<]*)<\/option>/g)].map((match) => match.slice(1)), [
-    ['', 'Not set'], ['breakfast', 'Breakfast'], ['lunch', 'Lunch'],
-    ['dinner', 'Dinner'], ['snack', 'Snack'],
-  ]);
+  assert.deepEqual(chipLabels('Category'), ['Breakfast', 'Lunch', 'Dinner', 'Snack']);
+  assert.deepEqual(chipLabels('Difficulty'), ['Easy', 'Medium', 'Hard']);
+  assert.ok(!markup.includes('aria-pressed="true"'), 'nothing is selected when the recipe has no value');
 });
 
 test('legacy metadata display is non-fatal and does not fabricate a canonical label', () => {
@@ -241,17 +244,16 @@ test('fabricated trends, activity, and chart data are removed from the dashboard
   }
 });
 
-test('Admin quick access remains read-only for catalog work and keeps existing tab callbacks', () => {
+test('Admin Overview tiles keep read-only navigation callbacks and expose no catalog write actions', () => {
   const markup = renderOverview();
 
-  assert.match(markup, /Users/);
-  assert.match(markup, /Staff Management/);
-  assert.match(markup, /Recipe catalog/);
-  assert.match(markup, /Open read-only catalog access/);
-  assert.doesNotMatch(markup, /Create recipe|Upload image|Ingredients|Substitutions/);
-  assert.match(appSource, /onClick=\{\(\) => onNavigate\('users'\)\}/);
-  assert.match(appSource, /onClick=\{\(\) => onNavigate\('staff'\)\}/);
-  assert.match(appSource, /onClick=\{\(\) => onNavigate\('recipes'\)\}/);
+  for (const label of ['Recipes', 'Ingredients', 'Substitutions', 'Users']) {
+    assert.match(markup, new RegExp(`wc-ov-stat-label">${label}<`));
+  }
+  assert.doesNotMatch(markup, /Create recipe|Upload image|New recipe/);
+  assert.match(appSource, /onClick=\{\(\) => onNavigate\(stat\.key\)\}/);
+  assert.match(appSource, /onNavigate\('recipes'\)/);
+  assert.match(appSource, /onNavigate\('substitutions'\)/);
 });
 
 test('Admin Overview distinguishes loading, empty, and error recipe states', () => {
@@ -259,7 +261,6 @@ test('Admin Overview distinguishes loading, empty, and error recipe states', () 
   assert.match(renderOverview({ latestRecipes: [] }), /No recipes are currently in the catalog/);
 
   const errorMarkup = renderOverview({ recipeStatus: 'error', analyticsState: { status: 'error', data: null } });
-  assert.match(errorMarkup, /Some overview data could not be loaded/);
   assert.match(errorMarkup, /Recipe data is unavailable/);
   assert.doesNotMatch(errorMarkup, />0</);
 });
@@ -279,9 +280,10 @@ test('Moderator home exposes only its three catalog work areas', () => {
   assert.match(markup, /Ingredients/);
   assert.match(markup, /Substitutions/);
   assert.doesNotMatch(markup, /User Management|Staff Management|Audit Logs|Monitoring/);
-  for (const destination of ['recipes', 'ingredients', 'substitutions']) {
-    assert.match(appSource, new RegExp(`onClick=\\{\\(\\) => setTab\\(${JSON.stringify(destination).replaceAll('"', "'")}\\)\\}`));
-  }
+  assert.match(appSource, /\{ id: 'recipes', label: 'Recipes'/);
+  assert.match(appSource, /\{ id: 'ingredients', label: 'Ingredients'/);
+  assert.match(appSource, /\{ id: 'substitutions', label: 'Substitutions'/);
+  assert.match(appSource, /onClick=\{\(\) => setTab\(id\)\}/);
 });
 
 test('dashboard styling is namespaced, responsive, and uses semantic colors', () => {

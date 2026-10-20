@@ -202,12 +202,15 @@ test('Add/Edit category dropdowns and the category filter expose the approved ta
   const editMarkup = renderIngredientModal('Butter');
   const filterMarkup = renderToStaticMarkup(createElement(IngredientsTab));
 
-  for (const markup of [editMarkup, filterMarkup]) {
-    assert.match(markup, /<option value="protein">Protein<\/option>/);
-    assert.match(markup, /<option value="pantry">Pantry<\/option>/);
-    assert.match(markup, /<option value="soy">Soy<\/option>/);
-    assert.doesNotMatch(markup, /<option value="other">/);
-  }
+  assert.match(editMarkup, /<option value="protein">Protein<\/option>/);
+  assert.match(editMarkup, /<option value="pantry">Pantry<\/option>/);
+  assert.match(editMarkup, /<option value="soy">Soy<\/option>/);
+  assert.doesNotMatch(editMarkup, /<option value="other">/);
+  // The catalog filter lists the same approved categories as category shelves.
+  assert.match(filterMarkup, /class="wc-ing2-shelf"[^>]*><i[^>]*><\/i><span>Protein<\/span>/);
+  assert.match(filterMarkup, /<span>Pantry<\/span>/);
+  assert.match(filterMarkup, /<span>Soy<\/span>/);
+  assert.doesNotMatch(filterMarkup, /<span>Other<\/span>/);
 });
 
 test('ingredient catalog groups controls accessibly and keeps Add capability-gated', () => {
@@ -215,10 +218,11 @@ test('ingredient catalog groups controls accessibly and keeps Add capability-gat
   const writableMarkup = renderToStaticMarkup(createElement(IngredientsTab, { canWrite: true }));
   const modalMarkup = renderIngredientModal('Butter');
 
-  assert.match(readOnlyMarkup, /class="wc-management-page wc-ingredients-page"/);
+  assert.match(readOnlyMarkup, /class="wc-management-page wc-ingredients-page wc-ing2"/);
   assert.match(readOnlyMarkup, /aria-label="Search ingredients by name or alias"/);
-  assert.match(readOnlyMarkup, /role="group" aria-label="Ingredient catalog filters"/);
-  assert.match(readOnlyMarkup, /<summary>More filters<\/summary>/);
+  assert.match(readOnlyMarkup, /role="group" aria-label="Ingredient status"/);
+  assert.match(readOnlyMarkup, /role="group" aria-label="Filter by allergen"/);
+  assert.match(readOnlyMarkup, /aria-label="Ingredient filters"/);
   assert.match(readOnlyMarkup, /Read-only/);
   assert.doesNotMatch(readOnlyMarkup, /Add ingredient/);
   assert.match(writableMarkup, /data-slot="button"[^>]*class="[^"]*wc-ing-add/);
