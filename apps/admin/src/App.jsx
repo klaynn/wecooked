@@ -39,7 +39,12 @@ import {
 } from './staffApi.js';
 import { getCatalogPolicy, getPortalDestination, getSafeNavigation } from './portalPolicy.js';
 import { staffErrorMessage, staffFieldErrors } from './staffErrorMessage.js';
-import { registerModeratorApplicant, retryModeratorApplication } from './staffOnboarding.js';
+import { retryModeratorApplication } from './staffOnboarding.js';
+import { MfaRecoveryCodesScreen, MfaRequiredScreen, MfaSettingsSection } from './StaffMfaScreens.jsx';
+import { mfaGateRequired } from './staffMfa.js';
+import RecipeReviewQueue from './RecipeReviewQueue.jsx';
+import { listRecipeReviewQueue } from './recipeApi.js';
+import { ProbationContext, describeProbation, useProbation } from './moderatorProbation.js';
 import {
   backendStaffIdentity,
   hasStaffAuthErrors,
@@ -139,7 +144,7 @@ export function StaffShell({ identity, navigation, account, theme, onThemeChange
   </div>;
 }
 
-export function AdminNavigation({ tab, setTab }) {
+export function AdminNavigation({ tab, setTab, pendingReviewCount = 0 }) {
   return (
     <nav className="wc-nav" aria-label="Admin workspace">
       <div className="wc-nav-group">
@@ -160,6 +165,7 @@ export function AdminNavigation({ tab, setTab }) {
           aria-current={tab === 'recipes' ? 'page' : undefined}
         >
           <ChefHat size={17} /> Recipes
+          {pendingReviewCount > 0 && <span className="wc-nav-badge" aria-label={`${pendingReviewCount} recipes awaiting review`}>{pendingReviewCount}</span>}
         </button>
         <button
           className={`wc-nav-item ${tab === 'ingredients' ? 'active' : ''}`}
@@ -286,6 +292,7 @@ function WeCookedAdminApp() {
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pendingReviewCount, setPendingReviewCount] = useState(0);
   const [helpOpen, setHelpOpen] = useState(false);
   const [displayOpen, setDisplayOpen] = useState(false);
   const [displayPrefs, setDisplayPrefs] = useState({ theme: 'system', reduceMotion: false });
@@ -406,23 +413,13 @@ function WeCookedAdminApp() {
 
   async function registerAndApply({ name, email, password }) {
     setApplicationNotice('');
-    const result = await registerModeratorApplicant({
-      register: backend.register,
-      apply: applyAsModerator,
-      refresh: () => refreshStaffState({ showLoading: false }),
-    }, { name, email, password });
-    if (!result.applicationSubmitted) {
-      setApplicationNotice(
-        'Your account was created, but the Moderator application was not submitted. Use Retry Application below; you do not need to register again.',
-      );
-      try {
-        await refreshStaffState({ showLoading: false });
-      } catch {
-        // The authenticated account/session remains valid. The bootstrap error
-        // screen offers an explicit retry without repeating registration.
-      }
-      return;
-    }
+    // Registration issues no session. The applicant verifies their email, signs
+    // in, and submits the Moderator application from the signed-in state.
+    await backend.register({ name, email, password });
+    setAuthNotice(
+      'Account created. Verify your email using the link we sent, then sign in to submit your Moderator application.',
+    );
+    return { registered: true };
   }
 
   async function signIn({ email, password }) {
@@ -446,9 +443,9 @@ function WeCookedAdminApp() {
     setStaffState({ status: 'idle', data: null, error: '' });
   }
 
-  async function submitModeratorApplication() {
+  async function submitModeratorApplication(details) {
     const state = await retryModeratorApplication({
-      apply: applyAsModerator,
+      apply: () => applyAsModerator(details),
       refresh: () => refreshStaffState({ showLoading: false }),
     });
     setApplicationNotice('');
@@ -490,6 +487,16 @@ function WeCookedAdminApp() {
 
   const portalDestination = getPortalDestination(staffState.data?.mode);
   const catalogPolicy = getCatalogPolicy(staffState.data?.mode);
+
+  // The nav badge and Overview callout need the pending count before the Recipes tab is opened.
+  useEffect(() => {
+    if (portalDestination !== 'admin') { setPendingReviewCount(0); return undefined; }
+    let cancelled = false;
+    listRecipeReviewQueue({ page: 1, limit: 1 })
+      .then(({ pagination }) => { if (!cancelled) setPendingReviewCount(pagination?.total ?? 0); })
+      .catch(() => { /* the queue itself reports load errors; the badge just stays hidden */ });
+    return () => { cancelled = true; };
+  }, [portalDestination]);
 
   return (
     <div className={`wc-admin ${['admin', 'moderator'].includes(portalDestination) ? 'wc-staff-authenticated' : ''} ${displayPrefs.theme === 'dark' || (displayPrefs.theme === 'system' && systemDark) ? 'wc-dark' : ''} ${displayPrefs.reduceMotion ? 'wc-reduce-motion' : ''}`}>
@@ -1151,7 +1158,9 @@ function WeCookedAdminApp() {
 
       <StaffPortalScreenStyles />
 
-      {resetToken ? (
+      {backend.recoveryCodes ? (
+        <MfaRecoveryCodesScreen codes={backend.recoveryCodes} onDone={backend.dismissRecoveryCodes} />
+      ) : resetToken ? (
         <ResetPasswordScreen token={resetToken} onClearToken={removeResetTokenFromUrl} onDone={clearResetLink} />
       ) : backend.status === 'checking' || (backend.status === 'authenticated' && ['idle', 'loading'].includes(staffState.status)) ? (
         <div className="wc-loading">
@@ -1168,6 +1177,8 @@ function WeCookedAdminApp() {
         />
       ) : staffState.status === 'error' ? (
         <StaffBootstrapError message={staffState.error} onRetry={refreshStaffState} onSignOut={signOut} />
+      ) : mfaGateRequired(staffState.data) ? (
+        <MfaRequiredScreen user={backend.user} mfa={staffState.data.mfa} onStart={backend.startMfa} onConfirm={backend.confirmMfa} onSignOut={signOut} />
       ) : portalDestination === 'consumer' ? (
         <ConsumerScreen user={backend.user} notice={applicationNotice} onApply={submitModeratorApplication} onSignOut={signOut} />
       ) : portalDestination === 'verify-email' ? (
@@ -1177,23 +1188,25 @@ function WeCookedAdminApp() {
       ) : portalDestination === 'rejected' ? (
         <RejectedState reason={staffState.data?.application?.rejectionReason} onApplyAgain={submitModeratorApplication} onSignOut={signOut} />
       ) : portalDestination === 'moderator' ? (
-        <ModeratorWorkspace
-          tab={tab}
-          setTab={setTab}
-          identity={identity}
-          catalogPolicy={catalogPolicy}
-          onSignOut={signOut}
-          onAuthorityLost={refreshAuthority}
-          theme={displayPrefs.theme}
-          onThemeChange={(theme) => updateDisplayPrefs({ theme })}
-        />
+        <ProbationContext.Provider value={staffState.data?.probation ?? null}>
+          <ModeratorWorkspace
+            tab={tab}
+            setTab={setTab}
+            identity={identity}
+            catalogPolicy={catalogPolicy}
+            onSignOut={signOut}
+            onAuthorityLost={refreshAuthority}
+            theme={displayPrefs.theme}
+            onThemeChange={(theme) => updateDisplayPrefs({ theme })}
+          />
+        </ProbationContext.Provider>
       ) : portalDestination !== 'admin' ? (
         <StaffBootstrapError message="The Staff Portal returned an unsupported access state." onRetry={() => refreshStaffState()} onSignOut={signOut} />
       ) : (
         <>
           <StaffShell identity={identity} theme={displayPrefs.theme}
             onThemeChange={(theme) => updateDisplayPrefs({ theme })}
-            navigation={<AdminNavigation tab={tab} setTab={setTab} />}
+            navigation={<AdminNavigation tab={tab} setTab={setTab} pendingReviewCount={pendingReviewCount} />}
             account={<ProfileMenu
                 account={identity}
                 open={profileMenuOpen}
@@ -1210,16 +1223,20 @@ function WeCookedAdminApp() {
                 latestRecipes={recipeStats.latest}
                 recipeStatus={recipeStats.status}
                 analyticsState={analyticsState}
+                pendingReviewCount={pendingReviewCount}
                 onNavigate={setTab}
               />
             )}
 
             {tab === 'recipes' && (
-              <RecipesTab
-                canWrite={catalogPolicy.canWriteCatalog}
-                canUploadRecipeImage={catalogPolicy.canUploadRecipeImage}
-                onAuthorityLost={refreshAuthority}
-              />
+              <>
+                <RecipeReviewQueue onCountChange={setPendingReviewCount} onAuthorityLost={refreshAuthority} />
+                <RecipesTab
+                  canWrite={catalogPolicy.canWriteCatalog}
+                  canUploadRecipeImage={catalogPolicy.canUploadRecipeImage}
+                  onAuthorityLost={refreshAuthority}
+                />
+              </>
             )}
 
             {tab === 'ingredients' && (
@@ -1254,6 +1271,9 @@ function WeCookedAdminApp() {
               onClose={() => setSettingsOpen(false)}
               onUpdateProfile={updateProfile}
               onChangePassword={changePassword}
+              mfa={staffState.data?.mfa}
+              onStartMfa={backend.startMfa}
+              onConfirmMfa={backend.confirmMfa}
             />
           )}
           {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
@@ -1291,6 +1311,7 @@ export function ModeratorWorkspace({
     { id: 'ingredients', label: 'Ingredients', description: 'Maintain ingredient records and catalog consistency.', icon: Carrot },
     { id: 'substitutions', label: 'Substitutions', description: 'Maintain approved ingredient substitutions.', icon: Replace },
   ];
+  const probation = useProbation();
   const [catalog, setCatalog] = useState({ status: 'idle', total: 0, latest: [] });
   useEffect(() => {
     if (tab !== 'moderator-home' || identity?.role !== 'moderator') return undefined;
@@ -1350,6 +1371,12 @@ export function ModeratorWorkspace({
                 <p>Manage the recipe, ingredient, and substitution records that power the shared catalog.</p>
               </div>
             </header>
+            {describeProbation(probation) && (
+              <div className="wc-dashboard-notice wc-probation-banner" role="status">
+                <strong>You&rsquo;re on probation: {describeProbation(probation)}.</strong>{' '}
+                New recipes are submitted for an admin to review before they are published. Ingredients and substitutions are read-only for now, and you can only change your own drafts.
+              </div>
+            )}
             <Card className="wc-moderator-summary">
               <ChefHat size={18} aria-hidden="true" /><span>Recipes in catalog</span>
               <strong>{catalog.status === 'ready' ? catalog.total : '—'}</strong>
@@ -1486,6 +1513,9 @@ function SettingsModal({
   onClose,
   onUpdateProfile,
   onChangePassword,
+  mfa,
+  onStartMfa,
+  onConfirmMfa,
 }) {
   const [name, setName] = useState(account.name || '');
   const [profileFieldErrors, setProfileFieldErrors] = useState({});
@@ -1636,6 +1666,8 @@ function SettingsModal({
             </button>
           </div>
         </form>
+
+        <MfaSettingsSection mfa={mfa} onStart={onStartMfa} onConfirm={onConfirmMfa} />
       </div>
     </AccountDialog>
   );
@@ -1738,7 +1770,7 @@ function LogoutConfirmModal({ onCancel, onConfirm }) {
   );
 }
 
-export function OverviewTab({ totalRecipes, latestRecipes, recipeStatus, analyticsState, onNavigate }) {
+export function OverviewTab({ totalRecipes, latestRecipes, recipeStatus, analyticsState, pendingReviewCount = 0, onNavigate }) {
   const recipeValue = recipeStatus === 'ready' ? totalRecipes : '—';
   const hasLoadError = recipeStatus === 'error';
 
@@ -1751,6 +1783,13 @@ export function OverviewTab({ totalRecipes, latestRecipes, recipeStatus, analyti
           <p>Review current catalog and account totals, then move into the available administration areas.</p>
         </div>
       </header>
+
+      {pendingReviewCount > 0 && (
+        <div className="wc-dashboard-notice wc-review-callout" role="status">
+          {pendingReviewCount} {pendingReviewCount === 1 ? 'recipe is' : 'recipes are'} waiting for your review.{' '}
+          <button type="button" className="wc-dashboard-text-action" onClick={() => onNavigate('recipes')}>Open review queue</button>
+        </div>
+      )}
 
       {hasLoadError && (
         <div className="wc-dashboard-notice" role="status">

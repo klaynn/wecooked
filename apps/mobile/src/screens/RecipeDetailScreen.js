@@ -42,7 +42,10 @@ import {
 } from '../utils/recipe';
 
 const MIN_SERVINGS = 1;
-const MAX_SERVINGS = 100;
+// Stepper cap for scaling; older recipes authored above it keep their own
+// servings as the ceiling and still validate against the API-wide 100 bound.
+const MAX_SERVINGS = 30;
+const LEGACY_MAX_SERVINGS = 100;
 const RECIPE_ID = /^[a-f\d]{24}$/i;
 const NUTRITION_ROWS = Object.freeze([
   ['caloriesKcal', 'Calories', 'kcal'],
@@ -54,6 +57,20 @@ const NUTRITION_ROWS = Object.freeze([
 ]);
 
 // Display-only RECIPE4 section 14 exception. Never modify the sourced object.
+// Shows the fraction part of a mixed number ("2 1/4") smaller than the whole
+// number so it reads as one quantity; the full string stays the Text content.
+function QuantityText({ text, style, fractionStyle }) {
+  const match = /^(?:(\d+) )?(\d+\/\d+)(.*)$/.exec(text);
+  if (!match) return <Text style={style}>{text}</Text>;
+  return (
+    <Text style={style}>
+      {match[1] ? `${match[1]} ` : null}
+      <Text style={fractionStyle}>{match[2]}</Text>
+      {match[3]}
+    </Text>
+  );
+}
+
 export function recipeNutritionPresentation(recipe, selectedIngredients, spiceLevel, servings, view) {
   const defaultSpice = authoredSpiceLevels(recipe)[0] || null;
   if (selectedIngredients !== recipe.ingredients || spiceLevel !== defaultSpice) {
@@ -68,7 +85,7 @@ export function recipeNutritionPresentation(recipe, selectedIngredients, spiceLe
   }
   if (nutrition === null) return { message: "Nutrition information isn't available for this recipe yet." };
   const isTotal = view === 'totalRecipe';
-  if (isTotal && (!Number.isSafeInteger(servings) || servings < MIN_SERVINGS || servings > MAX_SERVINGS)) {
+  if (isTotal && (!Number.isSafeInteger(servings) || servings < MIN_SERVINGS || servings > LEGACY_MAX_SERVINGS)) {
     return { message: 'Choose a supported serving count to view calculated totals.' };
   }
   const multiplier = isTotal ? servings : 1;
@@ -289,18 +306,19 @@ function ingredientDisplayRow(entry, opts) {
   return { id, name, note: entry.note || null, optional: !!entry.optional, qtyText };
 }
 
-// Render familiar fractions only when the scaled value is within 0.0001 of
-// the fraction. Otherwise keep the shared formatter's decimal display.
+// Render familiar fractions when the scaled value is within 0.005 of one (so
+// rounded API values like 0.33/0.67 read as 1/3, 2/3). Otherwise keep the
+// shared formatter's decimal display.
 // This is presentation-only: scaling and shopping payloads keep numeric values.
 function formatRecipeDetailQuantity(value) {
   const formatted = formatQuantity(value);
   if (!formatted) return formatted;
   const whole = Math.floor(value);
   const fraction = value - whole;
-  const tolerance = 0.0001;
+  const tolerance = 0.005;
   if (fraction <= tolerance || 1 - fraction <= tolerance) return formatted;
 
-  const supportedDenominators = [2, 3, 4, 5, 8, 10];
+  const supportedDenominators = [2, 3, 4, 5, 6, 8];
   let closest = null;
   for (const denominator of supportedDenominators) {
     for (let numerator = 1; numerator < denominator; numerator += 1) {
@@ -319,23 +337,36 @@ function formatRecipeDetailQuantity(value) {
 function useServingTimeEstimate(recipe, servings, enabled) {
   const [state, setState] = useState(null);
   const [attempt, setAttempt] = useState(0);
-  const requested = enabled && Number.isSafeInteger(recipe.servings) && servings > recipe.servings
+  const requested = enabled && Number.isSafeInteger(recipe.servings) && servings !== recipe.servings
     && /^[a-f\d]{24}$/i.test(recipe.id || '') && Number.isFinite(Date.parse(recipe.updatedAt));
   const key = JSON.stringify([recipe.id, recipe.updatedAt, servings, requested, attempt]);
   const identity = useRef({ key });
   if (identity.current.key !== key) identity.current = { key };
+  // The last good estimate for this recipe revision stays on screen while the
+  // next serving count loads, so the time never flips back to the base value.
+  const lastReady = useRef({ recipe: null, result: null });
+  const recipeKey = `${recipe.id}:${recipe.updatedAt}`;
+  if (lastReady.current.recipe !== recipeKey) lastReady.current = { recipe: recipeKey, result: null };
   useEffect(() => {
     if (!requested) return undefined;
     const owner = identity.current;
     let cancelled = false;
-    setState({ owner, phase: 'loading' });
-    getRecipeTimeEstimate(recipe.id, { servings, expectedUpdatedAt: recipe.updatedAt, baseServings: recipe.servings })
-      .then((result) => { if (!cancelled && identity.current === owner) setState({ owner, phase: 'ready', result }); })
-      .catch((error) => { if (!cancelled && identity.current === owner) setState({ owner, phase: 'error', error }); });
-    return () => { cancelled = true; };
+    // Debounce quick stepper taps into one request for the settled count.
+    const timer = setTimeout(() => {
+      setState({ owner, phase: 'loading' });
+      getRecipeTimeEstimate(recipe.id, { servings, expectedUpdatedAt: recipe.updatedAt, baseServings: recipe.servings })
+        .then((result) => {
+          if (cancelled || identity.current !== owner) return;
+          lastReady.current.result = result;
+          setState({ owner, phase: 'ready', result });
+        })
+        .catch((error) => { if (!cancelled && identity.current === owner) setState({ owner, phase: 'error', error }); });
+    }, 250);
+    return () => { cancelled = true; clearTimeout(timer); };
   }, [key]);
   const current = requested && state?.owner === identity.current ? state : { phase: requested ? 'loading' : 'idle' };
-  return { ...current, retry: () => setAttempt((value) => value + 1) };
+  const result = current.result ?? (requested && current.phase === 'loading' ? lastReady.current.result : undefined);
+  return { ...current, result, retry: () => setAttempt((value) => value + 1) };
 }
 
 function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSelection, recipeBlocked, onRecipeStale, onRecipeUnavailable, refreshError, onRetryRefresh }) {
@@ -586,14 +617,10 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
     ? timeEstimate.result : null;
   const meta = [
     { value: estimatedTime ? formatMinutes(estimatedTime.totalTimeMinutes) : hasPrep || hasCook ? formatMinutes(totalMins) : '—',
-      label: estimatedTime ? 'ESTIMATED' : servings > baseServings || !defaultTimeComposition ? 'Base time' : 'Time' },
+      label: 'Time' },
     { value: recipe.difficulty ? difficultyLabel(recipe.difficulty) : '—', label: 'Difficulty' },
     { value: hasBaseServings ? String(servings) : '—', label: 'Servings' },
   ];
-  const timeParts = [
-    hasPrep ? `Prep ${formatMinutes(recipe.prepTimeMinutes)}` : null,
-    hasCook ? `Cook ${formatMinutes(recipe.cookTimeMinutes)}` : null,
-  ].filter(Boolean);
 
   const share = () => {
     Share.share({
@@ -785,22 +812,11 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
               </View>
             ))}
           </View>
-          {(!defaultTimeComposition || servings > baseServings) && (
-            <View accessibilityLiveRegion="polite">
-              <Text style={styles.ddTimeNote}>
-                {!defaultTimeComposition ? 'Time for the modified ingredients is unavailable. Base time describes the default recipe.'
-                  : estimatedTime ? `ESTIMATED for ${servings} servings. Prep ${formatMinutes(estimatedTime.prepTimeMinutes)} · Cook ${formatMinutes(estimatedTime.cookTimeMinutes)}. ${estimatedTime.capacityCaveat || ''}`
-                    : timeEstimate.phase === 'loading' ? 'Loading selected-serving time estimate…'
-                      : recipeBlocked ? 'Refresh the recipe to view current time estimates.'
-                        : 'Selected-serving estimate unavailable. Base time describes the authored recipe.'}
-              </Text>
-              {defaultTimeComposition && timeEstimate.phase === 'error' && !recipeBlocked
-                && timeEstimate.error?.code !== 'SERVING_TIME_ESTIMATES_DISABLED' && (
-                <Pressable onPress={timeEstimate.retry} accessibilityRole="button" accessibilityLabel="Retry time estimate" style={styles.ddTimeRetry}>
-                  <Text style={styles.ddTimeNote}>Retry time estimate</Text>
-                </Pressable>
-              )}
-            </View>
+          {defaultTimeComposition && timeEstimate.phase === 'error' && !recipeBlocked
+            && timeEstimate.error?.code !== 'SERVING_TIME_ESTIMATES_DISABLED' && (
+            <Pressable onPress={timeEstimate.retry} accessibilityRole="button" accessibilityLabel="Retry time estimate" style={styles.ddTimeRetry}>
+              <Text style={styles.ddTimeNote}>Retry time estimate</Text>
+            </Pressable>
           )}
           {/* APPROVED WeCooked extension (not in teammate source): real M3
               category/region + dietary badges. Kept — see final report. */}
@@ -890,7 +906,7 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
                       ) : null}
                     </View>
                   </View>
-                  {row.qtyText ? <Text style={styles.ddIngredientQty}>{row.qtyText}</Text> : null}
+                  {row.qtyText ? <QuantityText text={row.qtyText} style={styles.ddIngredientQty} fractionStyle={styles.ddIngredientFraction} /> : null}
                 </View>
               ))}
             </View>
@@ -1264,6 +1280,7 @@ function makeStyles(colors) {
       color: colors.inkSoft,
       marginTop: 1,
     },
+    ddIngredientFraction: { fontSize: 10.5 },
     ddIngredientQty: {
       fontFamily: typography.body.fontFamily,
       fontSize: 13,

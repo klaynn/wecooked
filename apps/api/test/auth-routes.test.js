@@ -143,7 +143,7 @@ function fakeUserDoc({
   role = 'user',
   status = 'active',
   authIdentities = [],
-  emailVerified = false,
+  emailVerified = true,
 } = {}) {
   return {
     _id: id,
@@ -588,12 +588,12 @@ function fakeSessionDoc(userId) {
   };
 }
 
-test('POST /api/v1/auth/register creates a user, issues tokens, and never returns passwordHash', async (t) => {
+test('POST /api/v1/auth/register creates an unverified user, issues no tokens, and never returns passwordHash', async (t) => {
   t.mock.method(userRepository, 'createUser', async (args) =>
-    fakeUserDoc({ email: args.email, passwordHash: args.passwordHash })
+    fakeUserDoc({ email: args.email, passwordHash: args.passwordHash, emailVerified: false })
   );
   t.mock.method(userRepository, 'findById', async (id) =>
-    fakeUserDoc({ id, email: 'ada@example.com' })
+    fakeUserDoc({ id, email: 'ada@gmail.com' })
   );
   t.mock.method(userRepository, 'setEmailVerificationTokenForUser', async () => ({
     matchedCount: 1,
@@ -603,17 +603,18 @@ test('POST /api/v1/auth/register creates a user, issues tokens, and never return
 
   const response = await request(app).post('/api/v1/auth/register').send({
     name: 'Ada',
-    email: 'ada@example.com',
+    email: 'ada@gmail.com',
     password: REGISTRATION_PASSWORD,
   });
 
   assert.equal(response.status, 201);
   assert.equal(response.body.success, true);
-  assert.equal(response.body.data.user.email, 'ada@example.com');
+  assert.equal(response.body.data.user.email, 'ada@gmail.com');
   assert.equal(response.body.data.user.role, 'user');
   assert.equal(response.body.data.user.emailVerified, false);
-  assert.ok(response.body.data.accessToken);
-  assert.ok(response.body.data.refreshToken);
+  assert.equal(response.body.data.verificationRequired, true);
+  assert.equal(response.body.data.accessToken, undefined);
+  assert.equal(response.body.data.refreshToken, undefined);
   assert.equal('passwordHash' in response.body.data.user, false);
   assert.equal(response.headers['cache-control'], 'no-store');
 });
@@ -627,7 +628,7 @@ test('POST /api/v1/auth/register rejects a duplicate email with 409 USER_EMAIL_A
 
   const response = await request(app).post('/api/v1/auth/register').send({
     name: 'Ada',
-    email: 'ada@example.com',
+    email: 'ada@gmail.com',
     password: REGISTRATION_PASSWORD,
   });
 
@@ -648,7 +649,7 @@ test('POST /api/v1/auth/register rejects client-supplied staff roles and status'
       .post('/api/v1/auth/register')
       .send({
         name: 'Ada',
-        email: 'ada@example.com',
+        email: 'ada@gmail.com',
         password: REGISTRATION_PASSWORD,
         ...extra,
       });
@@ -660,10 +661,10 @@ test('POST /api/v1/auth/register rejects client-supplied staff roles and status'
 
 test('POST /api/v1/auth/register still succeeds when verification email delivery fails', async (t) => {
   t.mock.method(userRepository, 'createUser', async (args) =>
-    fakeUserDoc({ email: args.email, passwordHash: args.passwordHash })
+    fakeUserDoc({ email: args.email, passwordHash: args.passwordHash, emailVerified: false })
   );
   t.mock.method(userRepository, 'findById', async (id) =>
-    fakeUserDoc({ id, email: 'reliable@example.com' })
+    fakeUserDoc({ id, email: 'reliable@gmail.com' })
   );
   t.mock.method(userRepository, 'setEmailVerificationTokenForUser', async () => ({
     matchedCount: 1,
@@ -676,12 +677,12 @@ test('POST /api/v1/auth/register still succeeds when verification email delivery
 
   const response = await request(app).post('/api/v1/auth/register').send({
     name: 'Ada',
-    email: 'reliable@example.com',
+    email: 'reliable@gmail.com',
     password: REGISTRATION_PASSWORD,
   });
 
   assert.equal(response.status, 201);
-  assert.ok(response.body.data.accessToken);
+  assert.equal(response.body.data.verificationRequired, true);
 });
 
 test('POST /api/v1/auth/login succeeds with valid credentials and creates a session', async (t) => {
@@ -708,6 +709,45 @@ test('POST /api/v1/auth/login succeeds with valid credentials and creates a sess
   assert.equal(response.headers['cache-control'], 'no-store');
 });
 
+
+test('POST /api/v1/auth/login refuses an unverified account with 403 AUTH_EMAIL_NOT_VERIFIED', async (t) => {
+  const passwordHash = await hashPassword('correct-password');
+  t.mock.method(userRepository, 'findByEmailWithPassword', async () =>
+    fakeUserDoc({ passwordHash, emailVerified: false })
+  );
+  let sessionCreated = false;
+  t.mock.method(sessionRepository, 'createSession', async ({ userId }) => {
+    sessionCreated = true;
+    return fakeSessionDoc(userId);
+  });
+
+  const response = await request(app).post('/api/v1/auth/login').send({
+    email: 'ada@example.com',
+    password: 'correct-password',
+  });
+
+  assert.equal(response.status, 403);
+  assert.equal(response.body.error.code, 'AUTH_EMAIL_NOT_VERIFIED');
+  assert.equal(sessionCreated, false);
+  assert.equal(response.body.data, undefined);
+});
+
+test('POST /api/v1/auth/register rejects placeholder and disposable email domains with 400', async (t) => {
+  const createUser = t.mock.method(userRepository, 'createUser', async () => {
+    throw new Error('must not be reached');
+  });
+  for (const email of ['ada@example.com', 'ada@mailinator.com', 'ada@nodot']) {
+    await resetAuthLimiter();
+    const response = await request(app).post('/api/v1/auth/register').send({
+      name: 'Ada',
+      email,
+      password: REGISTRATION_PASSWORD,
+    });
+    assert.equal(response.status, 400, email);
+    assert.equal(response.body.error.code, 'VALIDATION_ERROR', email);
+  }
+  assert.equal(createUser.mock.callCount(), 0);
+});
 test('POST /api/v1/auth/login returns the identical error for a wrong password and an unknown email', async (t) => {
   const passwordHash = await hashPassword('correct-password');
   t.mock.method(userRepository, 'findByEmailWithPassword', async (email) =>

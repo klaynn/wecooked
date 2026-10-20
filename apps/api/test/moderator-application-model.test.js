@@ -11,9 +11,13 @@ test('ModeratorApplication has the exact workflow fields and timestamps', () => 
   );
   assert.deepEqual(paths.sort(), [
     'createdAt',
+    'guidelinesAcceptedAt',
+    'guidelinesVersion',
     'rejectionReason',
     'reviewedAt',
     'reviewedBy',
+    'statement',
+    'statementErasedAt',
     'status',
     'updatedAt',
     'userId',

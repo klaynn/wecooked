@@ -18,7 +18,11 @@ const sessionId = '507f1f77bcf86cd799439402';
 const targetId = '507f1f77bcf86cd799439403';
 const token = signAccessToken({ userId, role: 'admin', sessionId });
 function authorized(builder) { return builder.set('Authorization', `Bearer ${token}`); }
+const auditLabels = require('../src/modules/audit/audit.labels');
 function mockIdentity(t, role = () => 'admin') {
+  // Name lookups need a database; the labels module has its own test.
+  t.mock.method(auditLabels, 'attachNames', async (records) =>
+    records.map((record) => ({ ...record, actorName: 'Test Admin', targetName: null })));
   t.mock.method(sessionRepository, 'findActiveById', async () => ({ _id: sessionId,
     userId, securityGeneration: 0, revokedAt: null }));
   t.mock.method(userRepository, 'findById', async () => ({ _id: userId,
@@ -57,7 +61,7 @@ test('Admin read uses bounded keyset response, legacy status, and required read 
   assert.deepEqual(Object.keys(response.body.data.auditLogs[0]).sort(), [
     'id', 'schemaVersion', 'integrityStatus', 'createdAt', 'eventType', 'actorKind',
     'actorUserId', 'actorRole', 'actorSessionId', 'targetType', 'targetId',
-    'outcome', 'reasonCode', 'metadata',
+    'outcome', 'reasonCode', 'metadata', 'actorName', 'targetName',
   ].sort());
   assert.equal(JSON.stringify(response.body).includes('private@example.com'), false);
   assert.equal(create.mock.callCount(), 1);
@@ -135,7 +139,7 @@ test('v2 read verifies HMAC and refuses a tampered page', async (t) => {
   assert.deepEqual(Object.keys(good.body.data.auditLogs[0]).sort(), [
     'id', 'schemaVersion', 'integrityStatus', 'createdAt', 'eventType', 'actorKind',
     'actorUserId', 'actorRole', 'actorSessionId', 'targetType', 'targetId',
-    'outcome', 'reasonCode', 'metadata',
+    'outcome', 'reasonCode', 'metadata', 'actorName', 'targetName',
   ].sort());
   assert.equal(JSON.stringify(good.body).includes(signed.integrity.digest), false);
   signed.actorRole = 'user';

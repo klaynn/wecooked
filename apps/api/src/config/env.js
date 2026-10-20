@@ -152,6 +152,10 @@ const envSchema = z
     // already-enrolled account's required proof in the lifecycle service.
     MFA_ROLLOUT_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
     MFA_ENROLLMENT_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+    // When true, moderators and admins must have an active authenticator factor before
+    // any staff capability works. Off by default so a deployment cannot lock the only
+    // admin out: enroll first, then turn this on.
+    STAFF_MFA_REQUIRED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
   })
   .superRefine((value, ctx) => {
     if (value.AUDIT_HMAC_KEYS && !Object.hasOwn(value.AUDIT_HMAC_KEYS, value.AUDIT_HMAC_CURRENT_KEY_ID)) {
@@ -164,6 +168,10 @@ const envSchema = z
       || value.AUDIT_CURSOR_HMAC_KEY === value.JWT_ACCESS_SECRET
       || value.AUDIT_SOURCE_HASH_KEY === value.JWT_ACCESS_SECRET)) {
       ctx.addIssue({ code: 'custom', path: ['AUDIT_CURSOR_HMAC_KEY'], message: 'audit keys must be distinct' });
+    }
+    if (value.STAFF_MFA_REQUIRED && !value.MFA_ENROLLMENT_ENABLED) {
+      // Without enrollment nobody could ever satisfy the requirement.
+      ctx.addIssue({ code: 'custom', path: ['STAFF_MFA_REQUIRED'], message: 'Requiring staff MFA needs MFA enrollment to be enabled' });
     }
     if (value.MFA_ENROLLMENT_ENABLED && !value.MFA_ROLLOUT_ENABLED) {
       ctx.addIssue({ code: 'custom', path: ['MFA_ENROLLMENT_ENABLED'], message: 'MFA enrollment requires the index rollout gate' });
@@ -286,6 +294,7 @@ function parseEnv(source) {
       sourceHashKey: parsed.AUDIT_SOURCE_HASH_KEY,
     },
     mfa: { rolloutEnabled: parsed.MFA_ROLLOUT_ENABLED, enrollmentEnabled: parsed.MFA_ENROLLMENT_ENABLED },
+    staffMfa: { required: parsed.STAFF_MFA_REQUIRED },
   };
 }
 

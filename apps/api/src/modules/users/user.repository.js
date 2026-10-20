@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const User = require('./user.model');
 const Session = require('../sessions/session.model');
 const { hasCapability } = require('../../shared/security/capabilities');
@@ -187,7 +188,7 @@ function promoteEligibleUserToModerator(id, session) {
       emailVerified: true,
       passwordHash: { $exists: true, $type: 'string', $ne: '' },
     },
-    { $set: { role: 'moderator' } },
+    { $set: { role: 'moderator', moderatorProbation: { startedAt: new Date(), approvedRecipes: 0 } } },
     { returnDocument: 'after', runValidators: true, ...(session ? { session } : {}) }
   );
 }
@@ -195,7 +196,7 @@ function promoteEligibleUserToModerator(id, session) {
 function demoteModeratorToUser(id, session) {
   return User.findOneAndUpdate(
     { _id: id, role: 'moderator' },
-    { $set: { role: 'user' } },
+    { $set: { role: 'user' }, $unset: { moderatorProbation: 1 } },
     { returnDocument: 'after', runValidators: true, ...(session ? { session } : {}) }
   );
 }
@@ -255,7 +256,16 @@ function resetPasswordByTokenHash({ tokenHash, passwordHash, now }) {
       status: 'active',
       passwordHash: { $exists: true, $type: 'string', $ne: '' },
     },
-    buildPasswordReplacementUpdate(passwordHash),
+    // Holding the emailed reset token proves control of the inbox, so a
+    // successful reset also verifies the address (and retires any pending
+    // verification credential).
+    (() => {
+      const update = buildPasswordReplacementUpdate(passwordHash);
+      update.$set.emailVerified = true;
+      update.$unset.emailVerificationTokenHash = 1;
+      update.$unset.emailVerificationExpiresAt = 1;
+      return update;
+    })(),
     { returnDocument: 'after', projection: { _id: 1, sessionGeneration: 1 } }
   );
 }
@@ -629,7 +639,39 @@ function reactivateMfaLogin(binding, { session } = {}) {
   return mfaQuery(filter, { $unset: { deactivatedAt: 1 }, $inc: { sessionGeneration: 1 } }, session);
 }
 
+// Whether the account has an active authenticator factor. Reads through the driver with
+// a one-field projection because `mfa` is select:false; the encrypted factor material and
+// recovery verifiers are never loaded for this check.
+async function isMfaEnabled(id) {
+  if (!mongoose.Types.ObjectId.isValid(id)) return false;
+  const document = await User.collection.findOne(
+    { _id: new mongoose.Types.ObjectId(String(id)) },
+    { projection: { 'mfa.state': 1 } }
+  );
+  return document?.mfa?.state === 'enabled';
+}
+
+// Used inside an admin's review transaction: the submitter must still be an active
+// moderator for their recipe to be approved.
+function findActiveModeratorById(id, session) {
+  const query = User.findOne({ _id: id, role: 'moderator', status: 'active', deactivatedAt: { $exists: false } });
+  return session ? query.session(session) : query;
+}
+
+// Counts one admin-approved recipe toward probation. A moderator without a probation
+// record (promoted before probation existed) is left untouched.
+function incrementModeratorApprovedRecipes(id, session) {
+  return User.findOneAndUpdate(
+    { _id: id, role: 'moderator', 'moderatorProbation.startedAt': { $exists: true } },
+    { $inc: { 'moderatorProbation.approvedRecipes': 1 } },
+    { returnDocument: 'after', ...(session ? { session } : {}) }
+  );
+}
+
 module.exports = {
+  isMfaEnabled,
+  findActiveModeratorById,
+  incrementModeratorApprovedRecipes,
   findPrivilegedActor,
   findMfaStateById,
   findMfaPrimaryIfCurrent,

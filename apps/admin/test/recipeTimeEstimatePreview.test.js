@@ -38,7 +38,7 @@ test('working time preview consumes the actual backend result and never saves a 
   const h=harness({form:form(),recipeId:'recipe',revision:'revision',busy:false});
   byType(h.render(),'input').props.onChange({target:{value:'8'}});
   await byType(h.render(),'button').props.onClick();
-  assert.match(text(h.render()),/ESTIMATED: 65 min/);assert.match(text(h.render()),/current form and is unsaved/);
+  assert.match(text(h.render()),/ESTIMATED: 73 min/);assert.match(text(h.render()),/current form and is unsaved/);
   assert.equal(calls.length,1);assert.match(calls[0].url,/\/recipes\/time-estimate\/preview$/);assert.equal(calls[0].options.method,'POST');
   assert.equal(h.props.form.prepTimeMinutes,'15');h.unmount();
 });
@@ -50,11 +50,11 @@ test('preview invalidates stale successes, form A-B-A, revision changes and unmo
   h.props={...h.props,form:{...h.props.form,prepTimeMinutes:'20'}};h.render();
   h.props={...h.props,form:form()};h.render();
   first.resolve(ok(estimateServingTime(servingTimePreviewInput(form(),'8'))));await pending;
-  assert.doesNotMatch(text(h.render()),/ESTIMATED: 65/);
+  assert.doesNotMatch(text(h.render()),/ESTIMATED: 73/);
   const second=deferred();globalThis.fetch=()=>second.promise;
   const pending2=byType(h.render(),'button').props.onClick();h.props={...h.props,revision:'two'};h.render();h.unmount();
   second.resolve(ok(estimateServingTime(servingTimePreviewInput(form(),'8'))));await pending2;
-  assert.doesNotMatch(text(h.render()),/ESTIMATED: 65/);
+  assert.doesNotMatch(text(h.render()),/ESTIMATED: 73/);
 });
 
 test('preview serializes rapid repeated clicks and ignores unrelated rerenders', async (t) => {
@@ -68,11 +68,11 @@ test('preview serializes rapid repeated clicks and ignores unrelated rerenders',
   h.props = { ...h.props, form: { ...h.props.form, title: 'Unrelated title edit' } }; h.render();
   assert.equal(calls, 1);
   pending.resolve(ok(estimateServingTime(servingTimePreviewInput(form(), '8')))); await first;
-  assert.match(text(h.render()), /ESTIMATED: 65 min/); assert.equal(calls, 1); h.unmount();
+  assert.match(text(h.render()), /ESTIMATED: 73 min/); assert.equal(calls, 1); h.unmount();
 });
 
 test('preview and policy controls retain unsupported/ratio limits and reviewed batch outcomes from backend',()=>{
-  for(const [b,s,p,c,total] of [[4,4,15,40,55],[4,8,15,40,65],[4,8,0,30,30],[9,21,15,40,65],[99,100,1,3,9]]) {
+  for(const [b,s,p,c,total] of [[4,4,15,40,55],[4,8,15,40,73],[4,8,0,30,38],[9,21,15,40,78],[99,100,1,3,4]]) {
     const input={baseServings:b,selectedServings:s,prepTimeMinutes:p,cookTimeMinutes:c};
     const result=recipeApi.parseServingTimePreview(estimateServingTime(input),input);assert.equal(result.totalTimeMinutes,total);
   }

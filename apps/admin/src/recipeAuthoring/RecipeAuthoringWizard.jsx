@@ -3,12 +3,18 @@ import { AlertTriangle, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import useRecipeAuthoring from './useRecipeAuthoring.js';
 import { AUTHORING_STEPS, STEP_LABELS } from './recipeAuthoringModel.js';
 import { shouldShowPublishAcknowledgement } from './recipeAuthoringState.js';
+import { isLockedForReview, reviewState, useProbation } from '../moderatorProbation.js';
 import RecipeAuthoringSteps from './RecipeAuthoringSteps.jsx';
 import './recipeAuthoring.css';
 
 export default function RecipeAuthoringWizard({ recipe, onClose, onSaved, onPublished, canUploadRecipeImage, onAuthorityLost }) {
   const authoring = useRecipeAuthoring({ recipe, onSaved, onPublished, onAuthorityLost });
   const { state, busy, back, next, saveCurrent, publish, requestClose, dispatch, reloadLatest } = authoring;
+  // A moderator on probation submits for admin review instead of publishing.
+  const probation = useProbation();
+  const reviewSnapshot = { publicationStatus: state.publicationStatus, review: state.review };
+  const reviewing = reviewState(reviewSnapshot);
+  const locked = isLockedForReview(reviewSnapshot);
   const stepIndex = AUTHORING_STEPS.indexOf(state.currentStep);
   const dialogRef = useRef(null);
   const acknowledgementRef = useRef(null);
@@ -62,6 +68,12 @@ export default function RecipeAuthoringWizard({ recipe, onClose, onSaved, onPubl
         <strong>Recipe changes go live when you save.</strong>
         <span>Save Recipe Changes updates the published Recipe. Private Spice Drafts stay hidden until you explicitly confirm Publish Spice Changes.</span>
       </aside>}
+      {reviewing && <aside className={`wc-author-banner review ${reviewing.kind}`} role="status" aria-label="Review status">
+        <strong>{reviewing.label}.</strong>{' '}
+        <span>{reviewing.kind === 'pending'
+          ? 'An admin will review this recipe. It cannot be edited or published until they decide.'
+          : `${reviewing.detail} Edit it and submit again.`}</span>
+      </aside>}
       {!state.isActive && <div className="wc-author-banner archived">This recipe is archived. Saved changes will become visible when it is restored.</div>}
       {state.formError && <div className="wc-author-error" role="alert"><AlertTriangle size={17} /><span>{state.formError}</span></div>}
       {state.notice && <div className="wc-author-notice" role="status">{state.notice}</div>}
@@ -71,8 +83,8 @@ export default function RecipeAuthoringWizard({ recipe, onClose, onSaved, onPubl
 
       {shouldShowPublishAcknowledgement(state) && <div className={`wc-author-ack${state.publishAcknowledgementError ? ' error' : ''}`}><label><input ref={acknowledgementRef} type="checkbox" checked={state.publishAcknowledged} disabled={busy || state.conflict || state.status === 'uncertain'} aria-invalid={state.publishAcknowledgementError ? 'true' : undefined} aria-errormessage={state.publishAcknowledgementError ? 'publish-acknowledgement-error' : undefined} aria-describedby={state.publishAcknowledgementError ? 'publish-acknowledgement-error' : undefined} onChange={(e) => dispatch({ type: 'ACKNOWLEDGE', value: e.target.checked })} /> I confirm that this recipe belongs to Filipino cuisine.</label>{state.publishAcknowledgementError && <div id="publish-acknowledgement-error" className="wc-author-ack-error" role="alert">{state.publishAcknowledgementError}</div>}</div>}
       <footer><div><button type="button" className="wc-btn-secondary" disabled={busy} onClick={close}>Cancel</button>{stepIndex > 0 && <button type="button" className="wc-btn-secondary" disabled={busy || state.conflict} onClick={back}><ChevronLeft size={16} /> Back</button>}</div><div>
-        <button type="button" className="wc-btn-secondary" disabled={busy || state.conflict || state.status === 'uncertain'} onClick={() => saveCurrent()}>{state.status === 'saving' || state.status === 'uploading' ? 'Saving…' : state.publicationStatus === 'published' ? 'Save Recipe Changes' : 'Save Recipe'}</button>
-        {state.currentStep !== 'review' ? <button type="button" className="wc-btn-primary" disabled={busy || state.conflict || state.status === 'uncertain'} onClick={next}>Next <ChevronRight size={16} /></button> : state.publicationStatus === 'draft' && <button type="button" className="wc-btn-primary" disabled={busy || state.conflict || state.status === 'uncertain'} onClick={publish}>{state.status === 'publishing' || state.status === 'recovering' ? 'Checking publication…' : 'Publish'}</button>}
+        <button type="button" className="wc-btn-secondary" disabled={busy || locked || state.conflict || state.status === 'uncertain'} onClick={() => saveCurrent()}>{state.status === 'saving' || state.status === 'uploading' ? 'Saving…' : state.publicationStatus === 'published' ? 'Save Recipe Changes' : 'Save Recipe'}</button>
+        {state.currentStep !== 'review' ? <button type="button" className="wc-btn-primary" disabled={busy || state.conflict || state.status === 'uncertain'} onClick={next}>Next <ChevronRight size={16} /></button> : state.publicationStatus === 'draft' && <button type="button" className="wc-btn-primary" disabled={busy || locked || state.conflict || state.status === 'uncertain'} onClick={publish}>{state.status === 'publishing' || state.status === 'recovering' ? (probation?.active ? 'Submitting…' : 'Checking publication…') : probation?.active ? 'Submit for review' : 'Publish'}</button>}
       </div></footer>
     </div>
 

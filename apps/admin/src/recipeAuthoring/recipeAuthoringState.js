@@ -46,6 +46,7 @@ export function initialAuthoringState({ recipe = null, readOnly = false } = {}) 
   return {
     mode: readOnly ? 'view' : recipe ? 'edit' : 'new', recipeId: recipe?.id || null,
     publicationStatus: recipe?.publicationStatus || (recipe ? 'published' : 'draft'), isActive: recipe?.isActive ?? true,
+    review: recipe?.review ?? null,
     saved: form, form, currentStep: recipe ? firstIncompleteStep(form) : 'basics', manageCooking: false,
     spiceGenerateRequested: false,
     updatedAt: recipe?.updatedAt || null, status: recipe ? 'loading' : 'idle',
@@ -64,6 +65,7 @@ export function recipeAuthoringReducer(state, action) {
     case 'LOAD_SUCCESS': {
       const form = formFromRecipe(action.recipe);
       return { ...state, recipeId: action.recipe.id, publicationStatus: action.recipe.publicationStatus || 'published', isActive: action.recipe.isActive,
+        review: action.recipe.review ?? null,
         saved: form, form, updatedAt: action.recipe.updatedAt, spiceAutomation: action.recipe.spiceAutomation || null,
         currentStep: action.keepStep ? state.currentStep : firstIncompleteStep(form), spiceGenerateRequested: false,
         status: 'idle', fieldErrors: {}, formError: '', conflict: false, reloadConfirmation: false,

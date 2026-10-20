@@ -145,7 +145,7 @@ access-token issuer unchanged.
 `toPublicUser` carries an `authIdentities` array so the client can show which
 providers are linked. Every response built with that serializer includes it —
 `GET /users/me`, `PATCH /users/me`, `POST /social/google/link`, and the
-register / login / Google-login session responses:
+login / Google-login session responses (and the `user` in the register response, which carries no session):
 
 ```js
 authIdentities: [{ provider: 'google', linkedAt: Date }]

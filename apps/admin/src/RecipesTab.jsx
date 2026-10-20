@@ -12,6 +12,7 @@ import {
 import RecipeAuthoringWizard from './recipeAuthoring/RecipeAuthoringWizard.jsx';
 import RecipeDetailsModal from './recipeAuthoring/RecipeDetailsModal.jsx';
 import { formatDuration, statusLabel } from './recipeAuthoring/recipeAuthoringModel.js';
+import { completionMessage, reviewState } from './moderatorProbation.js';
 import ManagementPagination from './ManagementPagination.jsx';
 import RecipeDraftReview from './RecipeDraftReview.jsx';
 import { Card } from './components/ui/card.jsx';
@@ -110,7 +111,7 @@ export default function RecipesTab({ canWrite = false, canUploadRecipeImage = fa
         onClose={close}
         onSaved={() => { draftWasSaved.current = true; }}
         onPublished={(recipe) => {
-          setNotice(`${recipe.title} was published.`);
+          setNotice(completionMessage(recipe));
           draftWasSaved.current = true;
           close();
         }}
@@ -187,12 +188,12 @@ export default function RecipesTab({ canWrite = false, canUploadRecipeImage = fa
     {!error && filters.status === 'active' && items.length > 0 && <div className="wc-rcp-count-note">The active view hides any recipe whose required ingredient has since been archived, so a page can show fewer than {PAGE_LIMIT} rows and the total can be a slight overcount. Switch status to “All” to see and fix those.</div>}
     {!error && <Card className="wc-catalog-table-card"><div className="wc-table-wrap">{loading && !items.length ? <div className="wc-rcp-status">Loading recipes…</div> : !items.length ? <div className="wc-empty"><ChefHat size={28} /><div>{hasActiveCriteria ? 'No recipes match these filters.' : 'No recipes are available in this view.'}{hasActiveCriteria && <button type='button' className='wc-recipe-empty-reset' onClick={clearFilters}>Clear filters and show active recipes</button>}</div></div> : <table className="wc-table"><thead><tr><th>Title</th><th>Category</th><th>Region</th><th>Difficulty</th><th>Prep</th><th>Cook</th><th>Servings</th><th>Dietary</th><th>Status</th><th>Actions</th></tr></thead><tbody>{items.map((recipe) => <tr key={recipe.id}>
       <td>{recipe.title}</td><td>{categoryLabel(recipe.category) || emDash}</td><td>{regionLabel(recipe.region) || emDash}</td><td>{recipe.difficulty ? <span className={`wc-pill ${recipe.difficulty}`}>{DIFFICULTY_LABELS[recipe.difficulty] || recipe.difficulty}</span> : emDash}</td><td>{recipe.prepTimeMinutes == null ? emDash : `${recipe.prepTimeMinutes}m`}</td><td>{recipe.cookTimeMinutes == null ? emDash : formatDuration(recipe.cookTimeMinutes)}</td><td>{recipe.servings ?? emDash}</td>
-      <td className="wc-rcp-tags">{recipe.dietaryTags?.length ? recipe.dietaryTags.map((tag) => <span className="wc-tag" key={tag}>{DIETARY_TAG_LABELS[tag] || tag}</span>) : emDash}</td><td><span className={`wc-pill ${recipe.isActive ? 'active' : 'inactive'}`}>{statusLabel(recipe)}</span></td>
+      <td className="wc-rcp-tags">{recipe.dietaryTags?.length ? recipe.dietaryTags.map((tag) => <span className="wc-tag" key={tag}>{DIETARY_TAG_LABELS[tag] || tag}</span>) : emDash}</td><td><span className={`wc-pill ${recipe.isActive ? 'active' : 'inactive'}`}>{statusLabel(recipe)}</span>{reviewState(recipe) && <span className={`wc-pill wc-review-pill ${reviewState(recipe).kind}`} title={reviewState(recipe).detail}>{reviewState(recipe).label}</span>}</td>
       <td>{rowState.id === recipe.id && rowState.error ? <div className="wc-rcp-confirm"><span className="wc-rcp-error">{rowState.error}</span><button className="wc-btn-secondary" onClick={reload}>Reload table</button><button className="wc-btn-secondary" onClick={() => setRowState({ id: null, error: '' })}>Dismiss</button></div> : confirmArchive?.id === recipe.id ? <div className="wc-rcp-confirm"><span>{recipe.publicationStatus === 'draft' ? 'Archive this Draft? Its publication state will be preserved.' : 'Archive this Published recipe? It will be hidden from users, but remain Published.'}</span><button className="wc-btn-primary" onClick={() => lifecycle(recipe, 'archive')}>Archive</button><button className="wc-btn-secondary" onClick={() => setConfirmArchive(null)}>Cancel</button></div> : <div className="wc-rcp-actions">
         <button className="wc-btn-secondary" onClick={() => open(recipe)}>{canWrite ? (recipe.publicationStatus === 'draft' ? (recipe.isActive ? 'Resume' : 'Edit draft') : 'Edit') : 'View'}</button>
         {canWrite && (recipe.isActive ? <button className="wc-icon-btn danger" aria-label={`Archive ${recipe.title}`} onClick={() => setConfirmArchive(recipe)}><Archive size={15} /></button> : <button className="wc-btn-secondary" onClick={() => lifecycle(recipe, 'restore')}><ArchiveRestore size={15} />{recipe.publicationStatus === 'draft' ? 'Restore Draft' : 'Restore Published recipe'}</button>)}
       </div>}</td></tr>)}</tbody></table>}</div></Card>}
-    {modal && canWrite && <RecipeAuthoringWizard recipe={modal === 'new' ? null : modal} canUploadRecipeImage={canUploadRecipeImage} onAuthorityLost={onAuthorityLost} onClose={close} onSaved={reload} onPublished={(recipe) => { setNotice(`${recipe.title} was published.`); reload(); close(); }} />}
+    {modal && canWrite && <RecipeAuthoringWizard recipe={modal === 'new' ? null : modal} canUploadRecipeImage={canUploadRecipeImage} onAuthorityLost={onAuthorityLost} onClose={close} onSaved={reload} onPublished={(recipe) => { setNotice(completionMessage(recipe)); reload(); close(); }} />}
     {modal && !canWrite && <RecipeDetailsModal recipeId={modal.id} onClose={close} />}
   </div>;
 }

@@ -174,8 +174,8 @@ test('servings must be a positive integer within a reasonable bound', async () =
   await assert.rejects(() => baseRecipe({ servings: 0 }).validate());
   await assert.rejects(() => baseRecipe({ servings: -1 }).validate());
   await assert.rejects(() => baseRecipe({ servings: 1.5 }).validate());
-  await assert.rejects(() => baseRecipe({ servings: Recipe.MAX_SERVINGS + 1 }).validate());
-  await assert.doesNotReject(() => baseRecipe({ servings: Recipe.MAX_SERVINGS }).validate());
+  await assert.rejects(() => baseRecipe({ servings: Recipe.MAX_AUTHORED_SERVINGS + 1 }).validate());
+  await assert.doesNotReject(() => baseRecipe({ servings: Recipe.MAX_AUTHORED_SERVINGS }).validate());
 });
 
 test('ingredients allows an empty Draft list and rejects more than the maximum', async () => {

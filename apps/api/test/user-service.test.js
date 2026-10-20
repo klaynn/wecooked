@@ -1176,13 +1176,42 @@ test('Google reactivation forwards the same exact generation fence as password l
 });
 test('deactivation returns the exact generation from the winning write', async (t) => {
   let captured;
+  const passwordHash = await hashPassword('Correct-Pass1!');
+  t.mock.method(userRepository, 'findByIdWithPassword', async () => fakeUser({ passwordHash }));
   t.mock.method(userRepository, 'deactivateIfActive', async (args) => {
     captured = args;
     return fakeUser({ sessionGeneration: 9 });
   });
-  const result = await userService.deactivate({ userId: TARGET_USER_ID });
+  const result = await userService.deactivate({
+    userId: TARGET_USER_ID,
+    currentPassword: 'Correct-Pass1!',
+  });
   assert.deepEqual(captured, { userId: TARGET_USER_ID });
   assert.deepEqual(result, { userId: TARGET_USER_ID, sessionGeneration: 9 });
+});
+
+test('deactivation refuses a missing or wrong password for a local-password account', async (t) => {
+  const passwordHash = await hashPassword('Correct-Pass1!');
+  t.mock.method(userRepository, 'findByIdWithPassword', async () => fakeUser({ passwordHash }));
+  const deactivateIfActive = t.mock.method(userRepository, 'deactivateIfActive', async () => {
+    throw new Error('must not deactivate');
+  });
+  for (const currentPassword of [undefined, '', 'Wrong-Pass1!']) {
+    await assert.rejects(
+      userService.deactivate({ userId: TARGET_USER_ID, currentPassword }),
+      (error) => error.statusCode === 400 && error.code === 'AUTH_CURRENT_PASSWORD_INVALID'
+    );
+  }
+  assert.equal(deactivateIfActive.mock.callCount(), 0);
+});
+
+test('deactivation of an account with no local password (Google-only) needs no password', async (t) => {
+  t.mock.method(userRepository, 'findByIdWithPassword', async () =>
+    fakeUser({ passwordHash: undefined })
+  );
+  t.mock.method(userRepository, 'deactivateIfActive', async () => fakeUser({ sessionGeneration: 3 }));
+  const result = await userService.deactivate({ userId: TARGET_USER_ID });
+  assert.deepEqual(result, { userId: TARGET_USER_ID, sessionGeneration: 3 });
 });
 
 function adminStatus(status, targetUserId = TARGET_USER_ID) {

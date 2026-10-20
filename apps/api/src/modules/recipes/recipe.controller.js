@@ -2,7 +2,7 @@ const recipeService = require('./recipe.service');
 const spiceAutomationService = require('./recipe-spice-automation.service');
 const spiceDraftService = require('./recipe-spice-draft.service');
 const recipeUrlImportService = require('./recipe-url-import.service');
-const { toPublicRecipe, toStaffRecipe, toServingTimeEstimate } = require('./recipe.serializer');
+const { toPublicRecipe, toStaffRecipe, toReviewQueueItem, toServingTimeEstimate } = require('./recipe.serializer');
 const { sendSuccess } = require('../../shared/http/response');
 const { asyncHandler } = require('../../shared/http/async-handler');
 const { CAPABILITIES, hasCapability } = require('../../shared/security/capabilities');
@@ -141,6 +141,34 @@ const publishRecipe = asyncHandler(async (req, res) => {
   sendSuccess(res, { recipe: toStaffRecipe(recipe, { includeCooking: true }) });
 });
 
+const submitForReview = asyncHandler(async (req, res) => {
+  const recipe = await recipeService.submitRecipeForReview(req.params.recipeId, req.body, {
+    actorId: req.auth.userId, actorSessionId: req.auth.sessionId,
+  });
+  sendSuccess(res, { recipe: toStaffRecipe(recipe, { includeCooking: true }) });
+});
+
+const listReviewQueue = asyncHandler(async (req, res) => {
+  const { page, limit } = req.validated.query;
+  const { items, total } = await recipeService.listRecipeReviewQueue({ page, limit });
+  res.set('Cache-Control', 'no-store');
+  sendSuccess(res, { recipes: items.map(toReviewQueueItem), pagination: toPagination({ page, limit, total }) });
+});
+
+const approveReview = asyncHandler(async (req, res) => {
+  const recipe = await recipeService.approveRecipeReview(req.params.recipeId, req.body, {
+    actorId: req.auth.userId, actorSessionId: req.auth.sessionId,
+  });
+  sendSuccess(res, { recipe: toStaffRecipe(recipe, { includeCooking: true }) });
+});
+
+const rejectReview = asyncHandler(async (req, res) => {
+  const recipe = await recipeService.rejectRecipeReview(req.params.recipeId, req.body, {
+    actorId: req.auth.userId, actorSessionId: req.auth.sessionId,
+  });
+  sendSuccess(res, { recipe: toStaffRecipe(recipe, { includeCooking: true }) });
+});
+
 const getRecipePublishReadiness = asyncHandler(async (req, res) => {
   const { recipeId } = req.params;
   const publishReadiness = await recipeService.getRecipePublishReadiness(recipeId, req.body);
@@ -202,6 +230,10 @@ module.exports = {
   updateRecipeSpiceAutomation,
   getRecipePublishReadiness,
   publishRecipe,
+  submitForReview,
+  listReviewQueue,
+  approveReview,
+  rejectReview,
   archiveRecipe,
   restoreRecipe,
   importRecipeUrl,

@@ -100,6 +100,7 @@ export default function SecurityScreen({ navigation }) {
   };
 
   const [deactivateConfirmation, setDeactivateConfirmation] = useState('');
+  const [deactivatePassword, setDeactivatePassword] = useState('');
   const [deactivateError, setDeactivateError] = useState(null);
   const [deactivateBusy, setDeactivateBusy] = useState(false);
   const handleDeactivate = async () => {
@@ -109,7 +110,7 @@ export default function SecurityScreen({ navigation }) {
     setDeactivateBusy(true);
     setDeactivateError(null);
     try {
-      await deactivate();
+      await deactivate({ currentPassword: deactivatePassword });
     } catch (err) {
       if (ownsAccountOperation(operation)) setDeactivateError(getAuthErrorMessage(err));
     } finally {
@@ -508,7 +509,8 @@ export default function SecurityScreen({ navigation }) {
         </View>
 
         <Text style={[styles.groupTitle, { marginTop: spacing.md }]}>DEACTIVATE ACCOUNT</Text>
-        <Text style={[styles.rowSub, styles.deactivationCopy]}>Deactivation is reversible. Sign in normally to reactivate your account. Type DEACTIVATE to continue.</Text>
+        <Text style={[styles.rowSub, styles.deactivationCopy]}>Deactivation is reversible. Sign in normally to reactivate your account. Enter your password and type DEACTIVATE to continue.</Text>
+        <Input label="Current password" value={deactivatePassword} onChangeText={setDeactivatePassword} secureTextEntry autoCapitalize="none" autoComplete="current-password" editable={!deactivateBusy} />
         <Input label="Confirmation" value={deactivateConfirmation} onChangeText={setDeactivateConfirmation} autoCapitalize="characters" editable={!deactivateBusy} />
         {deactivateError ? <Text style={styles.fieldError}>{deactivateError}</Text> : null}
         <Button title="Deactivate Account" variant="outline" onPress={handleDeactivate} loading={deactivateBusy} disabled={deactivateBusy || deactivateConfirmation !== 'DEACTIVATE'} />

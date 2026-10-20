@@ -98,6 +98,19 @@ const NEW_PASSWORD_ERROR_MESSAGES = Object.freeze({
   MAX_BYTES: `Password must be ${PASSWORD_MAX_UTF8_BYTES} UTF-8 bytes or fewer.`,
 });
 
+// The same rules as validateNewPassword, as plain data, for clients that cannot import this
+// package (the API's web password-reset page embeds them). Regex sources are meant to be
+// compiled with the 'u' flag.
+const NEW_PASSWORD_RULES = Object.freeze({
+  minChars: PASSWORD_MIN_CHARS,
+  maxBytes: PASSWORD_MAX_UTF8_BYTES,
+  uppercase: UPPERCASE_LETTER_PATTERN.source,
+  lowercase: LOWERCASE_LETTER_PATTERN.source,
+  digit: ASCII_DIGIT_PATTERN.source,
+  special: APPROVED_SPECIAL_PATTERN.source,
+  supported: SUPPORTED_PASSWORD_PATTERN.source,
+});
+
 // Dependency-free and consistent with UTF-8 encoders: lone UTF-16 surrogates
 // count as the three-byte replacement character, while valid surrogate pairs
 // count as one four-byte Unicode code point.
@@ -149,11 +162,87 @@ function validateNewPassword(password) {
   return errors;
 }
 
+// Moderator application. One short plain-text answer, kept deliberately small:
+// it is the only free text the applicant supplies, so it is bounded, link-free
+// and markup-free. The API and the admin form share these rules.
+const MODERATOR_STATEMENT_MIN_CHARS = 30;
+const MODERATOR_STATEMENT_MAX_CHARS = 500;
+const MODERATOR_STATEMENT_MAX_PARAGRAPHS = 3;
+const MODERATOR_GUIDELINES_VERSION = '2026-10-v1';
+// A newly approved moderator's recipes need admin review until this many have been approved.
+const MODERATOR_PROBATION_APPROVED_RECIPES = 10;
+const RECIPE_REVIEW_REJECTION_MAX_CHARS = 500;
+// An applicant's free-text answer is erased this many days after the decision on it.
+const MODERATOR_STATEMENT_RETENTION_DAYS = 90;
+const MODERATOR_STATEMENT_ERROR_MESSAGES = Object.freeze({
+  MIN: `Write at least ${MODERATOR_STATEMENT_MIN_CHARS} characters.`,
+  MAX: `Keep it to ${MODERATOR_STATEMENT_MAX_CHARS} characters or fewer.`,
+  PARAGRAPHS: `Use at most ${MODERATOR_STATEMENT_MAX_PARAGRAPHS} paragraphs.`,
+  MARKUP: 'Remove the < and > characters. Plain text only.',
+  LINKS: 'Remove links. Describe your experience in your own words.',
+  CONTROL: 'Remove unsupported characters.',
+});
+
+// Normalises line endings, trims, trims each line's trailing spaces and
+// collapses runs of blank lines to one blank line.
+function normalizeModeratorStatement(value) {
+  return String(value ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/g, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+// Control, invisible and line/paragraph-separator code points are refused;
+// the line feed is the only control character allowed (it separates lines).
+function hasUnsupportedStatementCharacter(text) {
+  for (const character of text) {
+    const code = character.codePointAt(0);
+    if (code === 10) continue;
+    if (code < 32 || (code >= 127 && code <= 159)) return true;
+    if ((code >= 0x200b && code <= 0x200f) || code === 0x2028 || code === 0x2029 || code === 0xfeff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Returns a list of messages for a statement (empty list means acceptable).
+// Expects normalizeModeratorStatement output.
+function validateModeratorStatement(value) {
+  const errors = [];
+  const text = typeof value === 'string' ? value : '';
+  const length = [...text].length;
+  if (length < MODERATOR_STATEMENT_MIN_CHARS) errors.push(MODERATOR_STATEMENT_ERROR_MESSAGES.MIN);
+  if (length > MODERATOR_STATEMENT_MAX_CHARS) errors.push(MODERATOR_STATEMENT_ERROR_MESSAGES.MAX);
+  if (text.split(/\n\s*\n/).filter((part) => part.trim()).length > MODERATOR_STATEMENT_MAX_PARAGRAPHS) {
+    errors.push(MODERATOR_STATEMENT_ERROR_MESSAGES.PARAGRAPHS);
+  }
+  if (/[<>]/.test(text)) errors.push(MODERATOR_STATEMENT_ERROR_MESSAGES.MARKUP);
+  if (/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\bhttps?\b)/i.test(text)) {
+    errors.push(MODERATOR_STATEMENT_ERROR_MESSAGES.LINKS);
+  }
+  if (hasUnsupportedStatementCharacter(text)) errors.push(MODERATOR_STATEMENT_ERROR_MESSAGES.CONTROL);
+  return errors;
+}
+
 module.exports = {
   PASSWORD_MIN_CHARS,
   PASSWORD_MAX_UTF8_BYTES,
   PASSWORD_ALLOWED_SPECIAL_CHARS,
   EMAIL_MAX_CHARS,
+  MODERATOR_STATEMENT_MIN_CHARS,
+  MODERATOR_STATEMENT_MAX_CHARS,
+  MODERATOR_STATEMENT_MAX_PARAGRAPHS,
+  MODERATOR_GUIDELINES_VERSION,
+  MODERATOR_PROBATION_APPROVED_RECIPES,
+  RECIPE_REVIEW_REJECTION_MAX_CHARS,
+  MODERATOR_STATEMENT_RETENTION_DAYS,
+  MODERATOR_STATEMENT_ERROR_MESSAGES,
+  normalizeModeratorStatement,
+  validateModeratorStatement,
   INGREDIENT_CATEGORIES,
   INGREDIENT_CATEGORY_LABELS,
   RECIPE_REGIONS,
@@ -163,6 +252,7 @@ module.exports = {
   RECIPE_DIETARY_TAGS,
   RECIPE_DIETARY_TAG_LABELS,
   NEW_PASSWORD_ERROR_MESSAGES,
+  NEW_PASSWORD_RULES,
   utf8ByteLength,
   validateNewPassword,
 };

@@ -117,3 +117,39 @@ test('a JSON body over the 1mb limit returns a safe 413 without leaking parser i
   assert.equal(raw.includes('entity.too.large'), false);
   assert.equal(raw.includes('limit'), false);
 });
+
+// The API's own web pages (verify-email, reset-password) call it from its own origin.
+test('a request from the API\'s own origin is same-origin and allowed without being listed', async () => {
+  const response = await request(app)
+    .post('/api/v1/auth/verify-email')
+    .set('Host', 'api.wecooked.test')
+    .set('Origin', 'http://api.wecooked.test')
+    .send({});
+  // Past CORS: the strict body schema rejects the empty body instead.
+  assert.equal(response.status, 400);
+  assert.equal(response.body.error.code, 'VALIDATION_ERROR');
+  assert.equal(response.headers['access-control-allow-origin'], 'http://api.wecooked.test');
+});
+
+test('only an exact scheme, host and port match counts as the API\'s own origin', async () => {
+  for (const [host, origin] of [
+    ['api.wecooked.test', 'https://api.wecooked.test'],
+    ['api.wecooked.test:5000', 'http://api.wecooked.test'],
+    ['api.wecooked.test', 'http://api.wecooked.test:5000'],
+    ['api.wecooked.test', 'http://evil.example.com'],
+    ['api.wecooked.test', 'http://api.wecooked.test.evil.example.com'],
+    ['api.wecooked.test', 'null'],
+  ]) {
+    const response = await request(app).post('/api/v1/auth/verify-email')
+      .set('Host', host).set('Origin', origin).send({});
+    assert.equal(response.status, 403, `${origin} vs ${host}`);
+    assert.equal(response.body.error.code, 'CORS_NOT_ALLOWED', `${origin} vs ${host}`);
+  }
+});
+
+test('the same-origin allowance does not weaken the allowlist for other origins', async () => {
+  const listed = await request(app).get('/api/v1/health').set('Origin', 'http://localhost:5173');
+  assert.equal(listed.status, 200);
+  const unlisted = await request(app).get('/api/v1/health').set('Origin', 'https://evil.example.com');
+  assert.equal(unlisted.status, 403);
+});

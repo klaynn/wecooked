@@ -237,3 +237,49 @@ Arithmetic evidence at this checkpoint: 10 recipe-shaped/edge examples, 240,000 
 | 4 | 8 | 15 | 40 | 105 min | Only with reviewed 4-servings/40-minutes batch rule |
 
 **Approval/enable gate:** owner rule/scope approval is satisfied for this gated local implementation. Automated arithmetic evidence alone does not validate accuracy on real recipes. Owner review of representative actual recipes (including equipment/batch capacity) remains required before live enablement. Public GET requires `COOKING_AUTO1_SERVING_TIME_ENABLED` to equal the literal `true`; an unset/other value returns 503 `SERVING_TIME_ESTIMATES_DISABLED`. Staff preview remains available without enabling public estimates and never persists a recipe. No shared/live flag is enabled by this slice. Full acceptance remains pending live API, Moderator browser, iPhone/accessibility and real-recipe review. Other draft provisions remain unfrozen.
+
+## 12. Owner-approved amendment: Cook Mode Auto timer and two-way serving-time scaling — 2026-10-19
+
+**Status: OWNER APPROVED; SOURCE AND TESTS PASS LOCALLY; LIVE ENABLEMENT AND DEVICE ACCEPTANCE PENDING.** This section amends sections 4 and 11 and supersedes them only where stated below. Their history is preserved. Spice automation (section 2) is unchanged: the existing heat-usage preview and draft flow remains the authoritative implementation.
+
+### 12.1 Cook Mode Auto timer (amends section 4)
+
+Section 4's rule "never derive individual step alarms by dividing prep+cook total" is relaxed for an owner-approved, clearly labelled **Auto** mode, with Manual always available. Precedence per step:
+
+1. Moderator-authored exact `(stepOrder, servings, spiceLevel)` preset. Unchanged and never overridden.
+2. A duration stated in the step text (for example "simmer 20 minutes", "10-15 min"; ranges use the upper bound; capped at 3 hours).
+3. A share of the remaining recipe time, weighted by step length, whole minutes, minimum one minute. The total is the selected-serving backend estimate when present, otherwise authored prep + cook. Shown as ESTIMATED.
+
+Prep minutes go to prep-like steps and cook minutes to cooking steps (classified from the step text; unclear steps count as prep until the first cooking step), and step-text durations are taken out of their pool first. Auto mode starts the step timer as the step opens (Start cooking and Next Step). A running or paused timer is never replaced; a finished one is cleared first. Manual mode never auto-starts. No moderator input is required and no backend or schema change is involved. The estimate is never an authoritative preset. The per-step prep/cook flag and parallel step timers are not approved and are deferred.
+
+### 12.2 Two-way serving-time scaling (amends section 11.1 and 11.2)
+
+Policy identifier, response schema, DTO keys, source labels and the 4x ratio and 2880-minute limits are unchanged. For `s != b` under the default `heuristic` policy, with integer arithmetic only:
+
+```text
+delta = floor((2 * x * |s - b| + m * b) / (2 * m * b))      // x * |s - b| / (m * b), rounded half-up to a minute
+x' = s > b ? x + delta : x - delta
+prep: m = 2 (half the proportional change)     cook: m = 4 (a quarter)
+```
+
+Results are whole minutes with no 5-minute rounding, so each extra serving changes the time smoothly (an earlier 5-minute ceiling version made the time jump and then stay flat and was replaced on 2026-10-19). Reductions never exceed half the prep time or a quarter of the cook time. `s == b` returns the authored baseline. Policy modes: `heuristic` scales prep and cook; new `prep_only` scales prep only and holds cook at the authored value; `authored_only` returns the baseline at or below base servings and `moderator_disabled` above; `reviewed_batch` replaces cook with `ceil(s / servingsPerBatch) * minutesPerBatch` for any `s != b`. `prep_only` is the only new moderator control and is selectable in the existing time-policy dropdown. Heuristic results are labelled ESTIMATED with a scaled-estimate caveat. Existing saved policies remain valid; a saved `reviewed_batch` rule now also scales below base servings. Mobile requests and displays estimates for any `s != b`.
+
+### 12.3 Paths and evidence
+
+Source: `apps/api/src/modules/recipes/{recipe.model,recipe.validation,recipe.service}.js`; `apps/admin/src/recipeAuthoring/RecipeAuthoringSteps.jsx`; `apps/mobile/src/{screens/CookModeScreen,screens/RecipeDetailScreen,api/recipeService,utils/autoStepTimer}.js`. Tests: `apps/api/test/{recipe-service,recipe-routes}.test.js`, `apps/admin/test/recipeTimeEstimatePreview.test.js`, `apps/mobile/__tests__/{autoStepTimer,cookModeInteraction,recipeDetailStaticAudit}.test.js`.
+
+Local evidence 2026-10-19 (TESTS PASS only, not review or runtime): API recipe suites 394 of 395 pass, 0 fail (one skipped); admin time and authoring suites 61 of 61; mobile Cook Mode, Recipe Detail, timer and recipe-service suites 345 of 345. Not run: live API with the flag enabled, Moderator browser, iPhone and accessibility acceptance, representative real-recipe review.
+
+### 12.4 Gates still open
+
+`COOKING_AUTO1_SERVING_TIME_ENABLED` stays unset in shared and live environments until the owner reviews representative real recipes, marking oven-style recipes `prep_only`. Per-recipe time table, parallel step timers, Cook Mode recovery and auth idle policy remain deferred per sections 7 and 8.
+
+### 12.5 Concurrent step timers (owner approved 2026-10-19; amends 12.1)
+
+Cook Mode keeps one timer per step instead of one timer for the whole screen, so a step's timer keeps running when the user moves on. Rules:
+
+- Tapping Next starts the new step's timer (Auto mode) and leaves every earlier timer running. Earlier timers are shown as chips ("Step 1 · 09:00") and a chip jumps to its step, where Pause/Resume/Reset apply to that step's timer only.
+- At most 4 timers may be running or paused at once. A fifth is not started and a message says so. Finished timers do not count and stay as "Done" chips until reset.
+- A step that already has a timer (running, paused or finished) is never restarted by Back/Next. A timer started on the prep screen belongs to step 1.
+- Each completion is announced as "Step N timer complete". Leaving Cook Mode while any timer is active asks once to discard all timers. Absolute end times and AppState reconciliation are unchanged.
+- Not persisted. Recovery after the process is killed remains the deferred section 7 work.

@@ -173,6 +173,33 @@ function actorId(value) {
   return String(value._id || value);
 }
 
+function toReview(review) {
+  if (!review) return null;
+  return {
+    status: review.status,
+    submittedAt: review.submittedAt ?? null,
+    submittedBy: actorId(review.submittedBy),
+    reviewedAt: review.reviewedAt ?? null,
+    reviewedBy: actorId(review.reviewedBy),
+    rejectionReason: review.rejectionReason ?? null,
+  };
+}
+
+// Admin review queue row: enough to choose what to open, never the full recipe.
+function toReviewQueueItem(recipe) {
+  const submitter = recipe.review?.submittedBy;
+  return {
+    id: String(recipe._id),
+    title: recipe.title,
+    region: recipe.region ?? null,
+    category: recipe.category ?? null,
+    imageUrl: recipe.imageUrl ?? null,
+    updatedAt: recipe.updatedAt,
+    submittedAt: recipe.review?.submittedAt ?? null,
+    submittedBy: submitter ? { id: String(submitter._id || submitter), name: submitter.name ?? null } : null,
+  };
+}
+
 // Staff-only representation. Normal consumer responses continue to use
 // toPublicRecipe and therefore never expose actor attribution.
 function toStaffRecipe(recipe, options) {
@@ -191,6 +218,7 @@ function toStaffRecipe(recipe, options) {
     updatedBy: actorId(recipe.updatedBy),
     publishedBy: actorId(recipe.publishedBy),
     publishedAt: recipe.publishedAt ?? null,
+    review: toReview(recipe.review),
     nutritionSource: recipe.nutrition == null ? null : toStaffNutritionSource(recipe.nutritionProvenance),
     servingTimePolicy: recipe.servingTimePolicy == null ? null : {
       schemaVersion: recipe.servingTimePolicy.schemaVersion,
@@ -219,6 +247,7 @@ module.exports = {
   toServingTimeEstimate,
   toPublicRecipe,
   toStaffRecipe,
+  toReviewQueueItem,
   toStructuredSteps,
   toDuplicateCandidateRecipe,
   toPublicNutrition,

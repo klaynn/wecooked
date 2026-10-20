@@ -17,7 +17,7 @@ const router = require('../src/modules/auth/auth.routes');
 const context = { ip: '127.0.0.1', clientFamily: 'mobile' };
 const userId = '507f1f77bcf86cd799439011';
 const challenge = { mfaRequired: true, challengeId: `synthetic-v1~${'a'.repeat(64)}`, expiresAt: '2026-10-18T00:05:00.000Z' };
-const user = () => ({ _id: userId, name: 'Synthetic User', email: 'synthetic@example.com', role: 'user', status: 'active',
+const user = () => ({ _id: userId, name: 'Synthetic User', email: 'synthetic@example.com', role: 'user', status: 'active', emailVerified: true,
   passwordHash: 'verified-hash', sessionGeneration: 4, mfa: { factorVersion: 2, state: 'enabled' } });
 function app() {
   const value = express(); value.use(express.json()); value.use('/auth', router);
@@ -130,6 +130,28 @@ test('verification quota response supplies Retry-After and no-store', async (t) 
   const result = await request(app()).post('/auth/mfa/challenges/verify').send({ challengeId: 'synthetic', factor: 'recovery', code: 'invalid' });
   assert.equal(result.status, 429); assert.equal(result.headers['retry-after'], '900');
   assert.equal(result.headers['cache-control'], 'no-store');
+});
+
+test('definitive MFA verification rejections audit auth.login.failed; quota and outage do not', async (t) => {
+  const audit = require('../src/modules/audit/audit.service');
+  const events = [];
+  t.mock.method(audit, 'insertV2', async (event) => { events.push(event); });
+  const server = app();
+  const body = { challengeId: challenge.challengeId, factor: 'totp', code: 'invalid' };
+  const cases = [['MFA_CHALLENGE_INVALID', 401, true], ['MFA_CHALLENGE_EXPIRED', 410, true],
+    ['MFA_INVALID_PROOF', 401, true], ['MFA_RATE_LIMITED', 429, false], ['MFA_SECURITY_STORE_UNAVAILABLE', 503, false]];
+  for (const [code, statusCode, audited] of cases) {
+    const mock = t.mock.method(auth, 'verifyMfaLoginChallenge', async () => { throw Object.assign(new Error('safe denial'), { code, statusCode }); });
+    events.length = 0;
+    const result = await request(server).post('/auth/mfa/challenges/verify').send(body);
+    assert.equal(result.status, statusCode);
+    assert.equal(events.length, audited ? 1 : 0, code);
+    if (audited) {
+      assert.equal(events[0].eventType, 'auth.login.failed'); assert.equal(events[0].actorKind, 'anonymous');
+      assert.equal(events[0].outcome, 'denied'); assert.ok(!JSON.stringify(events[0]).includes(challenge.challengeId));
+    }
+    mock.mock.restore();
+  }
 });
 
 test('password and Google challenge-issuance quotas both expose bounded Retry-After', async (t) => {

@@ -1,7 +1,7 @@
 const ModeratorApplication = require('./moderator-application.model');
 
-function createPending(userId) {
-  return ModeratorApplication.create({ userId });
+function createPending(userId, details = {}) {
+  return ModeratorApplication.create({ userId, ...details });
 }
 
 function findPendingByUserId(userId) {
@@ -22,7 +22,34 @@ function findManyForAdmin({ status, skip, limit }) {
     .sort({ createdAt: -1, _id: -1 })
     .skip(skip)
     .limit(limit)
-    .populate({ path: 'userId', select: '_id name email emailVerified role status' });
+    .populate({ path: 'userId', select: '_id name email emailVerified role status createdAt moderatorProbation' });
+}
+
+// Decided applications for the given applicants, newest first, so the reviewer
+// can see an applicant's earlier outcomes. Excludes the application under review.
+function findDecidedHistoryForUsers(userIds, excludeIds = []) {
+  if (!userIds.length) return Promise.resolve([]);
+  return ModeratorApplication.find({
+    userId: { $in: userIds },
+    status: { $in: ['approved', 'rejected'] },
+    _id: { $nin: excludeIds },
+  })
+    .sort({ createdAt: -1, _id: -1 })
+    .select('_id userId status createdAt reviewedAt rejectionReason')
+    .lean();
+}
+
+// Erases the free-text answer of decided applications past the retention cutoff. Pending
+// applications are never matched. Idempotent: an erased answer no longer matches.
+function eraseDecidedStatements({ decidedBefore, erasedAt }) {
+  return ModeratorApplication.updateMany(
+    {
+      status: { $in: ['approved', 'rejected'] },
+      reviewedAt: { $lt: decidedBefore },
+      statement: { $exists: true },
+    },
+    { $unset: { statement: 1 }, $set: { statementErasedAt: erasedAt } }
+  );
 }
 
 function countByStatus(status) {
@@ -58,6 +85,8 @@ module.exports = {
   findLatestByUserId,
   findById,
   findManyForAdmin,
+  findDecidedHistoryForUsers,
+  eraseDecidedStatements,
   countByStatus,
   approvePending,
   rejectPending,

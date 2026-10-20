@@ -9,8 +9,8 @@ export function getStaffState() {
   return api.get(staffPaths.state);
 }
 
-export function applyAsModerator() {
-  return execute(staffRequests.apply());
+export function applyAsModerator(details) {
+  return execute(staffRequests.apply(details));
 }
 
 export function listModeratorApplications({ status = 'pending', page = 1, limit = 20 } = {}) {

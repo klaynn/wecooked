@@ -64,12 +64,12 @@ test('accepts valid whole-minute ISO duration forms and rejects fractions before
   }
 });
 
-test('maps every exact serving/person yield form with normalization and 1-100 boundaries', () => {
+test('maps every exact serving/person yield form with normalization and 1-30 boundaries', () => {
   const accepted = [
     ['1 serving', 1], ['4 servings', 4], ['0004 servings', 4], ['1 person', 1], ['6 people', 6],
     ['Serves 4', 4], ['SERVES\t4 SERVING', 4], [' serves 4 servings ', 4],
     ['Serves 4 person', 4], ['Serves 4 people', 4],
-    ['Makes 4 serving', 4], ['  MAKES\n１００ SERVINGS  ', 100],
+    ['Makes 4 serving', 4], ['  MAKES\n３０ SERVINGS  ', 30],
   ];
   for (const [value, servings] of accepted) {
     const result = parseRecipeIntake(JSON.stringify(recipe({ recipeYield: value })));
@@ -107,7 +107,7 @@ test('rejects the required ambiguous yield matrix and exact-vocabulary near miss
 test('rejects missing semantics, unsupported shapes, bounds, fractions, qualifiers, and multiple numbers', () => {
   const rejected = [
     '', '   ', null, true, [], {}, { '@type': 'QuantitativeValue', value: 4, unitText: 'servings' },
-    0, 101, 4.5, '0 servings', '101 servings', '−4 servings', '+4 servings', '4½ servings', '4.5 servings',
+    0, 31, 4.5, '0 servings', '31 servings', '−4 servings', '+4 servings', '4½ servings', '4.5 servings',
     '4/5 servings', '4 to 6 servings', '4 through 6 servings', '4 or 6 servings',
     'approximately 4 servings', 'approx. 4 servings', 'around 4 servings', 'up to 4 servings',
     'at least 4 servings', '~4 servings', 'four servings', 'dozen servings', '4 and a half servings',
@@ -116,7 +116,7 @@ test('rejects missing semantics, unsupported shapes, bounds, fractions, qualifie
     const result = parseRecipeIntake(JSON.stringify(recipe({ recipeYield: value })));
     assert.equal(result.values.servings, undefined, JSON.stringify(value));
     assert.deepEqual(result.invalid.map(({ field }) => field), ['recipeYield'], JSON.stringify(value));
-    assert.match(result.invalid[0].message, /exact serving\/person count from 1 to 100/u);
+    assert.match(result.invalid[0].message, /exact serving\/person count from 1 to 30/u);
   }
   const absent = parseRecipeIntake(JSON.stringify(recipe()));
   assert.equal(absent.values.servings, undefined);

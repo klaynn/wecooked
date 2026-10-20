@@ -634,3 +634,14 @@ test('parseEnv requires at least one Google OAuth client ID outside test mode', 
     /GOOGLE_OAUTH_CLIENT_IDS/
   );
 });
+
+test('requiring staff MFA needs enrollment enabled, and defaults to off', () => {
+  const base = { ...REQUIRED_EMAIL_ENV, MONGODB_URI: 'mongodb://127.0.0.1:27017/wecooked_dev',
+    JWT_ACCESS_SECRET: VALID_JWT_ACCESS_SECRET };
+  assert.equal(parseEnv(base).staffMfa.required, false);
+  assert.throws(() => parseEnv({ ...base, STAFF_MFA_REQUIRED: 'true' }), /STAFF_MFA_REQUIRED/);
+  assert.throws(() => parseEnv({ ...base, STAFF_MFA_REQUIRED: 'true', MFA_ENROLLMENT_ENABLED: 'true' }),
+    /MFA_ENROLLMENT_ENABLED/);
+  const ok = parseEnv({ ...base, STAFF_MFA_REQUIRED: 'true', MFA_ENROLLMENT_ENABLED: 'true', MFA_ROLLOUT_ENABLED: 'true' });
+  assert.equal(ok.staffMfa.required, true);
+});

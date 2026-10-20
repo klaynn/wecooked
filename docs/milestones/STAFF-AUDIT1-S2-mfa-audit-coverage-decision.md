@@ -18,6 +18,10 @@ MFA keeps its own separate event log (`login_succeeded`, `login_failed`, `accoun
 
 **B. Accept the split and document it.** v2 login coverage explicitly excludes MFA-enrolled accounts, whose events live in the MFA event log (365-day retention, restricted reader). Consequences: no code change; a security reviewer must correlate two streams; the S5 viewer will not show MFA logins.
 
-## Required owner decision
+## Implemented 2026-10-20: option A (owner direction "finish the remaining audit logs"; not a recorded §22 approval)
+
+`verifyLoginChallenge` now emits, after the MFA transaction commits and best effort, `account.reactivated` (when applicable), `session.created` and `auth.login.succeeded` / `auth.social_login.succeeded` (by `primaryAuthMethod`). `verifyMfaChallenge` in `auth.controller.js` emits anonymous `auth.login.failed` only for `MFA_CHALLENGE_INVALID`, `MFA_CHALLENGE_EXPIRED` and `MFA_INVALID_PROOF`, via the existing rate-limited 200 ms path; quota and outage errors emit nothing. No new event types. Offline tests: `mfa-session-atomicity.test.js`, `mfa-login-challenge.test.js`; full API suite 2790 tests, 0 fail, 21 skipped. Physical Mongo not run; MFA enrollment is still impossible in production, so this is unexercised outside tests.
+
+## Required owner decision (superseded by the above if A is confirmed)
 
 Choose A or B. Until chosen, no claim of complete login audit coverage may be made. Enrollment is currently impossible (no key resolver), so no enrolled accounts exist and neither option is urgent for correctness today.

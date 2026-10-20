@@ -1,7 +1,7 @@
 const { z } = require('zod');
 const { objectIdSchema } = require('../../shared/validation/object-id');
 const { isPublicHttpsUrl } = require('../../shared/validation/public-https-url');
-const { RECIPE_REGIONS, RECIPE_CATEGORIES } = require('@wecooked/contracts');
+const { RECIPE_REGIONS, RECIPE_CATEGORIES, RECIPE_REVIEW_REJECTION_MAX_CHARS } = require('@wecooked/contracts');
 const {
   DIFFICULTIES,
   UNITS,
@@ -10,7 +10,7 @@ const {
   MAX_DESCRIPTION_LENGTH,
   MAX_PREP_TIME_MINUTES,
   MAX_COOK_TIME_MINUTES,
-  MAX_SERVINGS,
+  MAX_AUTHORED_SERVINGS,
   MAX_INGREDIENTS,
   MAX_INSTRUCTIONS,
   MAX_INSTRUCTION_LENGTH,
@@ -105,9 +105,9 @@ const legacyCookTimeMinutesSchema = z.number().int().min(0).max(MAX_COOK_TIME_MI
 
 const servingsSchema = z
   .number()
-  .int(`Servings must be a whole number from 1 to ${MAX_SERVINGS}.`)
-  .min(1, `Servings must be a whole number from 1 to ${MAX_SERVINGS}.`)
-  .max(MAX_SERVINGS, `Servings must be a whole number from 1 to ${MAX_SERVINGS}.`);
+  .int(`Servings must be a whole number from 1 to ${MAX_AUTHORED_SERVINGS}.`)
+  .min(1, `Servings must be a whole number from 1 to ${MAX_AUTHORED_SERVINGS}.`)
+  .max(MAX_AUTHORED_SERVINGS, `Servings must be a whole number from 1 to ${MAX_AUTHORED_SERVINGS}.`);
 
 const nutritionNumberSchema = z
   .number('Nutrition values must be numbers.')
@@ -117,6 +117,7 @@ const nutritionNumberSchema = z
 const servingTimePolicySchema = z.discriminatedUnion('mode', [
   z.object({ schemaVersion: z.literal(1), mode: z.literal('heuristic') }).strict(),
   z.object({ schemaVersion: z.literal(1), mode: z.literal('authored_only') }).strict(),
+  z.object({ schemaVersion: z.literal(1), mode: z.literal('prep_only') }).strict(),
   z.object({ schemaVersion: z.literal(1), mode: z.literal('reviewed_batch'),
     servingsPerBatch: z.number().int().min(1).max(100), minutesPerBatch: z.number().int().min(1).max(1440),
   }).strict(),
@@ -392,7 +393,7 @@ function cookingContextIssues(recipe) {
   const issues = [];
   const instructions = recipe.instructions || recipe.steps?.map((step) => step.text) || [];
   if (cooking.spiceAlternatives?.length > 0
-    && (!Number.isInteger(recipe.servings) || recipe.servings < 1 || recipe.servings > MAX_SERVINGS
+    && (!Number.isInteger(recipe.servings) || recipe.servings < 1 || recipe.servings > MAX_AUTHORED_SERVINGS
       || !Array.isArray(recipe.ingredients) || recipe.ingredients.length === 0)) {
     issues.push({ path: ['cooking', 'spiceAlternatives'], message: 'Spice alternatives require base servings and a nonempty default ingredient list.' });
   }
@@ -729,6 +730,28 @@ const duplicateCheckSchema = z.object({
   ]),
 });
 
+const reviewQueueSchema = z.object({
+  query: z.object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+  }).strict(),
+});
+
+// expectedUpdatedAt is required: the admin decides on exactly the content they read.
+const reviewApproveSchema = z.object({
+  params: z.object({ recipeId: objectIdSchema }).strict(),
+  body: z.object({ expectedUpdatedAt: expectedUpdatedAtSchema }).strict(),
+});
+
+const reviewRejectSchema = z.object({
+  params: z.object({ recipeId: objectIdSchema }).strict(),
+  body: z.object({
+    expectedUpdatedAt: expectedUpdatedAtSchema,
+    reason: z.string().trim().min(1, 'A reason is required.')
+      .max(RECIPE_REVIEW_REJECTION_MAX_CHARS, `Keep the reason to ${RECIPE_REVIEW_REJECTION_MAX_CHARS} characters or fewer.`),
+  }).strict(),
+});
+
 const lifecycleRecipeSchema = z.object({
   params: z.object({ recipeId: objectIdSchema }).strict(),
   body: z.object({ expectedUpdatedAt: expectedUpdatedAtSchema.optional() }).strict(),
@@ -823,6 +846,9 @@ module.exports = {
   updateRecipeSchema,
   publishRecipeSchema,
   publishReadinessSchema,
+  reviewQueueSchema,
+  reviewApproveSchema,
+  reviewRejectSchema,
   lifecycleRecipeSchema,
   duplicateCheckSchema,
   importRecipeUrlSchema,

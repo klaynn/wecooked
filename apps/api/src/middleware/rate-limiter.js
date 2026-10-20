@@ -53,6 +53,14 @@ const RECIPE_IMPORT_RATE_LIMITS = Object.freeze({
   user: Object.freeze({ windowMs: 15 * 60 * 1000, limit: 10 }),
 });
 
+// Hourly budgets for submitting a Moderator application. The per-user limit
+// bounds retries by one account; the per-IP limit bounds one machine applying
+// across many accounts.
+const MODERATOR_APPLY_RATE_LIMITS = Object.freeze({
+  user: Object.freeze({ windowMs: 60 * 60 * 1000, limit: 5 }),
+  ip: Object.freeze({ windowMs: 60 * 60 * 1000, limit: 10 }),
+});
+
 const INGREDIENT_RESOLUTION_RATE_LIMIT = Object.freeze({
   windowMs: 15 * 60 * 1000,
   limit: 30,
@@ -61,6 +69,13 @@ const INGREDIENT_RESOLUTION_RATE_LIMIT = Object.freeze({
 const ASSISTANT_RATE_LIMITS = Object.freeze({
   user: Object.freeze({ windowMs: 15 * 60 * 1000, limit: 10 }),
   ip: Object.freeze({ windowMs: 15 * 60 * 1000, limit: 20 }),
+});
+
+// Per moderator: authoring a recipe uploads a handful of images, so this is looser
+// than avatars but still bounds a compromised or abusive account.
+const RECIPE_IMAGE_UPLOAD_RATE_LIMIT = Object.freeze({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
 });
 
 const AVATAR_UPLOAD_RATE_LIMIT = Object.freeze({
@@ -123,6 +138,17 @@ function createAvatarUploadRateLimiter() {
 
 const avatarUploadRateLimiter = createAvatarUploadRateLimiter();
 
+const recipeImageUploadRateLimiter = createRateLimiter({
+  ...RECIPE_IMAGE_UPLOAD_RATE_LIMIT,
+  keyGenerator: authenticatedUserKey,
+});
+
+const moderatorApplyUserRateLimiter = createRateLimiter({
+  ...MODERATOR_APPLY_RATE_LIMITS.user,
+  keyGenerator: authenticatedUserKey,
+});
+const moderatorApplyIpRateLimiter = createRateLimiter({ ...MODERATOR_APPLY_RATE_LIMITS.ip });
+
 function createAuditReadRateLimiter() {
   return createRateLimiter({ windowMs: 15 * 60 * 1000, limit: 60,
     keyGenerator: authenticatedUserKey });
@@ -170,6 +196,11 @@ const {
 module.exports = {
   createRateLimiter,
   authenticatedUserKey,
+  MODERATOR_APPLY_RATE_LIMITS,
+  RECIPE_IMAGE_UPLOAD_RATE_LIMIT,
+  recipeImageUploadRateLimiter,
+  moderatorApplyUserRateLimiter,
+  moderatorApplyIpRateLimiter,
   SOCIAL_RATE_LIMITS,
   RECIPE_IMPORT_RATE_LIMITS,
   INGREDIENT_RESOLUTION_RATE_LIMIT,

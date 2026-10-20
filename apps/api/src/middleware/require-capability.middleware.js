@@ -1,5 +1,7 @@
 const { AppError } = require('../shared/errors/app-error');
-const { hasCapability } = require('../shared/security/capabilities');
+const { CAPABILITIES, hasCapability } = require('../shared/security/capabilities');
+const envConfig = require('../config/env');
+const userService = require('../modules/users/user.service');
 const auditService = require('../modules/audit/audit.service');
 const { allowAnonymousAudit } = require('./rate-limiter');
 
@@ -12,6 +14,8 @@ function operationFor(req, capability) {
     if (/^\/api\/v1\/staff\/moderator-applications\/[^/]+\/reject$/.test(path)) return 'STAFF_APPLICATION_REJECT';
     if (/^\/api\/v1\/staff\/moderators\/[^/]+\/demote$/.test(path)) return 'STAFF_MODERATOR_DEMOTE';
   }
+  if (capability === 'catalog.review' && req.method === 'POST'
+    && /^\/api\/v1\/recipes\/review-queue\/[^/]+\/(approve|reject)$/.test(path)) return 'CATALOG_RECIPE_REVIEW';
   if (capability === 'catalog.write' && ['POST', 'PATCH', 'DELETE'].includes(req.method)) {
     if (path.startsWith('/api/v1/recipes/') || path === '/api/v1/recipes') {
       if (!/\/(duplicate-check|import-url|publish-readiness)$/.test(path)) return 'CATALOG_RECIPE_WRITE';
@@ -46,12 +50,30 @@ async function recordDenied(req, capability, operationCode) {
   ]);
 }
 
+const MFA_GATED_ROLES = new Set(['moderator', 'admin']);
+
+// Staff capabilities need an active authenticator factor once STAFF_MFA_REQUIRED is on.
+// Everything else (including enrollment itself, /staff/me and /users/me) stays reachable
+// so a staff account can always get itself into compliance.
+async function staffMfaSatisfied(req, capability) {
+  if (capability === CAPABILITIES.CONSUMER || !MFA_GATED_ROLES.has(req.auth.role)) return true;
+  if (!envConfig.loadEnv().staffMfa.required) return true;
+  return userService.isMfaEnabled(req.auth.userId);
+}
+
+function staffMfaRequiredError() {
+  return new AppError('Two-factor authentication is required for staff accounts. Set it up to continue.', {
+    statusCode: 403,
+    code: 'MFA_ENROLLMENT_REQUIRED',
+  });
+}
+
 /**
  * Builds middleware for the target capability model. Must run after
  * authenticate, which supplies req.auth.role from current MongoDB User state.
  */
 function requireCapability(capability) {
-  return (req, res, next) => {
+  return async (req, res, next) => {
     if (!req.auth) {
       void recordDenied(req, capability, operationFor(req, capability)).catch(() => {});
       return next(
@@ -69,7 +91,14 @@ function requireCapability(capability) {
       );
     }
 
-    next();
+    try {
+      if (!(await staffMfaSatisfied(req, capability))) return next(staffMfaRequiredError());
+    } catch (error) {
+      // Fail closed: if MFA state cannot be read, the staff capability is not granted.
+      return next(error);
+    }
+
+    return next();
   };
 }
 

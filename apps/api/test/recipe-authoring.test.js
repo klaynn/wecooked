@@ -414,10 +414,10 @@ test('new-write instruction validation is Unicode-aware for instructions and str
 
 test('new-write prep and cook time boundaries enforce optional prep and 3-minute cooking minimum', () => {
   const params = { recipeId: RECIPE_ID };
-  for (const value of [0, -1, 1.5, 101]) {
+  for (const value of [0, -1, 1.5, 31]) {
     assert.equal(updateRecipeSchema.safeParse({ params, body: { servings: value } }).success, false, `servings ${value}`);
   }
-  for (const value of [1, 100]) {
+  for (const value of [1, 30]) {
     assert.equal(updateRecipeSchema.safeParse({ params, body: { servings: value } }).success, true, `servings ${value}`);
   }
   assert.equal(createDraftSchema.safeParse({ body: { title: 'Draft' } }).success, true);

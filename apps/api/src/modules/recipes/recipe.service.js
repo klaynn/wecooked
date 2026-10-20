@@ -26,13 +26,16 @@ const {
   servingTimePolicySchema,
 } = require('./recipe.validation');
 const { consumerPublicationFilter } = require('./recipe.visibility');
+const { moderatorProbationState } = require('../users/moderator-probation');
 
-function runRecipeAuditMutation({ actorId, actorSessionId, eventType, recipeId, mutate }) {
+// `review: true` runs the mutation as an admin's catalog.review decision instead of a
+// moderator's catalog.write change; the capability, operation and audited role follow it.
+function runRecipeAuditMutation({ actorId, actorSessionId, eventType, recipeId, mutate, review = false }) {
   return userService.runPrivilegedAuditTransaction({
-    actorUserId: actorId, actorSessionId, capability: 'catalog.write',
-    operation: 'CATALOG_RECIPE_WRITE',
+    actorUserId: actorId, actorSessionId, capability: review ? 'catalog.review' : 'catalog.write',
+    operation: review ? 'CATALOG_RECIPE_REVIEW' : 'CATALOG_RECIPE_WRITE',
     event: { eventType, actorKind: 'verified_user', actorUserId: actorId,
-      actorRole: 'moderator', actorSessionId, targetType: 'recipe',
+      actorRole: review ? 'admin' : 'moderator', actorSessionId, targetType: 'recipe',
       targetId: recipeId, outcome: 'success', reasonCode: null, metadata: {} },
     mutate,
   });
@@ -52,7 +55,8 @@ const SORT_MAP = {
 };
 
 const SERVING_TIME_VERSION = 'serving-time-v1';
-const CAPACITY_CAVEAT = 'Cook time uses the base recipe. Extra batches or equipment limits may change actual time.';
+const HEURISTIC_CAVEAT = 'Prep and cook times are scaled estimates. Large batches or equipment limits may change actual time.';
+const CAPACITY_CAVEAT ='Cook time uses the base recipe. Extra batches or equipment limits may change actual time.';
 
 function estimateServingTime(input, { recipeId = null, recipeUpdatedAt = null } = {}) {
   const { baseServings: b, selectedServings: s, prepTimeMinutes: p, cookTimeMinutes: c } = input;
@@ -68,14 +72,28 @@ function estimateServingTime(input, { recipeId = null, recipeUpdatedAt = null } 
   const policy = parsed.data;
   if (policy.mode === 'reviewed_batch' && c !== Math.ceil(b / policy.servingsPerBatch) * policy.minutesPerBatch) return unavailable('invalid_policy');
   if (s > b && policy.mode === 'authored_only') return unavailable('moderator_disabled');
-  if (s > 4*b) return unavailable('ratio_limit');
-  const prep = s <= b ? p : p + 5*Math.ceil((p*(s-b))/(10*b));
-  const cook = s > b && policy.mode === 'reviewed_batch' ? Math.ceil(s/policy.servingsPerBatch)*policy.minutesPerBatch : c;
+  if (s > 30*b) return unavailable('ratio_limit');
+  // authored_only keeps the authored baseline at or below base servings.
+  const scaled = s !== b && policy.mode !== 'authored_only';
+  // Integer arithmetic only. Prep moves by 1/2 of the proportional servings
+  // change and cook (heuristic mode) by 1/4, rounded half-up to the nearest
+  // minute so every extra serving is reflected smoothly. Reductions stay under
+  // half the prep and a quarter of the cook time.
+  const shift = (minutes, share) => {
+    const delta = Math.floor((2*minutes*Math.abs(s-b) + share*b) / (2*share*b));
+    return s > b ? minutes + delta : minutes - delta;
+  };
+  const prep = scaled ? shift(p, 2) : p;
+  let cook = c;
+  if (scaled && policy.mode === 'reviewed_batch') cook = Math.ceil(s/policy.servingsPerBatch)*policy.minutesPerBatch;
+  else if (scaled && policy.mode === 'heuristic') cook = shift(c, 4);
   const total = prep + cook;
   if (!Number.isSafeInteger(total) || total > 2880) return unavailable('total_limit');
-  return { ...result, source: s <= b ? 'authored_baseline' : policy.mode === 'reviewed_batch' ? 'reviewed_batch_v1' : 'heuristic_v1',
-    isEstimated: s > b, prepTimeMinutes: prep, cookTimeMinutes: cook, totalTimeMinutes: total,
-    capacityCaveat: s > b ? policy.mode === 'reviewed_batch' ? 'Estimate assumes the reviewed batch capacity and duration.' : CAPACITY_CAVEAT : null };
+  const caveat = policy.mode === 'reviewed_batch' ? 'Estimate assumes the reviewed batch capacity and duration.'
+    : policy.mode === 'heuristic' ? HEURISTIC_CAVEAT : CAPACITY_CAVEAT;
+  return { ...result, source: !scaled ? 'authored_baseline' : policy.mode === 'reviewed_batch' ? 'reviewed_batch_v1' : 'heuristic_v1',
+    isEstimated: scaled, prepTimeMinutes: prep, cookTimeMinutes: cook, totalTimeMinutes: total,
+    capacityCaveat: scaled ? caveat : null };
 }
 
 function servingTimeContextHash(recipe) {
@@ -1172,6 +1190,7 @@ async function updateRecipe(id, patch, { actorId, actorSessionId, now = new Date
   if (!existing) {
     throw notFoundError();
   }
+  if (existing.review?.status === 'pending') throw reviewPendingError();
 
   const { expectedUpdatedAt, ...contentPatch } = patch;
   patch = contentPatch;
@@ -1383,6 +1402,7 @@ async function updateRecipeSpiceAutomation(id, body, { actorId, actorSessionId, 
   const parsed = parseAuthoringValue(spiceAutomationBodySchema, body, 'spiceAutomation');
   const existing = await recipeRepository.findRawById(id);
   if (!existing) throw notFoundError();
+  if (existing.review?.status === 'pending') throw reviewPendingError();
   if (existing.isActive !== true) throw inactiveRecipeError();
   assertCurrentPrecondition(existing, parsed.expectedUpdatedAt);
   const expectedRevision = snapshotRevision(existing);
@@ -1427,6 +1447,7 @@ async function publishRecipe(id, { expectedUpdatedAt, duplicateReview } = {}, { 
   const existing = await recipeRepository.findRawById(id);
   if (!existing) throw notFoundError();
   assertCurrentPrecondition(existing, expectedUpdatedAt);
+  if (existing.review?.status === 'pending') throw reviewPendingError();
   const expectedRevision = snapshotRevision(existing);
   const evaluation = await evaluatePublishReadiness(existing, {
     duplicateReview,
@@ -1438,7 +1459,16 @@ async function publishRecipe(id, { expectedUpdatedAt, duplicateReview } = {}, { 
   const atomicUpdatedAt = expectedUpdatedAt || existing.updatedAt?.toISOString?.() || existing.updatedAt;
   const outcome = await runRecipeAuditMutation({
     actorId, actorSessionId, eventType: 'catalog.recipe.published', recipeId: existing._id,
-    mutate: async (session) => {
+    mutate: async (session, actor) => {
+      // Authoritative: the actor is read inside the transaction, so probation cannot be
+      // sidestepped by timing.
+      if (moderatorProbationState(actor).active) throw reviewRequiredError();
+      // The author's probation is read in the same transaction. The actor's own state is already
+      // known, so the extra read happens only when someone else is finishing the author's draft.
+      if (existing.createdBy && String(existing.createdBy) !== String(actorId)
+        && (await userService.getModeratorProbation(existing.createdBy, session)).active) {
+        throw authorOnProbationError();
+      }
       const published = await recipeRepository.publishById(id, {
         actorId,
         publishedAt: existing.publishedAt || now,
@@ -1507,7 +1537,187 @@ async function restoreRecipe(id, { expectedUpdatedAt } = {}, { actorId, actorSes
   return outcome.recipe;
 }
 
+// --- Probation review -------------------------------------------------------
+// New moderators submit recipes for an admin to approve instead of publishing.
+// The recipe stays a draft with a `review` record until the admin decides.
+
+function reviewRequiredError() {
+  return new AppError('New moderators submit recipes for admin review before they are published.', {
+    statusCode: 403,
+    code: 'PROBATION_REVIEW_REQUIRED',
+  });
+}
+
+// A recipe waiting for an admin is frozen for everyone: whoever opens it, only the admin's
+// approve or request-changes decision moves it. Otherwise a second moderator could publish
+// or alter it and the review would mean nothing.
+function reviewPendingError() {
+  return new AppError('This recipe is waiting for admin review. Only the admin can approve it or send it back.', {
+    statusCode: 409,
+    code: 'RECIPE_REVIEW_PENDING',
+  });
+}
+
+// A draft started by a moderator who is still on probation needs the admin's approval before
+// it is published, whoever finishes it. The author submits it for review instead.
+function authorOnProbationError() {
+  return new AppError('This recipe was started by a moderator on probation, so an admin has to approve it. Ask the author to submit it for review.', {
+    statusCode: 403,
+    code: 'RECIPE_AUTHOR_ON_PROBATION',
+  });
+}
+
+function reviewNotPendingError() {
+  return new AppError('This recipe is not awaiting review.', {
+    statusCode: 409,
+    code: 'RECIPE_REVIEW_NOT_PENDING',
+  });
+}
+
+// What the probation guard needs to know about a recipe, and nothing more.
+async function describeRecipeForProbation(id) {
+  if (!mongoose.isValidObjectId(id)) return null;
+  const recipe = await recipeRepository.findRawById(id);
+  if (!recipe) return null;
+  return {
+    createdBy: recipe.createdBy ? String(recipe.createdBy) : null,
+    publicationStatus: effectivePublicationStatus(recipe),
+    reviewStatus: recipe.review?.status ?? null,
+    isActive: recipe.isActive !== false,
+  };
+}
+
+async function submitRecipeForReview(id, { expectedUpdatedAt, duplicateReview } = {}, { actorId, actorSessionId, now = new Date() } = {}) {
+  const existing = await recipeRepository.findRawById(id);
+  if (!existing) throw notFoundError();
+  assertCurrentPrecondition(existing, expectedUpdatedAt);
+  if (!existing.createdBy || String(existing.createdBy) !== String(actorId)) {
+    throw new AppError('You can only submit your own recipes for review.', {
+      statusCode: 403, code: 'PROBATION_RESTRICTED',
+    });
+  }
+  if (existing.review?.status === 'pending') {
+    throw new AppError('This recipe is already awaiting review.', {
+      statusCode: 409, code: 'RECIPE_REVIEW_ALREADY_PENDING',
+    });
+  }
+  const expectedRevision = snapshotRevision(existing);
+  // The same readiness gate as publishing, so the admin only ever reviews a complete recipe.
+  const evaluation = await evaluatePublishReadiness(existing, {
+    duplicateReview,
+    collectAllIssues: false,
+  });
+  throwPublishReadinessIssue(evaluation);
+  await assertCookingIngredientsActive(existing.cooking);
+
+  const atomicUpdatedAt = expectedUpdatedAt || existing.updatedAt?.toISOString?.() || existing.updatedAt;
+  const outcome = await runRecipeAuditMutation({
+    actorId, actorSessionId, eventType: 'catalog.recipe.submitted_for_review', recipeId: existing._id,
+    mutate: async (session, actor) => {
+      if (!moderatorProbationState(actor).active) {
+        throw new AppError('Only moderators on probation submit recipes for review. Publish this recipe directly.', {
+          statusCode: 409, code: 'RECIPE_REVIEW_NOT_REQUIRED',
+        });
+      }
+      const submitted = await recipeRepository.submitForReviewById(id, {
+        actorId,
+        submittedAt: now,
+        expectedUpdatedAt: atomicUpdatedAt,
+        expectedRevision,
+        nextUpdatedAt: nextRecipeUpdatedAt(existing, now),
+        session,
+      });
+      if (!submitted) throw conflictError();
+      return { winner: true, recipe: submitted };
+    },
+  });
+  return outcome.recipe;
+}
+
+async function listRecipeReviewQueue({ page, limit }) {
+  const skip = (page - 1) * limit;
+  const [items, total] = await Promise.all([
+    recipeRepository.findPendingReview({ skip, limit }),
+    recipeRepository.countPendingReview(),
+  ]);
+  return { items, total, page, limit };
+}
+
+async function approveRecipeReview(id, { expectedUpdatedAt }, { actorId, actorSessionId, now = new Date() } = {}) {
+  const existing = await recipeRepository.findRawById(id);
+  if (!existing) throw notFoundError();
+  assertCurrentPrecondition(existing, expectedUpdatedAt);
+  if (existing.isActive === false || effectivePublicationStatus(existing) !== 'draft'
+    || existing.review?.status !== 'pending') throw reviewNotPendingError();
+  const expectedRevision = snapshotRevision(existing);
+  // Re-check completeness at approval time: ingredients may have been archived since
+  // submission. The duplicate acknowledgement was already required at submission.
+  assertPublishedComplete(existing);
+  await assertIngredientsActive(existing.ingredients || []);
+  assertCookingValid(existing);
+  await assertCookingIngredientsActive(existing.cooking);
+
+  const outcome = await runRecipeAuditMutation({
+    actorId, actorSessionId, eventType: 'catalog.recipe.review_approved', recipeId: existing._id, review: true,
+    mutate: async (session) => {
+      // Counted in the same transaction as the publication, so the two cannot diverge.
+      const counted = await userService.recordApprovedModeratorRecipe(existing.review.submittedBy, session);
+      if (!counted) {
+        throw new AppError('The moderator who submitted this recipe is no longer active. Reject it instead.', {
+          statusCode: 409, code: 'RECIPE_REVIEW_SUBMITTER_INACTIVE',
+        });
+      }
+      const published = await recipeRepository.approveReviewById(id, {
+        actorId,
+        publishedAt: now,
+        reviewedAt: now,
+        expectedUpdatedAt,
+        expectedRevision,
+        nextUpdatedAt: nextRecipeUpdatedAt(existing, now),
+        imageUrlIsPublicHttps: deriveImageUrlIsPublicHttps(existing.imageUrl),
+        nutritionSourceUrlIsPublicHttps: deriveNutritionSourceUrlIsPublicHttps(existing.nutritionProvenance),
+        session,
+      });
+      if (!published) throw conflictError();
+      return { winner: true, recipe: published };
+    },
+  });
+  return outcome.recipe;
+}
+
+async function rejectRecipeReview(id, { expectedUpdatedAt, reason }, { actorId, actorSessionId, now = new Date() } = {}) {
+  const existing = await recipeRepository.findRawById(id);
+  if (!existing) throw notFoundError();
+  assertCurrentPrecondition(existing, expectedUpdatedAt);
+  if (effectivePublicationStatus(existing) !== 'draft' || existing.review?.status !== 'pending') {
+    throw reviewNotPendingError();
+  }
+  const expectedRevision = snapshotRevision(existing);
+  const outcome = await runRecipeAuditMutation({
+    actorId, actorSessionId, eventType: 'catalog.recipe.review_rejected', recipeId: existing._id, review: true,
+    mutate: async (session) => {
+      const rejected = await recipeRepository.rejectReviewById(id, {
+        actorId,
+        reason,
+        reviewedAt: now,
+        expectedUpdatedAt,
+        expectedRevision,
+        nextUpdatedAt: nextRecipeUpdatedAt(existing, now),
+        session,
+      });
+      if (!rejected) throw conflictError();
+      return { winner: true, recipe: rejected };
+    },
+  });
+  return outcome.recipe;
+}
+
 module.exports = {
+  submitRecipeForReview,
+  listRecipeReviewQueue,
+  approveRecipeReview,
+  rejectRecipeReview,
+  describeRecipeForProbation,
   estimateServingTime,
   getServingTimeEstimate,
   servingTimeContextHash,

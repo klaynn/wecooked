@@ -111,3 +111,74 @@ test('request body, query, and headers cannot influence authorization', async ()
   assert.equal(response.status, 403);
   assert.equal(response.body.error.code, 'FORBIDDEN');
 });
+
+// ---- STAFF_MFA_REQUIRED
+const envConfig = require('../src/config/env');
+const userService = require('../src/modules/users/user.service');
+
+function withStaffMfa(t, { required, enabled, reject = false }) {
+  const realEnv = envConfig.loadEnv();
+  t.mock.method(envConfig, 'loadEnv', () => ({ ...realEnv, staffMfa: { required } }));
+  return t.mock.method(userService, 'isMfaEnabled', async () => {
+    if (reject) throw new Error('database unavailable');
+    return enabled;
+  });
+}
+
+test('with staff MFA off, staff capabilities never look at MFA state', async (t) => {
+  const lookup = withStaffMfa(t, { required: false, enabled: false });
+  const response = await request(buildTestApp({ role: 'moderator' })).post('/restricted').send({});
+  assert.equal(response.status, 200);
+  assert.equal(lookup.mock.callCount(), 0);
+});
+
+test('with staff MFA required, a moderator without a factor is refused with MFA_ENROLLMENT_REQUIRED', async (t) => {
+  withStaffMfa(t, { required: true, enabled: false });
+  const response = await request(buildTestApp({ role: 'moderator' })).post('/restricted').send({});
+  assert.equal(response.status, 403);
+  assert.equal(response.body.error.code, 'MFA_ENROLLMENT_REQUIRED');
+});
+
+test('with staff MFA required, an enrolled moderator and admin pass their capabilities', async (t) => {
+  withStaffMfa(t, { required: true, enabled: true });
+  assert.equal((await request(buildTestApp({ role: 'moderator' })).post('/restricted').send({})).status, 200);
+  const adminCapability = await request(buildTestApp({ role: 'admin', capability: CAPABILITIES.USERS_MANAGE }))
+    .post('/restricted').send({});
+  assert.equal(adminCapability.status, 200);
+});
+
+test('with staff MFA required, an unenrolled admin is refused on every staff capability', async (t) => {
+  withStaffMfa(t, { required: true, enabled: false });
+  for (const capability of [CAPABILITIES.USERS_MANAGE, CAPABILITIES.STAFF_MANAGE, CAPABILITIES.MONITORING_READ,
+    CAPABILITIES.CATALOG_READ_ALL]) {
+    const response = await request(buildTestApp({ role: 'admin', capability })).post('/restricted').send({});
+    assert.equal(response.status, 403, capability);
+    assert.equal(response.body.error.code, 'MFA_ENROLLMENT_REQUIRED', capability);
+  }
+});
+
+test('the consumer capability and ordinary users are never subject to the staff MFA requirement', async (t) => {
+  const lookup = withStaffMfa(t, { required: true, enabled: false });
+  const consumer = await request(buildTestApp({ role: 'user', capability: CAPABILITIES.CONSUMER }))
+    .post('/restricted').send({});
+  assert.equal(consumer.status, 200);
+  const moderatorConsumer = await request(buildTestApp({ role: 'moderator', capability: CAPABILITIES.CONSUMER }))
+    .post('/restricted').send({});
+  assert.equal(moderatorConsumer.status, 200);
+  assert.equal(lookup.mock.callCount(), 0);
+});
+
+test('a role without the capability is still FORBIDDEN, not an MFA error', async (t) => {
+  withStaffMfa(t, { required: true, enabled: false });
+  const response = await request(buildTestApp({ role: 'admin' })).post('/restricted').send({});
+  assert.equal(response.status, 403);
+  assert.equal(response.body.error.code, 'FORBIDDEN');
+});
+
+test('if MFA state cannot be read, the staff capability is not granted (fails closed)', async (t) => {
+  withStaffMfa(t, { required: true, reject: true });
+  t.mock.method(console, 'error', () => {});
+  const response = await request(buildTestApp({ role: 'moderator' })).post('/restricted').send({});
+  assert.notEqual(response.status, 200);
+  assert.ok(response.status >= 500);
+});

@@ -79,7 +79,7 @@ describe('canonical Recipe unit contract', () => {
     expect(formatter).not.toMatch(/entry\.unit\s*===\s*['"](?:lb|oz)['"]/);
     expect(dataPath).toMatch(/\(selectedIngredients \|\| \[\]\)[\s\S]*\.map\(\(entry\) => ingredientDisplayRow\(entry, \{ selectedServings: servings, baseServings \}\)\)/);
     expect(renderPath).toMatch(/ingredientRows\.map\(\(row, i\) =>/);
-    expect(renderPath).toMatch(/\{row\.qtyText \? <Text style=\{styles\.ddIngredientQty\}>\{row\.qtyText\}<\/Text> : null\}/);
+    expect(renderPath).toMatch(/\{row\.qtyText \? <QuantityText text=\{row\.qtyText\} style=\{styles\.ddIngredientQty\} fractionStyle=\{styles\.ddIngredientFraction\} \/> : null\}/);
   });
 
   it.each([
@@ -90,7 +90,7 @@ describe('canonical Recipe unit contract', () => {
     [1, 'cup', 4, 5, '1 1/4 cup', '1.25'],
     [2, 'kg', 4, 5, '2 1/2 kg', '2.5'],
     [1 / 3, 'cup', 4, 8, '2/3 cup', '0.667'],
-    [0.201, 'lb', 4, 4, '0.201 lb', '0.201'],
+    [0.181, 'lb', 4, 4, '0.181 lb', '0.181'],
   ])('formats the production fraction path for %s %s at %s to %s servings without altering numeric data',
     (quantity, unit, baseServings, selectedServings, shown, canonical) => {
       const formatter = sourceRegion(recipeDetailSource,

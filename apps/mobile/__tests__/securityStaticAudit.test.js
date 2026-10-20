@@ -163,7 +163,7 @@ describe('real account deactivation remains available without fabricated biometr
     expect(code).toMatch(/DEACTIVATE ACCOUNT/);
     expect(code).toMatch(/value=\{deactivateConfirmation\}/);
     expect(code).toMatch(/deactivateConfirmation !== 'DEACTIVATE'/);
-    expect(code).toMatch(/await deactivate\(\)/);
+    expect(code).toMatch(/await deactivate\(\{ currentPassword: deactivatePassword \}\)/);
     expect(code).not.toMatch(/[Dd]elete [Aa]ccount/);
     expect(code).not.toMatch(/deleteAccount/i);
     expect(code).not.toMatch(/[Bb]iometric/);
@@ -248,7 +248,7 @@ describe('ACCOUNT2 account mutations are owner, operation, and generation fenced
 
   it('uses server-authoritative refresh and AuthContext deactivation, never local identity writes', () => {
     expect(code).toMatch(/await refreshUser\(\)/);
-    expect(code).toMatch(/await deactivate\(\)/);
+    expect(code).toMatch(/await deactivate\(\{ currentPassword: deactivatePassword \}\)/);
     expect(code).not.toMatch(/setUser|setIsLoggedIn|AsyncStorage|SecureStore/);
   });
 });

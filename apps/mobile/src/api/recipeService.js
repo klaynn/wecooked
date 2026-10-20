@@ -300,7 +300,7 @@ export function parseRecipeTimeEstimate(value, { recipeId, servings, expectedUpd
   } else if (value.reason !== null || value.isEstimated !== (value.source !== 'authored_baseline')
     || ![value.prepTimeMinutes, value.cookTimeMinutes, value.totalTimeMinutes].every((n) => Number.isSafeInteger(n) && n >= 0 && n <= 2880)
     || value.prepTimeMinutes + value.cookTimeMinutes !== value.totalTimeMinutes
-    || (value.source === 'authored_baseline' ? servings > value.baseServings : servings <= value.baseServings || servings > 4 * value.baseServings)) {
+    || (value.source === 'authored_baseline' ? servings > value.baseServings : servings === value.baseServings || servings > 30 * value.baseServings)) {
     throw malformedTimeEstimateError();
   }
   return { ...value };

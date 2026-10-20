@@ -69,9 +69,9 @@ Response envelope: success `{ success: true, data }`, error
 
 | Method & path | Auth | Request body | Success data | Notable errors |
 | --- | --- | --- | --- | --- |
-| `POST /api/v1/auth/register` | none | `{ name, email, password }` (strict — extra fields rejected) | `201 { user, accessToken, refreshToken }` | `400 VALIDATION_ERROR` (`details[]`), `409 USER_EMAIL_ALREADY_EXISTS` |
-| `POST /api/v1/auth/login` | none | `{ email, password }` (strict) | `200 { user, accessToken, refreshToken }` | `401 AUTH_INVALID_CREDENTIALS`, `403 AUTH_ACCOUNT_SUSPENDED`, `400 VALIDATION_ERROR` |
-| `POST /api/v1/auth/refresh` | none | `{ refreshToken }` (strict) | `200 { accessToken, refreshToken }` — **no user** | `401 AUTH_REFRESH_TOKEN_INVALID` |
+| `POST /api/v1/auth/register` | none | `{ name, email, password }` (strict — extra fields rejected) | `201 { user, verificationRequired: true }` — **no session**; a verification link is emailed | `400 VALIDATION_ERROR` (`details[]`; includes rejected placeholder/disposable email domains), `409 USER_EMAIL_ALREADY_EXISTS` |
+| `POST /api/v1/auth/login` | none | `{ email, password }` (strict) | `200 { user, accessToken, refreshToken }` | `401 AUTH_INVALID_CREDENTIALS`, `403 AUTH_ACCOUNT_SUSPENDED`, `403 AUTH_EMAIL_NOT_VERIFIED` (correct password, email not yet verified — no session is created), `400 VALIDATION_ERROR` |
+| `POST /api/v1/auth/refresh` | none | `{ refreshToken }` (strict) | `200 { accessToken, refreshToken }` — **no user** | `401 AUTH_REFRESH_TOKEN_INVALID` (also returned for an account whose email is not verified) |
 | `POST /api/v1/auth/logout` | **access token** | — | `200 { loggedOut: true }` | `401 AUTH_TOKEN_*` / `AUTH_SESSION_INVALID` |
 | `POST /api/v1/auth/logout-all` | **access token** | — | `200 { revokedCount }` | as logout |
 | `GET /api/v1/users/me` | **access token** | — | `200 { user }` | `401 AUTH_TOKEN_MISSING` / `AUTH_TOKEN_INVALID` / `AUTH_SESSION_INVALID` |
@@ -202,8 +202,11 @@ No local/fake user is ever constructed.
   mapped to safe strings by `errorMessages.js`; a failed request never counts as
   a login.
 - **Register:** `RegisterScreen` → `useAuth().signUp({ name, email, password })`
-  → `POST /auth/register` → same session handling as login (backend returns a
-  full session) → authenticated. Client-side checks are minimal (required
+  → `POST /auth/register` → **no session** (the backend returns
+  `{ user, verificationRequired: true }` and emails a verification link) →
+  `RegisterScreen` shows "Check your inbox" with Go to log in / Resend. The user
+  verifies the link, then logs in; a login before verifying gets
+  `AUTH_EMAIL_NOT_VERIFIED` and a "Resend verification email" action. Client-side checks are minimal (required
   fields, password ≥ 8); the backend validation contract is authoritative and
   its `VALIDATION_ERROR` `details` are surfaced. Submit guarded against
   duplicates.

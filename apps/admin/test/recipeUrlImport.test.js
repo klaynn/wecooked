@@ -40,6 +40,7 @@ function createHookHarness(component, props) {
   const slots = [];
   let cursor = 0;
   const dispatcher = {
+    useContext() { return null; },
     useRef(initialValue) {
       const index = cursor++;
       if (!slots[index]) slots[index] = { value: { current: initialValue } };
@@ -113,7 +114,7 @@ test('raw server candidate is serialized into the sole M27 parser and retains it
 test('URL candidates use the sole parser for identical safe and rejected yield classifications', async () => {
   const helper = await loadHelper();
   for (const [recipeYield, servings, invalid] of [
-    ['Makes 100 servings', 100, []],
+    ['Makes 30 servings', 30, []],
     ['12 cookies', undefined, ['recipeYield']],
   ]) {
     const result = await helper.importRecipeUrlForPreview('https://example.com/recipe', {

@@ -3,6 +3,7 @@ process.env.MONGODB_URI = 'mongodb://127.0.0.1:27017/wecooked_test';
 process.env.JWT_ACCESS_SECRET = 'test-suite-access-secret-at-least-32-chars-long';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const mongoose = require('mongoose');
 const service = require('../src/modules/audit/audit.service');
 const repository = require('../src/modules/audit/audit-log.repository');
 const { loadEnv } = require('../src/config/env');
@@ -32,6 +33,7 @@ test('every frozen v2 event has one strict server-owned definition', () => {
       fromRole: eventType === 'admin.staff.moderator_demoted' ? 'moderator' : 'user',
       toRole: eventType === 'admin.staff.moderator_demoted' ? 'user' : 'moderator',
       securityGeneration: 1, operationCode: 'AUDIT_LOGS_LIST', capability: 'monitoring.read',
+      assetId: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', sizeBytes: 2048,
     })[key]]));
     const event = { eventType, actorKind: anonymous ? 'anonymous' : 'verified_user',
       actorUserId: anonymous ? null : ACTOR, actorRole: anonymous ? null :
@@ -39,7 +41,7 @@ test('every frozen v2 event has one strict server-owned definition', () => {
       actorSessionId: anonymous ? null : SESSION, targetType: spec.targetType,
       targetId: spec.targetType ? (eventType === 'auth.login.succeeded'
         || eventType === 'auth.social_login.succeeded' || eventType === 'session.created' ? SESSION : TARGET) : null,
-      outcome: spec.outcome || 'success', reasonCode: spec.reason || null, metadata };
+      outcome: spec.outcome || 'success', reasonCode: spec.reason || spec.reasons?.[0] || null, metadata };
     if (eventType === 'security.authorization.denied') {
       event.outcome = 'denied'; event.reasonCode = 'CAPABILITY_DENIED';
     }
@@ -234,4 +236,22 @@ test('cursor expires and malformed range is rejected before query', async () => 
   const cursor = service.signCursor({ v: 1, issued, expires: issued + 900000 }, key);
   assert.throws(() => service.readCursor(cursor, key), /cursor/);
   await assert.rejects(() => service.list({ from: new Date('2026-01-01'), to: new Date('2026-05-01') }, auth), /range/);
+});
+
+test('first-prototype rows: actorType is tolerated on recognised legacy events and retired unsigned event types are left out', async (t) => {
+  const { LEGACY_EVENT_TYPES } = AuditLog;
+  const known = { _id: new mongoose.Types.ObjectId(), createdAt: new Date(), eventType: 'admin.user.status_changed',
+    actorType: 'authenticated_user', actorUserId: new mongoose.Types.ObjectId(), actorRole: 'admin', targetType: 'user',
+    targetId: new mongoose.Types.ObjectId(), outcome: 'success', metadata: { fromStatus: 'active', toStatus: 'suspended' }, __v: 0 };
+  const retired = { _id: new mongoose.Types.ObjectId(), createdAt: new Date(), eventType: 'auth.login_failed',
+    actorType: 'anonymous', outcome: 'failure', reasonCode: 'INVALID_CREDENTIALS', __v: 0 };
+  assert.ok(LEGACY_EVENT_TYPES.includes(known.eventType) && !LEGACY_EVENT_TYPES.includes(retired.eventType));
+  t.mock.method(require('../src/modules/audit/audit-log.repository'), 'findMany', async () => [retired, known]);
+  const result = await service.list({ limit: 20 }, auth);
+  assert.deepEqual(result.items.map((row) => row.eventType), ['admin.user.status_changed']);
+  // A recognised legacy event with a foreign actorType value, or any unknown field, still fails closed.
+  for (const bad of [{ ...known, actorType: 'anonymous' }, { ...known, extra: 1 }]) {
+    t.mock.method(require('../src/modules/audit/audit-log.repository'), 'findMany', async () => [bad]);
+    await assert.rejects(() => service.list({ limit: 20 }, auth), /integrity/i);
+  }
 });

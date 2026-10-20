@@ -97,6 +97,8 @@ export function getAuthErrorMessage(err, fallback = FALLBACK) {
       return 'That email or password doesn’t match our records.';
     case 'AUTH_ACCOUNT_SUSPENDED':
       return 'This account has been suspended. Contact support for help.';
+    case 'AUTH_EMAIL_NOT_VERIFIED':
+      return 'Verify your email before logging in. Check your inbox for the verification link.';
     case 'USER_EMAIL_ALREADY_EXISTS':
       return 'An account with this email already exists. Try logging in instead.';
     case 'VALIDATION_ERROR':

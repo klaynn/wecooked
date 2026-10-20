@@ -2,6 +2,7 @@ const { Router } = require('express');
 const ingredientController = require('./ingredient.controller');
 const { validate } = require('../../middleware/validate.middleware');
 const { authenticate } = require('../../middleware/authenticate.middleware');
+const { probationGuard } = require('../../middleware/probation.middleware');
 const { requireCapability } = require('../../middleware/require-capability.middleware');
 const { requireCatalogReadAllForNonActive } = require('../../middleware/catalog-read.middleware');
 const { CAPABILITIES } = require('../../shared/security/capabilities');
@@ -57,6 +58,7 @@ router.patch(
   '/:ingredientId',
   authenticate,
   requireCapability(CAPABILITIES.CATALOG_WRITE),
+  probationGuard('forbid'),
   validate(updateIngredientSchema),
   ingredientController.updateIngredient
 );
@@ -64,6 +66,7 @@ router.delete(
   '/:ingredientId',
   authenticate,
   requireCapability(CAPABILITIES.CATALOG_WRITE),
+  probationGuard('forbid'),
   validate(ingredientParamsSchema),
   ingredientController.archiveIngredient
 );

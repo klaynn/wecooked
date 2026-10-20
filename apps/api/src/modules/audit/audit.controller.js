@@ -4,6 +4,7 @@ const userRepository = require('../users/user.repository');
 const { hasCapability, CAPABILITIES } = require('../../shared/security/capabilities');
 const { AppError } = require('../../shared/errors/app-error');
 const { toAuditLog } = require('./audit.serializer');
+const auditLabels = require('./audit.labels');
 const { sendSuccess } = require('../../shared/http/response');
 const { asyncHandler } = require('../../shared/http/async-handler');
 const { recordDenied } = require('../../middleware/require-capability.middleware');
@@ -41,7 +42,7 @@ const listAuditLogs = asyncHandler(async (req, res) => {
   try {
     result = await auditService.list(req.validated.query, auth);
     // Serialize before the read event. A malformed legacy row must not be sent.
-    result.items = result.items.map(toAuditLog);
+    result.items = await auditLabels.attachNames(result.items.map(toAuditLog));
   } catch (error) {
     if (error instanceof TypeError && /audit cursor|audit range/i.test(error.message)) {
       throw new AppError('Invalid audit cursor or range.', { statusCode: 400, code: 'VALIDATION_ERROR' });

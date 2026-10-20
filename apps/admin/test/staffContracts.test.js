@@ -150,8 +150,8 @@ test('staff action contracts use exact endpoints and bodies', () => {
 });
 
 test('staff mutations use exact POST request contracts with no authority fields', () => {
-  assert.deepEqual(staffRequests.apply(), {
-    method: 'POST', path: '/staff/moderator-applications', body: {},
+  assert.deepEqual(staffRequests.apply({ statement: 'I cook every day and love sharing recipes.', guidelinesAccepted: true }), {
+    method: 'POST', path: '/staff/moderator-applications', body: { statement: 'I cook every day and love sharing recipes.', guidelinesAccepted: true },
   });
   assert.deepEqual(staffRequests.approve('application id'), {
     method: 'POST', path: '/staff/moderator-applications/application%20id/approve', body: {},

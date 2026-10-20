@@ -5,7 +5,7 @@
 // tokenStore or client directly.
 //
 // Endpoints consumed (all under /api/v1):
-//   POST /auth/register   -> { user, accessToken, refreshToken }
+//   POST /auth/register   -> { user, verificationRequired: true }   (no session)
 //   POST /auth/login      -> { user, accessToken, refreshToken }
 //   POST /auth/forgot-password -> { passwordResetRequested: true } (no session change)
 //   POST /auth/reset-password  -> { passwordReset: true }         (revokes every session)
@@ -411,8 +411,12 @@ export function verifyEmailChange(token) {
   return api.post('/auth/email-change/verify', { auth: false, body: { token } });
 }
 
-export function deactivateAccount() {
-  return api.post('/auth/deactivate', { body: { confirmation: 'DEACTIVATE' } });
+// currentPassword is required by the backend for any account with a local
+// password; Google-only accounts omit it.
+export function deactivateAccount({ currentPassword } = {}) {
+  return api.post('/auth/deactivate', {
+    body: { confirmation: 'DEACTIVATE', ...(currentPassword ? { currentPassword } : {}) },
+  });
 }
 
 // --- Google social login (B4.1 backend contract) ----------------------
@@ -484,14 +488,16 @@ export async function linkGoogleAccount({ idToken, challengeId }) {
 }
 
 export async function register({ name, email, password }) {
-  const attempt = beginInteractiveAuthAttempt();
-  // The backend issues a full session on registration (access + refresh token
-  // in the response), so a successful register is also a sign-in.
+  // Registration issues NO session: the backend emails a verification link and
+  // login refuses the account until it is used. Nothing touches tokenStore.
   const data = await api.post('/auth/register', {
     auth: false,
     body: { name, email, password },
   });
-  return acceptPrimaryResponse(data, attempt);
+  if (data?.verificationRequired !== true) {
+    throw new ApiError('Registration response is invalid.', { code: 'AUTH_RESPONSE_INVALID' });
+  }
+  return { verificationRequired: true, email };
 }
 
 // --- MFA enrollment (Security screen; contract 4.3) ----------------------

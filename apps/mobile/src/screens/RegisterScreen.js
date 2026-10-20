@@ -23,6 +23,7 @@ import {
   validateNewPassword,
 } from '@wecooked/contracts';
 import { ApiError } from '../api/client';
+import * as authService from '../api/authService';
 import Input, { PasswordRequirements } from '../components/Input';
 import Button from '../components/Button';
 import useGoogleSignIn from '../hooks/useGoogleSignIn';
@@ -127,6 +128,8 @@ export default function RegisterScreen({ navigation }) {
   const [legalAcknowledged, setLegalAcknowledged] = useState(false);
   const [legalError, setLegalError] = useState(null);
   const [legalDocument, setLegalDocument] = useState(null);
+  const [sentTo, setSentTo] = useState(null);
+  const [resendNote, setResendNote] = useState(null);
   const inFlightRef = useRef(false);
 
   // The SAME hook, and therefore the same real flow, that Login uses: there is
@@ -203,10 +206,11 @@ export default function RegisterScreen({ navigation }) {
     setActiveAction('register');
     try {
       // Only name/email/password are sent — role/status/emailVerified and any
-      // other server-owned fields are never supplied. The backend always
-      // creates a normal user and returns a full session, so this also signs
-      // the new account in; RootNavigator then swaps to the authed stack.
+      // other server-owned fields are never supplied. The backend creates a
+      // normal, unverified user and issues no session; the user verifies the
+      // emailed link and then logs in.
       await signUp(submission.payload);
+      setSentTo(submission.payload.email);
     } catch (err) {
       const apiFieldErrors = registrationApiFieldErrors(err);
       setFieldErrors(apiFieldErrors);
@@ -229,6 +233,58 @@ export default function RegisterScreen({ navigation }) {
       setActiveAction(null);
     }
   };
+
+  const resendVerification = async () => {
+    if (inFlightRef.current || !sentTo) return;
+    inFlightRef.current = true;
+    setActiveAction('resend');
+    setResendNote(null);
+    try {
+      await authService.resendVerification(sentTo);
+      setResendNote('A new verification link is on its way.');
+    } catch (err) {
+      setResendNote(getAuthErrorMessage(err));
+    } finally {
+      inFlightRef.current = false;
+      setActiveAction(null);
+    }
+  };
+
+  if (sentTo) {
+    return (
+      <View style={styles.root}>
+        <ScrollView
+          contentContainerStyle={[
+            styles.content,
+            { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.xl },
+          ]}
+        >
+          <View style={styles.logoRow}>
+            <BowlMark size={34} ring={false} color={colors.sageDeep} accent={colors.stone} />
+            <Text style={styles.wordmark}>WeCooked</Text>
+          </View>
+          <Text style={styles.title} accessibilityRole="header">
+            Check your inbox
+          </Text>
+          <Text style={styles.subtitle}>
+            We sent a verification link to {sentTo}. Open it, then log in to start cooking.
+          </Text>
+          {resendNote ? (
+            <Text style={[styles.status, styles.statusMuted]} accessibilityLiveRegion="polite">
+              {resendNote}
+            </Text>
+          ) : null}
+          <Button title="Go to log in" onPress={goLogin} />
+          <Button
+            title="Resend verification email"
+            variant="ghost"
+            onPress={resendVerification}
+            loading={activeAction === 'resend'}
+          />
+        </ScrollView>
+      </View>
+    );
+  }
 
   let status = null;
   if (error) status = { text: error, tone: styles.statusError };

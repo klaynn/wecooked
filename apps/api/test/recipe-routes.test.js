@@ -128,7 +128,7 @@ test('serving-time endpoints keep preview staff-only, strictly validate, gate li
   const body={baseServings:4,selectedServings:8,prepTimeMinutes:15,cookTimeMinutes:40};
   await request(app).post('/api/v1/recipes/time-estimate/preview').send(body).expect(401);
   const preview=await request(app).post('/api/v1/recipes/time-estimate/preview').set('Authorization',`Bearer ${tokenFor(actor)}`).send(body).expect(200);
-  assert.equal(preview.body.data.timeEstimate.totalTimeMinutes,65);assert.equal(preview.body.data.timeEstimate.recipeId,null);
+  assert.equal(preview.body.data.timeEstimate.totalTimeMinutes,73);assert.equal(preview.body.data.timeEstimate.recipeId,null);
   assert.equal(preview.headers['cache-control'],'private, no-store');
   await request(app).post('/api/v1/recipes/time-estimate/preview').set('Authorization',`Bearer ${tokenFor(actor)}`).send({...body,actorId:USER_ID}).expect(400);
   const old=process.env.COOKING_AUTO1_SERVING_TIME_ENABLED;
@@ -138,7 +138,7 @@ test('serving-time endpoints keep preview staff-only, strictly validate, gate li
   process.env.COOKING_AUTO1_SERVING_TIME_ENABLED='true';
   t.mock.method(recipeRepository,'findByIdWithIngredients',async()=>fakeRecipeDoc({updatedAt:new Date('2026-10-17T00:00:00Z')}));
   const estimate=await request(app).get(`/api/v1/recipes/${RECIPE_ID}/time-estimate`).query({servings:8,expectedUpdatedAt:'2026-10-17T00:00:00Z'}).set('Authorization',`Bearer ${tokenFor(actor)}`).expect(200);
-  assert.equal(estimate.body.data.timeEstimate.totalTimeMinutes,65);assert.equal(estimate.headers['cache-control'],'private, no-store');
+  assert.equal(estimate.body.data.timeEstimate.totalTimeMinutes,73);assert.equal(estimate.headers['cache-control'],'private, no-store');
 });
 
 test('ordinary authenticated users cannot call the staff serving-time preview', async (t) => {

@@ -1178,3 +1178,138 @@
     height: 9rem;
   }
 }
+
+
+/* Moderator application form (Consumer / Rejected states). */
+.wc-support-auth .wc-apply-form {
+  display: block;
+}
+
+.wc-support-auth .wc-apply-form__textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.wc-support-auth .wc-apply-form__help {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-1);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.wc-support-auth .wc-apply-form__guidelines {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--background-subtle);
+}
+
+.wc-support-auth .wc-apply-form__guidelines legend {
+  padding: 0 var(--space-1);
+  color: var(--text-primary);
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.wc-support-auth .wc-apply-form__guidelines ul {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-4);
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.wc-support-auth .wc-apply-form__check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+}
+
+.wc-support-auth .wc-auth-field-error {
+  margin-top: var(--space-1);
+  color: var(--destructive);
+  font-size: 0.8125rem;
+}
+
+
+/* Staff two-factor enrollment. */
+.wc-admin .wc-mfa-steps {
+  margin: 0 0 var(--space-4, 16px);
+  padding-left: 1.25rem;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+
+.wc-admin .wc-mfa-key {
+  display: block;
+  margin: 6px 0;
+  padding: 10px 12px;
+  border: var(--border-width, 1px) solid var(--border-strong, var(--border));
+  border-radius: var(--radius-sm, 6px);
+  background: var(--background-subtle, var(--surface));
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1rem;
+  letter-spacing: 0.08em;
+  overflow-wrap: anywhere;
+}
+
+.wc-admin .wc-mfa-codes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 var(--space-4, 16px);
+  padding: 0;
+  list-style: none;
+}
+
+.wc-admin .wc-mfa-codes li {
+  padding: 8px 10px;
+  border: var(--border-width, 1px) solid var(--border-strong, var(--border));
+  border-radius: var(--radius-sm, 6px);
+  background: var(--background-subtle, var(--surface));
+  text-align: center;
+}
+
+.wc-admin .wc-mfa-codes code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9375rem;
+  letter-spacing: 0.06em;
+}
+
+.wc-admin .wc-mfa-settings {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.wc-admin .wc-mfa-settings h3 {
+  margin: 0 0 10px;
+  font-size: 0.9375rem;
+}
+
+.wc-admin .wc-mfa-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}

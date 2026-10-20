@@ -22,7 +22,7 @@ it.each([
   [4, 4, 15, 40, 55, 'authored_baseline'], [4, 2, 15, 40, 55, 'authored_baseline'],
   [4, 8, 25, 40, 65, 'heuristic_v1'], [4, 8, 0, 30, 30, 'heuristic_v1'],
   [9, 21, 25, 40, 65, 'heuristic_v1'], [99, 100, 6, 3, 9, 'heuristic_v1'],
-  [4, 8, 25, 80, 105, 'reviewed_batch_v1'],
+  [4, 8, 25, 80, 105, 'reviewed_batch_v1'], [4, 30, 60, 90, 150, 'heuristic_v1'], [1, 30, 60, 90, 150, 'heuristic_v1'],
 ])('preserves backend agreement fixture %s to %s with no client formula', async (baseServings, servings, prepTimeMinutes, cookTimeMinutes, totalTimeMinutes, source) => {
   const dto = timeDto({ baseServings, selectedServings: servings, prepTimeMinutes, cookTimeMinutes, totalTimeMinutes, source,
     isEstimated: source !== 'authored_baseline', capacityCaveat: source === 'authored_baseline' ? null : 'Equipment capacity applies.' });

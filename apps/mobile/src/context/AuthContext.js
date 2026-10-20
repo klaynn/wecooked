@@ -207,12 +207,11 @@ export function AuthProvider({ children }) {
   const dismissRecoveryCodes = useCallback(() => { setRecoveryCodes(null); }, []);
 
   const signUp = useCallback(async ({ name, email, password }) => {
-    const attempt = ++authAttemptRef.current;
     postNotice(null);
-    const nextUser = await authService.register({ name, email, password });
-    acceptLogin(nextUser, attempt);
-    return nextUser;
-  }, [acceptLogin, postNotice]);
+    // No session is issued until the email is verified, so there is nothing to
+    // accept: the caller shows the "check your inbox" state.
+    return authService.register({ name, email, password });
+  }, [postNotice]);
 
   const signOut = useCallback(async () => {
     const session = captureSession();
@@ -265,11 +264,11 @@ export function AuthProvider({ children }) {
     return result;
   }, [captureSession, cleanPushForSession, endLocalSession, ownsSession]);
 
-  const deactivate = useCallback(async () => {
+  const deactivate = useCallback(async ({ currentPassword } = {}) => {
     const session = captureSession();
     const cleaned = await cleanPushForSession(session);
     if (!cleaned || !ownsSession(session)) return;
-    await authService.deactivateAccount();
+    await authService.deactivateAccount({ currentPassword });
     if (await endLocalSession(session, { cleanPush: false })) {
       void googleAuthFlow.clearNativeState();
     }

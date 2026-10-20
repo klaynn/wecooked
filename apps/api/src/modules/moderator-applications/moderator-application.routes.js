@@ -4,6 +4,10 @@ const { requireCapability } = require('../../middleware/require-capability.middl
 const { validate } = require('../../middleware/validate.middleware');
 const { noStore } = require('../../middleware/no-store.middleware');
 const { CAPABILITIES } = require('../../shared/security/capabilities');
+const {
+  moderatorApplyIpRateLimiter,
+  moderatorApplyUserRateLimiter,
+} = require('../../middleware/rate-limiter');
 const controller = require('./moderator-application.controller');
 const {
   applySchema,
@@ -17,7 +21,15 @@ const router = Router();
 const staffManager = requireCapability(CAPABILITIES.STAFF_MANAGE);
 
 router.get('/me', authenticate, noStore, controller.me);
-router.post('/moderator-applications', authenticate, validate(applySchema), controller.apply);
+// IP budget first (cheap, pre-auth), then the per-user budget once the principal is known.
+router.post(
+  '/moderator-applications',
+  moderatorApplyIpRateLimiter,
+  authenticate,
+  moderatorApplyUserRateLimiter,
+  validate(applySchema),
+  controller.apply
+);
 router.get(
   '/moderator-applications',
   authenticate,

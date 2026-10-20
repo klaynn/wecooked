@@ -3,6 +3,7 @@ import { AlertCircle, ChefHat, Search } from 'lucide-react';
 import { ApiError } from './apiClient.js';
 import { getRecipePublishReadiness, listRecipes } from './recipeApi.js';
 import ManagementPagination from './ManagementPagination.jsx';
+import { reviewState as recipeReviewState } from './moderatorProbation.js';
 
 const PAGE_LIMIT = 20;
 
@@ -206,7 +207,7 @@ export default function RecipeDraftReview({ onOpenDraft, onAuthorityLost, refres
         {listState.loading && !listState.items.length ? <div className="wc-rcp-status" role="status">Loading Drafts…</div> : !listState.items.length ? <div className="wc-empty"><ChefHat size={28} aria-hidden="true" /><div>{search.trim() ? 'No active Drafts match this search.' : 'No active Drafts currently need review.'}{search.trim() && <button type="button" className="wc-review-empty-reset" onClick={clearSearch}>Clear search and show active Drafts</button>}</div></div> : <table className="wc-table">
           <thead><tr><th>Title</th><th>Status</th><th>Updated</th><th>Readiness</th><th>Action</th></tr></thead>
           <tbody>{listState.items.map((recipe) => <tr key={recipe.id} className={selected?.id === recipe.id ? 'wc-review-selected' : ''} aria-selected={selected?.id === recipe.id || undefined}>
-            <td>{recipe.title}</td><td><span className="wc-pill inactive">Draft</span></td><td className="wc-review-updated"><time dateTime={recipe.updatedAt}>{formatDate(recipe.updatedAt)}</time></td>
+            <td>{recipe.title}</td><td><span className="wc-pill inactive">Draft</span>{recipeReviewState(recipe) && <span className={`wc-pill wc-review-pill ${recipeReviewState(recipe).kind}`} title={recipeReviewState(recipe).detail}>{recipeReviewState(recipe).label}</span>}</td><td className="wc-review-updated"><time dateTime={recipe.updatedAt}>{formatDate(recipe.updatedAt)}</time></td>
             <td>{readinessFor(recipe)}</td>
             <td><button disabled={listState.loading} ref={(node) => { if (node) reviewButtons.current.set(recipe.id, node); else reviewButtons.current.delete(recipe.id); }} className="wc-btn-secondary" aria-pressed={selected?.id === recipe.id} onClick={() => checkReadiness(recipe)}>Review</button></td>
           </tr>)}</tbody>

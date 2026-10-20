@@ -179,6 +179,7 @@ function createHookHarness(hook, props = {}) {
       const slot = nextSlot(init ? init(initialArg) : initialArg);
       return [slot.value, (action) => { slot.value = reducer(slot.value, action); }];
     },
+    useContext() { return globalThis.__duplicateReviewProbation ?? null; },
     useRef(initialValue) { return nextSlot({ current: initialValue }).value; },
     useState(initialValue) {
       const slot = nextSlot(typeof initialValue === 'function' ? initialValue() : initialValue);
@@ -204,6 +205,7 @@ async function loadAuthoringHookWithApi(api) {
           export const createDraft = (...args) => globalThis.__duplicateReviewTestApi.createDraft(...args);
           export const getRecipe = (...args) => globalThis.__duplicateReviewTestApi.getRecipe(...args);
           export const publishRecipe = (...args) => globalThis.__duplicateReviewTestApi.publishRecipe(...args);
+          export const submitRecipeForReview = (...args) => globalThis.__duplicateReviewTestApi.submitRecipeForReview(...args);
           export const updateRecipe = (...args) => globalThis.__duplicateReviewTestApi.updateRecipe(...args);
           export const uploadRecipeImage = (...args) => globalThis.__duplicateReviewTestApi.uploadRecipeImage(...args);
           export const checkRecipeDuplicates = (...args) => globalThis.__duplicateReviewTestApi.checkRecipeDuplicates(...args);
@@ -330,6 +332,64 @@ test('a stale publication 409 adopts fresh evidence and makes exactly one public
   assert.equal(authoring.state.duplicateReviewStatus, 'stale');
   assert.equal(authoring.state.duplicateReview, fresh);
   assert.equal(authoring.state.duplicateAcknowledgedDigest, null);
+});
+
+
+function draftForReviewFlow() {
+  return {
+    id: 'recipe', title: 'Chicken Adobo', description: 'A complete saved Filipino recipe.', imageUrl: null,
+    ingredients: [{ ingredient: { id: 'ingredient', name: 'Chicken' }, quantity: 1, unit: 'kg', optional: false, note: null }],
+    instructions: ['Cook the chicken thoroughly.'], dietaryTags: [], difficulty: 'easy', prepTimeMinutes: 10,
+    cookTimeMinutes: 30, servings: 4, region: null, category: null,
+    publicationStatus: 'draft', isActive: true, updatedAt: '2026-09-29T00:00:00.000Z',
+  };
+}
+
+async function runFinalAction(probation) {
+  globalThis.__duplicateReviewProbation = probation;
+  const recipe = draftForReviewFlow();
+  const calls = { publish: 0, submit: 0 };
+  const results = [];
+  const api = {
+    createDraft: async () => recipe,
+    getRecipe: async () => recipe,
+    updateRecipe: async () => recipe,
+    uploadRecipeImage: async () => null,
+    checkRecipeDuplicates: async () => review,
+    publishRecipe: async () => { calls.publish += 1; return { ...recipe, publicationStatus: 'published' }; },
+    submitRecipeForReview: async () => { calls.submit += 1; return { ...recipe, review: { status: 'pending' } }; },
+  };
+  const useRecipeAuthoring = await loadAuthoringHookWithApi(api);
+  const renderHook = createHookHarness(useRecipeAuthoring, { recipe, onPublished: (result) => results.push(result) });
+  let authoring = renderHook();
+  authoring.dispatch({ type: 'ACKNOWLEDGE', value: true });
+  authoring.dispatch({ type: 'DUPLICATE_CHECK_SUCCESS', review });
+  authoring.dispatch({ type: 'ACKNOWLEDGE_DUPLICATE_REVIEW', value: true });
+  authoring = renderHook();
+  await authoring.publish();
+  return { calls, results, state: renderHook().state };
+}
+
+test('a moderator on probation submits for review instead of publishing', async () => {
+  try {
+    const { calls, results, state } = await runFinalAction({ active: true, approvedRecipes: 2, required: 10 });
+    assert.deepEqual(calls, { publish: 0, submit: 1 });
+    assert.equal(results.length, 1);
+    assert.equal(results[0].review.status, 'pending');
+    // The recipe is still a draft carrying the pending review, so the screen locks it.
+    assert.equal(state.publicationStatus, 'draft');
+    assert.equal(state.review.status, 'pending');
+  } finally { delete globalThis.__duplicateReviewProbation; }
+});
+
+test('a moderator off probation, or without a probation record, still publishes directly', async () => {
+  try {
+    for (const probation of [null, { active: false, approvedRecipes: 10, required: 10 }, { active: false, approvedRecipes: null, required: 10 }]) {
+      const { calls, results } = await runFinalAction(probation);
+      assert.deepEqual(calls, { publish: 1, submit: 0 }, JSON.stringify(probation));
+      assert.equal(results[0].publicationStatus, 'published');
+    }
+  } finally { delete globalThis.__duplicateReviewProbation; }
 });
 
 function reviewProps(overrides = {}) {

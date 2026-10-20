@@ -179,6 +179,66 @@ the security-relevant points:
   AUTH_CURRENT_PASSWORD_INVALID` (not `401`, which the admin client would
   transparently refresh-retry).
 
+## Email verification gate and email domain policy
+
+**Registration issues no session.** `POST /auth/register` creates an
+`emailVerified: false` account, best-effort emails a verification link, and
+returns `201 { user, verificationRequired: true }`. A failed email send never
+fails registration; the user can request a new link with
+`POST /auth/resend-verification`.
+
+**Login and refresh refuse unverified accounts.** After the password is proven,
+an unverified account gets `403 AUTH_EMAIL_NOT_VERIFIED` and no session is
+created (this is checked before the MFA gate). `POST /auth/refresh` returns
+`401 AUTH_REFRESH_TOKEN_INVALID` for an unverified account, so a refresh token
+issued before this gate cannot bypass it. Google accounts are created
+`emailVerified: true` and are unaffected. An email is verified by
+`POST /auth/verify-email`, by completing an email change, or by completing a
+password reset (holding the emailed reset token proves control of the inbox).
+
+**Domain policy for new addresses.** `register` and `email-change` additionally
+reject placeholder/reserved domains (`example.com/.org/.net`, `test.com`,
+`domain.com`, `localhost`, and the reserved `.test` / `.example` / `.invalid` /
+`.local` endings), a list of disposable-inbox providers (including subdomains),
+and malformed domains. The list lives in
+`apps/api/src/shared/validation/email-policy.js`. `email.com` and normal
+providers are accepted. `login`, `forgot-password` and `resend-verification`
+keep the plain format check so an existing account is never locked out by a
+later list change.
+
+**Rollout.** Existing accounts must be backfilled as verified before deploying
+the gate: `node apps/api/scripts/backfill-email-verified.js --cutoff=<ISO> [--apply]`
+(dry run by default).
+
+**The emailed link.** `EMAIL_VERIFICATION_URL` should point at the API's own web page,
+`<api origin>/verify-email` (served by `modules/auth/verify-email-page.js`). The link carries the
+token in the URL fragment, so it is never sent to a server or logged. The page shows a
+"Verify my email" button; the click calls `POST /auth/verify-email`, and the user then logs in
+to the app. Verification needs a click so a mail scanner that fetches the link cannot consume
+the one-time token, and it works on any device. A `wecooked://verify-email` deep link still
+works, but only inside an installed app build: a desktop browser, many mail apps and Expo Go
+show a blank page for it. Use an address the device opening the email can reach (your LAN IP
+while testing on a phone) and https in production.
+
+**Password reset link.** `PASSWORD_RESET_URL` should likewise point at the API's own web page,
+`<api origin>/reset-password` (`modules/auth/reset-password-page.js`). The token is in the URL
+fragment; the page shows a new-password form with the same live checklist as the app (the rules
+are embedded from `NEW_PASSWORD_RULES` in `@wecooked/contracts`, and a test proves the page and
+`validateNewPassword` agree), then calls `POST /auth/reset-password`. The user logs in to the
+app afterwards. The `wecooked://reset-password` deep link still works inside an installed app
+build only. `EMAIL_CHANGE_VERIFICATION_URL` is separate and still uses the app scheme.
+
+## Account deactivation
+
+`POST /auth/deactivate` body `{ confirmation: "DEACTIVATE", currentPassword }`.
+An account with a local password must supply `currentPassword`; a missing or
+wrong value is `400 AUTH_CURRENT_PASSWORD_INVALID` (400, not 401, so clients do
+not refresh-retry it). A Google-only account has no password and confirms with
+the typed word alone. Deactivation sets `deactivatedAt`, advances the session
+generation, clears pending reset/verification/email-change credentials and
+revokes every session. It is reversible: a successful login (password or Google)
+reactivates the account, and login still requires a verified email.
+
 ## Password reset
 
 `POST /api/v1/auth/forgot-password` and `POST /api/v1/auth/reset-password`
@@ -283,8 +343,8 @@ synthetic default and never contact Google.
 
 ## What's temporary vs. future work
 
-- **Phase 2 JSON refresh-token transport is temporary.** `register` and
-  `login` return `refreshToken` directly in the JSON body, which is
+- **Phase 2 JSON refresh-token transport is temporary.** `login` returns
+  `refreshToken` directly in the JSON body (`register` issues no session), which is
   acceptable for backend/mobile-client testing right now but is not the
   final browser story.
 - **Future browser (admin) integration** is expected to move refresh-token
@@ -299,7 +359,7 @@ synthetic default and never contact Google.
   supported provider/native mechanism; no paid Universal library or Firebase
   path is selected. Apple and Facebook provider work remains future scope. See
   [social-authentication.md](./social-authentication.md).
-- Email verification delivery remains out of scope. Password **reset** was out
+- Email verification is enforced at login (see § Email verification gate). Password **reset** was out
   of scope for Phase 2 and is now implemented by Phase B3 as documented above.
   Password **change** for an authenticated user is now implemented — see
   [§ Password change](#password-change) above (Phase B2). Admin-only

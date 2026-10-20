@@ -134,6 +134,113 @@ function publishById(id, {
   );
 }
 
+// --- Probation review -------------------------------------------------------
+// A probation moderator's recipe stays a `draft` (so no consumer query can ever
+// surface it) and carries a `review` record. Every transition below is a single
+// revision-guarded write, like publish/archive.
+
+function submitForReviewById(id, {
+  actorId, submittedAt, expectedUpdatedAt, expectedRevision, nextUpdatedAt, session,
+}) {
+  return withCookingSummaries(
+    Recipe.findOneAndUpdate(
+      {
+        ...mutationFilter(id, expectedRevision, expectedUpdatedAt),
+        isActive: true,
+        publicationStatus: 'draft',
+        'review.status': { $ne: 'pending' },
+      },
+      {
+        // Replaces any earlier review record, which clears a previous rejection.
+        $set: {
+          review: { status: 'pending', submittedAt, submittedBy: actorId },
+          updatedBy: actorId,
+          updatedAt: nextUpdatedAt,
+        },
+        $inc: { __v: 1 },
+      },
+      { returnDocument: 'after', runValidators: true, timestamps: false, ...(session ? { session } : {}) }
+    )
+  );
+}
+
+function approveReviewById(id, {
+  actorId, publishedAt, reviewedAt, expectedUpdatedAt, expectedRevision, nextUpdatedAt,
+  imageUrlIsPublicHttps, nutritionSourceUrlIsPublicHttps, session,
+}) {
+  return withCookingSummaries(
+    Recipe.findOneAndUpdate(
+      {
+        ...mutationFilter(id, expectedRevision, expectedUpdatedAt),
+        isActive: true,
+        publicationStatus: 'draft',
+        'review.status': 'pending',
+      },
+      {
+        $set: {
+          publicationStatus: 'published',
+          publishedBy: actorId,
+          publishedAt,
+          updatedBy: actorId,
+          imageUrlIsPublicHttps,
+          nutritionSourceUrlIsPublicHttps,
+          updatedAt: nextUpdatedAt,
+          'review.status': 'approved',
+          'review.reviewedAt': reviewedAt,
+          'review.reviewedBy': actorId,
+        },
+        $inc: { __v: 1 },
+      },
+      { returnDocument: 'after', runValidators: true, timestamps: false, ...(session ? { session } : {}) }
+    )
+  );
+}
+
+function rejectReviewById(id, {
+  actorId, reason, reviewedAt, expectedUpdatedAt, expectedRevision, nextUpdatedAt, session,
+}) {
+  return withCookingSummaries(
+    Recipe.findOneAndUpdate(
+      {
+        ...mutationFilter(id, expectedRevision, expectedUpdatedAt),
+        publicationStatus: 'draft',
+        'review.status': 'pending',
+      },
+      {
+        // updatedBy stays the author: the reviewer did not change the content.
+        $set: {
+          updatedAt: nextUpdatedAt,
+          'review.status': 'rejected',
+          'review.reviewedAt': reviewedAt,
+          'review.reviewedBy': actorId,
+          'review.rejectionReason': reason,
+        },
+        $inc: { __v: 1 },
+      },
+      { returnDocument: 'after', runValidators: true, timestamps: false, ...(session ? { session } : {}) }
+    )
+  );
+}
+
+const PENDING_REVIEW_FILTER = Object.freeze({
+  publicationStatus: 'draft',
+  isActive: true,
+  'review.status': 'pending',
+});
+
+function findPendingReview({ skip, limit }) {
+  return Recipe.find(PENDING_REVIEW_FILTER)
+    .sort({ 'review.submittedAt': 1, _id: 1 })
+    .skip(skip)
+    .limit(limit)
+    .select('_id title region category imageUrl updatedAt review')
+    .populate({ path: 'review.submittedBy', select: '_id name' });
+}
+
+function countPendingReview() {
+  return Recipe.countDocuments(PENDING_REVIEW_FILTER);
+}
+
 function archiveById(id, { actorId, expectedUpdatedAt, expectedRevision, nextUpdatedAt, session } = {}) {
   const update = { isActive: false, updatedAt: nextUpdatedAt };
   if (actorId) update.updatedBy = actorId;
@@ -649,6 +756,11 @@ async function hasActiveConsumerRecipeUsingIngredient(ingredientId) {
 }
 
 module.exports = {
+  submitForReviewById,
+  approveReviewById,
+  rejectReviewById,
+  findPendingReview,
+  countPendingReview,
   createRecipe,
   findRawById,
   findByIdWithIngredients,

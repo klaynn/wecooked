@@ -43,6 +43,7 @@ function fakeUser(overrides = {}) {
     email: 'ada@example.com',
     role: 'user',
     status: 'active',
+    emailVerified: true,
     sessionGeneration: 0,
     passwordHash: 'captured-password-hash',
     authIdentities: [],
@@ -82,33 +83,61 @@ function fakeSession(overrides = {}) {
   return { _id: 'session-1', userId: 'user-1', securityGeneration: 0, ...overrides };
 }
 
-test('register creates the user and issues tokens tied to a new session', async (t) => {
-  t.mock.method(userService, 'registerUser', async () => fakeUser());
-  t.mock.method(userService, 'getUserById', async () => fakeUser());
+test('register creates the user, sends verification, and issues NO session', async (t) => {
+  t.mock.method(userService, 'registerUser', async () => fakeUser({ emailVerified: false }));
   t.mock.method(userService, 'startEmailVerification', async () => {});
   t.mock.method(emailService, 'sendVerificationEmail', async () => {});
-  t.mock.method(sessionService, 'createSession', async () => ({
-    session: fakeSession(),
-    refreshToken: 'raw-refresh-token',
-  }));
+  const createSession = t.mock.method(sessionService, 'createSession', async () => {
+    throw new Error('register must not create a session');
+  });
 
   const result = await authService.register({
     name: 'Ada',
-    email: 'ada@example.com',
+    email: 'ada@gmail.com',
     password: 'a-good-password',
   });
 
+  assert.equal(result.verificationRequired, true);
   assert.equal(result.user.email, 'ada@example.com');
-  assert.equal(result.refreshToken, 'raw-refresh-token');
-  const payload = verifyAccessToken(result.accessToken);
-  assert.equal(payload.sub, 'user-1');
-  assert.equal(payload.sessionId, 'session-1');
-  assert.equal(payload.role, 'user');
-  assert.deepEqual(auditEvents.map((event) => event.eventType), [
-    'account.registered', 'session.created',
-  ]);
-  assert.equal(auditEvents[0].actorSessionId, null);
-  assert.equal(auditEvents[1].actorSessionId, 'session-1');
+  assert.equal(result.accessToken, undefined);
+  assert.equal(result.refreshToken, undefined);
+  assert.equal(createSession.mock.callCount(), 0);
+  assert.deepEqual(auditEvents.map((event) => event.eventType), ['account.registered']);
+});
+
+test('login refuses an unverified account with AUTH_EMAIL_NOT_VERIFIED and creates no session', async (t) => {
+  t.mock.method(userService, 'verifyCredentials', async () => fakeUser({ emailVerified: false }));
+  const createSession = t.mock.method(sessionService, 'createSession', async () => {
+    throw new Error('unverified login must not create a session');
+  });
+
+  await assert.rejects(
+    authService.login({ email: 'ada@example.com', password: 'a-good-password' }),
+    (error) => error.statusCode === 403 && error.code === 'AUTH_EMAIL_NOT_VERIFIED'
+  );
+  assert.equal(createSession.mock.callCount(), 0);
+});
+
+test('login still reports bad credentials, not verification state, for a wrong password', async (t) => {
+  t.mock.method(userService, 'verifyCredentials', async () => null);
+  await assert.rejects(
+    authService.login({ email: 'ada@example.com', password: 'wrong' }),
+    (error) => error.code === 'AUTH_INVALID_CREDENTIALS'
+  );
+});
+
+test('refresh rejects a session whose account is not email-verified', async (t) => {
+  t.mock.method(sessionService, 'findActiveSessionByRefreshToken', async () => fakeSession());
+  t.mock.method(userService, 'getUserById', async () => fakeUser({ emailVerified: false }));
+  const rotate = t.mock.method(sessionService, 'rotateSession', async () => {
+    throw new Error('must not rotate for an unverified account');
+  });
+
+  await assert.rejects(
+    authService.refresh('raw-refresh-token'),
+    (error) => error.code === 'AUTH_REFRESH_TOKEN_INVALID'
+  );
+  assert.equal(rotate.mock.callCount(), 0);
 });
 
 test('register issues a verification token for the new user and emails a fragment link', async (t) => {
@@ -142,9 +171,8 @@ test('register issues a verification token for the new user and emails a fragmen
   assert.match(url.hash, /^#token=[A-Za-z0-9_-]{43}$/);
 });
 
-test('register succeeds and issues a session even when verification email delivery fails', async (t) => {
-  t.mock.method(userService, 'registerUser', async () => fakeUser());
-  t.mock.method(userService, 'getUserById', async () => fakeUser());
+test('register still succeeds, without a session, when verification email delivery fails', async (t) => {
+  t.mock.method(userService, 'registerUser', async () => fakeUser({ emailVerified: false }));
   t.mock.method(userService, 'startEmailVerification', async () => {});
   t.mock.method(emailService, 'sendVerificationEmail', async () => {
     const error = new Error('provider failed');
@@ -152,10 +180,6 @@ test('register succeeds and issues a session even when verification email delive
     error.providerStatus = 503;
     throw error;
   });
-  t.mock.method(sessionService, 'createSession', async () => ({
-    session: fakeSession(),
-    refreshToken: 'raw-refresh-token',
-  }));
   const logged = [];
   t.mock.method(console, 'error', (...args) => logged.push(args));
 
@@ -166,8 +190,8 @@ test('register succeeds and issues a session even when verification email delive
   });
 
   assert.equal(result.user.email, 'ada@example.com');
-  assert.ok(result.accessToken);
-  assert.ok(result.refreshToken);
+  assert.equal(result.verificationRequired, true);
+  assert.equal(result.accessToken, undefined);
   const serialized = JSON.stringify(logged);
   assert.equal(serialized.includes('ada@example.com'), false);
   assert.ok(serialized.includes('503'));

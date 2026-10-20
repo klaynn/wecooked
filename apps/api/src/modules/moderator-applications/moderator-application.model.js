@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { MODERATOR_STATEMENT_MAX_CHARS } = require('@wecooked/contracts');
 
 const APPLICATION_STATUSES = Object.freeze(['pending', 'approved', 'rejected']);
 const REJECTION_REASON_MAX_LENGTH = 500;
@@ -16,6 +17,14 @@ const moderatorApplicationSchema = new mongoose.Schema(
       default: 'pending',
       required: true,
     },
+    // Applicant's plain-text answer. Validated against @wecooked/contracts
+    // before it is stored (the cap here is code units, so it allows for
+    // surrogate pairs). Absent on applications made before this field existed.
+    statement: { type: String, maxlength: MODERATOR_STATEMENT_MAX_CHARS * 2 },
+    // Set when the answer is erased after the retention period; the answer itself is then gone.
+    statementErasedAt: { type: Date },
+    guidelinesAcceptedAt: { type: Date },
+    guidelinesVersion: { type: String, trim: true, maxlength: 32 },
     reviewedAt: { type: Date, default: null },
     reviewedBy: {
       type: mongoose.Schema.Types.ObjectId,

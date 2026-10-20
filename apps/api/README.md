@@ -89,15 +89,16 @@ for the full design.
 
 | Method | Path                       | Auth required | Notes                                          |
 | ------ | -------------------------- | -------------- | ----------------------------------------------- |
-| POST   | `/api/v1/auth/register`    | no             | Creates a `role: "user"` account; returns tokens |
-| POST   | `/api/v1/auth/login`       | no             | Returns tokens                                  |
+| POST   | `/api/v1/auth/register`    | no             | Creates an unverified `role: "user"` account and emails a verification link; returns `{ user, verificationRequired: true }` and **no tokens** |
+| POST   | `/api/v1/auth/login`       | no             | Returns tokens; `403 AUTH_EMAIL_NOT_VERIFIED` until the email is verified |
 | POST   | `/api/v1/auth/refresh`     | no (refresh token in body) | Rotates the refresh token             |
 | POST   | `/api/v1/auth/logout`      | yes (access token) | Revokes the current session               |
 | POST   | `/api/v1/auth/logout-all`  | yes (access token) | Revokes all of the user's sessions        |
 | GET    | `/api/v1/users/me`         | yes (access token) | Returns the current user                  |
 
-`register`/`login`/`refresh` responses include `accessToken` and
-`refreshToken` in the JSON body — for Phase 2 backend/mobile testing only.
+`login`/`refresh` responses include `accessToken` and
+`refreshToken` in the JSON body (`register` issues no session: the account must
+verify its email, then log in) — for Phase 2 backend/mobile testing only.
 Send the access token as `Authorization: Bearer <accessToken>` on
 authenticated requests.
 

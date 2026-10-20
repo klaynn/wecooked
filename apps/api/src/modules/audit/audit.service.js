@@ -10,6 +10,7 @@ const OPERATION_CAPABILITY = Object.freeze({
   STAFF_APPLICATION_APPROVE: 'staff.manage', STAFF_APPLICATION_REJECT: 'staff.manage',
   STAFF_MODERATOR_DEMOTE: 'staff.manage', CATALOG_RECIPE_WRITE: 'catalog.write',
   CATALOG_INGREDIENT_WRITE: 'catalog.write', CATALOG_SUBSTITUTION_WRITE: 'catalog.write',
+  CATALOG_RECIPE_REVIEW: 'catalog.review',
 });
 const definitions = {};
 function define(names, targetType, metadataKeys = [], options = {}) {
@@ -28,6 +29,11 @@ define('account.password_reset_requested', null, [], { actor: 'anonymous' });
 define('community.post.created community.post.deleted', 'community_post', [], { session: true });
 define('community.comment.created community.comment.deleted', 'community_comment', ['postId'], { session: true });
 define('catalog.recipe.created catalog.recipe.draft_created catalog.recipe.updated catalog.recipe.published catalog.recipe.archived catalog.recipe.restored', 'recipe', [], { role: 'moderator', session: true });
+// An uploaded image has no database row to point at, so the row carries no target;
+// the provider asset id and size are the trace back to the uploader.
+define('catalog.recipe.submitted_for_review', 'recipe', [], { role: 'moderator', session: true });
+define('catalog.recipe.review_approved catalog.recipe.review_rejected', 'recipe', [], { role: 'admin', session: true });
+define('catalog.recipe_image.uploaded', null, ['assetId', 'sizeBytes'], { role: 'moderator', session: true });
 define('catalog.ingredient.created catalog.ingredient.updated catalog.ingredient.archived catalog.ingredient.restored', 'ingredient', [], { role: 'moderator', session: true });
 define('catalog.substitution.created catalog.substitution.updated catalog.substitution.archived catalog.substitution.restored', 'substitution', [], { role: 'moderator', session: true });
 define('staff.application.submitted', 'moderator_application', [], { session: true });
@@ -35,6 +41,9 @@ define('admin.staff.moderator_approved', 'user', ['applicationId', 'fromRole', '
 define('admin.staff.application_rejected', 'moderator_application', ['applicationId'], { role: 'admin', session: true });
 define('admin.staff.moderator_demoted', 'user', ['fromRole', 'toRole'], { role: 'admin', session: true });
 define('admin.user.status_changed', 'user', ['fromStatus', 'toStatus'], { role: 'admin', session: true });
+define('admin.staff.application_approval_refused', 'moderator_application', [], { role: 'admin', session: true, outcome: 'failure',
+  reasons: ['APPLICANT_EMAIL_UNVERIFIED', 'APPLICANT_NOT_ELIGIBLE', 'APPLICANT_PASSWORD_REQUIRED'] });
+define('catalog.ingredient.archive_refused', 'ingredient', [], { role: 'moderator', session: true, outcome: 'failure', reasons: ['HAS_ACTIVE_DEPENDENCIES'] });
 define('security.authorization.denied', null, ['operationCode', 'capability'], { outcome: 'denied', actor: 'either', session: true });
 define('security.audit_log.read', null, [], { role: 'admin', session: true });
 const EVENT_DEFINITIONS = Object.freeze(definitions);
@@ -42,7 +51,8 @@ const V2_INPUT_KEYS = Object.freeze(['eventType', 'actorKind', 'actorUserId', 'a
 const V2_PERSISTED_KEYS = Object.freeze(['_id', 'schemaVersion', 'createdAt', ...V2_INPUT_KEYS]);
 const LEGACY_READ_KEYS = Object.freeze(['_id', 'createdAt', 'eventType', 'actorUserId',
   'actorRole', 'targetType', 'targetId', 'outcome', 'metadata']);
-const LEGACY_READ_OPTIONAL_KEYS = Object.freeze(['reasonCode', '__v']);
+// actorType was written by the first audit prototype on the four staff events.
+const LEGACY_READ_OPTIONAL_KEYS = Object.freeze(['reasonCode', '__v', 'actorType']);
 const LEGACY_EVENT_TYPES = Object.freeze([
   'admin.user.status_changed', 'admin.staff.moderator_approved',
   'admin.staff.application_rejected', 'admin.staff.moderator_demoted',
@@ -75,6 +85,9 @@ function validMetadata(type, metadata, targetId) {
     case 'community.comment.created':
     case 'community.comment.deleted':
       return objectId(metadata.postId);
+    case 'catalog.recipe_image.uploaded':
+      return typeof metadata.assetId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(metadata.assetId)
+        && Number.isSafeInteger(metadata.sizeBytes) && metadata.sizeBytes > 0;
     case 'security.authorization.denied':
       return Object.hasOwn(OPERATION_CAPABILITY, metadata.operationCode)
         && OPERATION_CAPABILITY[metadata.operationCode] === metadata.capability;
@@ -103,7 +116,7 @@ function validateV2(input) {
   const outcome = spec.outcome || 'success';
   const reason = input.eventType === 'security.authorization.denied'
     ? (anonymous ? 'AUTH_UNVERIFIED' : 'CAPABILITY_DENIED') : (spec.reason || null);
-  if (input.outcome !== outcome || input.reasonCode !== reason) throw new TypeError('Invalid outcome or reason.');
+  if (input.outcome !== outcome || (spec.reasons ? !spec.reasons.includes(input.reasonCode) : input.reasonCode !== reason)) throw new TypeError('Invalid outcome or reason.');
   if (input.eventType === 'security.authorization.denied' && !anonymous
     && hasCapability(input.actorRole, input.metadata.capability)) {
     throw new TypeError('Actor already has denied capability.');
@@ -178,6 +191,7 @@ function verifyLegacyRow(row) {
       || Object.keys(row).some((key) => !LEGACY_READ_KEYS.includes(key)
         && !LEGACY_READ_OPTIONAL_KEYS.includes(key))
       || (Object.hasOwn(row, '__v') && (!Number.isSafeInteger(row.__v) || row.__v < 0))
+      || (Object.hasOwn(row, 'actorType') && row.actorType !== 'authenticated_user')
       || !objectId(row._id) || !(row.createdAt instanceof Date)
       || Number.isNaN(row.createdAt.getTime())
       || !LEGACY_EVENT_TYPES.includes(row.eventType)
@@ -328,7 +342,12 @@ async function list(query, auth) {
   const filter = cursor ? { $and: [base, pairAtOrBefore(cursor.anchor), pairBefore(cursor.last)] } : base;
   const limit = query.limit || 20;
   const rows = await auditLogRepository.findMany({ filter, limit: limit + 1 });
-  for (const row of rows) verifyRetrievedRow(row, config);
+  // Rows from the first audit prototype with event types that no longer exist are
+  // unsigned and unreadable by design: leave them out instead of failing the page.
+  // Signed rows and recognised legacy events still fail closed.
+  const readable = (row) => Object.hasOwn(row, 'schemaVersion') || Object.hasOwn(row, 'integrity')
+    || LEGACY_EVENT_TYPES.includes(row.eventType);
+  for (const row of rows) if (readable(row)) verifyRetrievedRow(row, config);
   const page = rows.slice(0, limit);
   const hasMore = rows.length > limit;
   const anchor = cursor?.anchor || (rows.length ? rowKey(rows[0]) : null);
@@ -337,7 +356,7 @@ async function list(query, auth) {
     sessionId: auth.sessionId, generation: auth.generation, from: from.toISOString(),
     to: to.toISOString(), anchor, last: rowKey(page.at(-1)), issued,
     expires: issued + 900000 }, config.cursorKey) : null;
-  return { items: page, pagination: { limit, hasMore, nextCursor } };
+  return { items: page.filter(readable), pagination: { limit, hasMore, nextCursor } };
 }
 
 module.exports = { record, insertV2, buildV2, verifyV2, list, signal, EVENT_DEFINITIONS,

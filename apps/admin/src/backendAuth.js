@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api, setAuthAdapter } from './apiClient.js';
 import { registrationPayload } from './staffContracts.js';
+import { isUncertainMfaOutcome } from './staffMfa.js';
 
 const REFRESH_STORAGE_KEY = 'wecooked.admin.refreshToken';
 
@@ -201,6 +202,40 @@ export async function verifyMfaChallenge({ factor, code }) {
   }
 }
 
+// --- MFA enrollment (Settings / required-setup screen) ---------------------
+// The setup key and the one-time recovery codes only ever pass through return values:
+// never stored, logged, put in a URL or kept in module state.
+
+export async function startMfaEnrollment() {
+  const data = await api.post('/auth/mfa/enrollment', { body: {} });
+  if (typeof data?.enrollmentId !== 'string' || !data.enrollmentId
+    || typeof data.totp?.secret !== 'string' || !data.totp.secret) {
+    throw new ApiError('Enrollment response is invalid.', { code: 'MFA_RESPONSE_INVALID' });
+  }
+  return { enrollmentId: data.enrollmentId, expiresAt: data.expiresAt, setupKey: data.totp.secret };
+}
+
+export async function confirmMfaEnrollmentRequest({ enrollmentId, code }) {
+  let data;
+  try {
+    data = await api.post('/auth/mfa/enrollment/confirm', { body: { enrollmentId, code } });
+  } catch (error) {
+    // The server may or may not have committed: drop the local session and let a fresh
+    // sign-in decide which factor state is real.
+    if (isUncertainMfaOutcome(error)) clearTokens();
+    throw error;
+  }
+  // The factor is active and this session is invalid on the server from the commit
+  // onward, so local credentials go before any code is displayed.
+  clearTokens();
+  const codes = data?.recoveryCodes;
+  if (data?.enabled !== true || data.sessionInvalidated !== true || data.recoveryCodesDisplayRequired !== true
+    || !Array.isArray(codes) || codes.length !== 10 || !codes.every((value) => typeof value === 'string' && value)) {
+    throw new ApiError('Enrollment response is invalid.', { code: 'MFA_RESPONSE_INVALID' });
+  }
+  return codes.slice();
+}
+
 async function loginRequest(email, password) {
   const data = await api.post('/auth/login', {
     auth: false,
@@ -211,12 +246,13 @@ async function loginRequest(email, password) {
 }
 
 async function registerRequest(details) {
+  // Registration issues no session: the account must verify its email first,
+  // then sign in. Nothing is stored here.
   const data = await api.post('/auth/register', {
     auth: false,
     body: registrationPayload(details),
   });
-  setTokens(data);
-  return data.user;
+  return { verificationRequired: data?.verificationRequired === true };
 }
 
 async function logoutRequest() {
@@ -254,6 +290,8 @@ async function restoreSession() {
 export function useBackendAuth() {
   const [status, setStatus] = useState('checking');
   const [user, setUser] = useState(null);
+  // One-time recovery codes, held in memory only until the user acknowledges them.
+  const [recoveryCodes, setRecoveryCodes] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -313,10 +351,7 @@ export function useBackendAuth() {
   }, []);
 
   const register = useCallback(async (details) => {
-    const registeredUser = await registerRequest(details);
-    setUser(registeredUser);
-    setStatus('authenticated');
-    return registeredUser;
+    return registerRequest(details);
   }, []);
 
   const logout = useCallback(async () => {
@@ -341,7 +376,28 @@ export function useBackendAuth() {
     return fresh;
   }, []);
 
-  return { status, user, login, completeMfa, register, logout, clearSession, refreshUser };
+  const startMfa = useCallback(() => startMfaEnrollment(), []);
+
+  // Turning a factor on invalidates this session on the server, so success returns the
+  // user to sign-in and surfaces the recovery codes exactly once.
+  const confirmMfa = useCallback(async ({ enrollmentId, code }) => {
+    try {
+      const codes = await confirmMfaEnrollmentRequest({ enrollmentId, code });
+      setUser(null);
+      setStatus('anonymous');
+      setRecoveryCodes(codes);
+    } catch (error) {
+      if (isUncertainMfaOutcome(error)) { setUser(null); setStatus('anonymous'); }
+      throw error;
+    }
+  }, []);
+
+  const dismissRecoveryCodes = useCallback(() => setRecoveryCodes(null), []);
+
+  return {
+    status, user, login, completeMfa, register, logout, clearSession, refreshUser,
+    startMfa, confirmMfa, recoveryCodes, dismissRecoveryCodes,
+  };
 }
 
 // Test seam only: exposes the pure response handler without a network call.

@@ -3,8 +3,9 @@ import { ApiError } from '../apiClient.js';
 import { getIngredient } from '../ingredientApi.js';
 import * as recipeApi from '../recipeApi.js';
 import {
-  createDraft, getRecipe, publishRecipe, updateRecipe, uploadRecipeImage,
+  createDraft, getRecipe, publishRecipe, submitRecipeForReview, updateRecipe, uploadRecipeImage,
 } from '../recipeApi.js';
+import { useProbation } from '../moderatorProbation.js';
 import {
   createDraftAndRefresh, publishRecipeAndRefresh, updateRecipeAndRefresh,
 } from '../recipeCatalogMutations.js';
@@ -69,6 +70,8 @@ function rememberCookingNames(form, known) {
 }
 
 export default function useRecipeAuthoring({ recipe, readOnly = false, onSaved, onPublished, onAuthorityLost }) {
+  // A moderator on probation submits for admin review; everyone else publishes.
+  const probation = useProbation();
   const [state, dispatch] = useReducer(recipeAuthoringReducer, { recipe, readOnly }, initialAuthoringState);
   const [selectedFile, setSelectedFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState('');
@@ -268,7 +271,7 @@ export default function useRecipeAuthoring({ recipe, readOnly = false, onSaved, 
     flightRef.current = true;
     dispatch({ type: 'MUTATION_START', status: 'publishing' });
     try {
-      const latest = await publishRecipeAndRefresh(state.recipeId, publishBody(state.updatedAt, state.duplicateReview), onPublished, publishRecipe);
+      const latest = await publishRecipeAndRefresh(state.recipeId, publishBody(state.updatedAt, state.duplicateReview), onPublished, probation?.active ? submitRecipeForReview : publishRecipe);
       dispatch({ type: 'LOAD_SUCCESS', recipe: latest, keepStep: true });
     } catch (error) {
       const freshDuplicateReview = error?.details?.find?.((detail) => detail?.field === 'duplicateReview')?.duplicateReview;
@@ -295,7 +298,7 @@ export default function useRecipeAuthoring({ recipe, readOnly = false, onSaved, 
         }
       } else handleFailure(error);
     } finally { flightRef.current = false; }
-  }, [handleFailure, onPublished, state]);
+  }, [handleFailure, onPublished, probation?.active, state]);
 
   const requestClose = useCallback((close) => {
     if (flightRef.current || isMutationBusy(state)) return;

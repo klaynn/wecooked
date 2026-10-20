@@ -44,9 +44,13 @@ test('promotion and demotion are hard-coded conditional transitions', async (t) 
   assert.equal(calls[0][0].role, 'user');
   assert.equal(calls[0][0].status, 'active');
   assert.equal(calls[0][0].emailVerified, true);
-  assert.deepEqual(calls[0][1], { $set: { role: 'moderator' } });
+  assert.equal(calls[0][1].$set.role, 'moderator');
+  assert.ok(calls[0][1].$set.moderatorProbation.startedAt instanceof Date);
+  assert.equal(calls[0][1].$set.moderatorProbation.approvedRecipes, 0);
+  assert.deepEqual(Object.keys(calls[0][1].$set).sort(), ['moderatorProbation', 'role']);
   assert.deepEqual(calls[1][0], { _id: 'user-2', role: 'moderator' });
-  assert.deepEqual(calls[1][1], { $set: { role: 'user' } });
+  // Demotion ends the probation record so a later re-approval starts fresh.
+  assert.deepEqual(calls[1][1], { $set: { role: 'user' }, $unset: { moderatorProbation: 1 } });
 });
 
 test('findLatestByUserId deterministically requests createdAt DESC then _id DESC', async (t) => {

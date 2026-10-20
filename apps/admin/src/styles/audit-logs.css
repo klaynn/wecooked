@@ -331,3 +331,100 @@
     grid-template-columns: 82px minmax(0, 1fr);
   }
 }
+
+/* Plain-language rows: one readable sentence, technical detail on demand. */
+.wc-admin .wc-audit-advanced {
+  margin-top: var(--space-3);
+}
+
+.wc-admin .wc-audit-advanced summary,
+.wc-admin .wc-audit-tech summary {
+  width: fit-content;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.wc-admin .wc-audit-advanced .wc-audit-filter-grid {
+  margin-top: var(--space-3);
+}
+
+.wc-admin .wc-audit-table td > .wc-audit-category {
+  display: inline-block;
+  margin-bottom: 4px;
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.wc-admin .wc-audit-story {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.wc-admin .wc-audit-story strong {
+  display: inline;
+}
+
+.wc-admin .wc-audit-role {
+  display: inline-block;
+  margin: 0 4px;
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--background-subtle);
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+  font-weight: 800;
+  vertical-align: 1px;
+}
+
+.wc-admin .wc-audit-reason {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+}
+
+.wc-admin .wc-audit-row-bad td:first-child {
+  box-shadow: inset 3px 0 0 var(--destructive);
+}
+
+.wc-admin .wc-audit-row-warn td:first-child {
+  box-shadow: inset 3px 0 0 var(--warning);
+}
+
+.wc-admin .wc-audit-outcome-denied,
+.wc-admin .wc-audit-outcome-failure {
+  color: var(--destructive);
+}
+
+.wc-admin .wc-audit-table td time {
+  white-space: nowrap;
+}
+
+.wc-admin .wc-audit-tech dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px var(--space-3);
+  margin: var(--space-2) 0 0;
+}
+
+.wc-admin .wc-audit-tech dt {
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.wc-admin .wc-audit-tech dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.wc-admin .wc-audit-tech dd .wc-audit-id,
+.wc-admin .wc-audit-tech dd code {
+  margin-top: 0;
+}

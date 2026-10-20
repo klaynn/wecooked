@@ -20,6 +20,10 @@ const ADMIN_ID = '507f1f77bcf86cd799439202';
 const APPLICATION_ID = '507f1f77bcf86cd799439203';
 const ADMIN_SESSION_ID = '507f1f77bcf86cd799439204';
 const NOW = new Date('2026-09-16T12:00:00.000Z');
+const VALID_APPLICATION = Object.freeze({
+  statement: 'I have cooked Filipino home food for ten years and keep a small recipe notebook.',
+  guidelinesAccepted: true,
+});
 
 test.beforeEach((t) => {
   t.mock.method(mongoose, 'startSession', async () => ({
@@ -61,7 +65,7 @@ test('a normal duplicate pending application is a controlled conflict', async (t
   let created = false;
   t.mock.method(applicationRepository, 'createPending', async () => (created = true));
   await assert.rejects(
-    () => service.apply(USER_ID),
+    () => service.apply(USER_ID, VALID_APPLICATION),
     (error) => error.code === 'MODERATOR_APPLICATION_ALREADY_PENDING' && error.statusCode === 409
   );
   assert.equal(created, false);
@@ -74,7 +78,7 @@ test('approved history does not block a demoted current user from applying immed
     application({ status: 'approved', reviewedAt: NOW })
   );
   t.mock.method(applicationRepository, 'createPending', async () => application());
-  const created = await service.apply(USER_ID, { now: NOW });
+  const created = await service.apply(USER_ID, { ...VALID_APPLICATION, now: NOW });
   assert.equal(created.status, 'pending');
 });
 
@@ -99,12 +103,12 @@ for (const { label, elapsed, allowed } of [
     });
 
     if (allowed) {
-      const created = await service.apply(USER_ID, { now: NOW });
+      const created = await service.apply(USER_ID, { ...VALID_APPLICATION, now: NOW });
       assert.equal(created.status, 'pending');
       assert.equal(createCalls, 1);
     } else {
       await assert.rejects(
-        () => service.apply(USER_ID, { now: NOW }),
+        () => service.apply(USER_ID, { ...VALID_APPLICATION, now: NOW }),
         (error) => {
           assert.equal(error.code, 'MODERATOR_APPLICATION_REAPPLY_COOLDOWN');
           assert.equal(error.statusCode, 429);
@@ -121,6 +125,10 @@ for (const { label, elapsed, allowed } of [
 }
 
 const actor = { reviewedBy: ADMIN_ID, actorSessionId: ADMIN_SESSION_ID };
+// A refused approval is audited as its own failure row; this helper ignores it so
+// "no decision audit" assertions still mean no success row was committed.
+const auditRowsExceptRefusals = () => auditLogRepository.create.mock.calls
+  .filter((call) => call.arguments[0].eventType !== 'admin.staff.application_approval_refused').length;
 
 test('approval CAS, promotion, and signed event share one majority transaction', async (t) => {
   const build = t.mock.method(auditService, 'buildV2');
@@ -174,7 +182,7 @@ test('failed promotion aborts the approval decision without compensation or audi
   await assert.rejects(() => service.approve({ applicationId: APPLICATION_ID, ...actor }),
     { code: 'MODERATOR_APPLICATION_NOT_ELIGIBLE' });
   assert.equal(decision, 'pending');
-  assert.equal(auditLogRepository.create.mock.callCount(), 0);
+  assert.equal(auditRowsExceptRefusals(), 0);
 });
 
 test('rejection appends only the winning decision without its private reason', async (t) => {
@@ -468,7 +476,7 @@ for (const change of [{ status: 'suspended' }, { role: 'moderator' },
     assert.equal(reads, 2);
     assert.equal(decision.mock.callCount(), 0);
     assert.equal(promote.mock.callCount(), 0);
-    assert.equal(auditLogRepository.create.mock.callCount(), 0);
+    assert.equal(auditRowsExceptRefusals(), 0);
   });
 }
 
@@ -536,7 +544,7 @@ for (const [operation, publicCode] of [
       assert.equal(promotion.mock.callCount(), operation === 'approve' ? 1 : 0);
       assert.equal(rejection.mock.callCount(), operation === 'reject' ? 1 : 0);
       assert.equal(demotion.mock.callCount(), operation === 'demote' ? 1 : 0);
-      assert.equal(auditLogRepository.create.mock.callCount(), 0);
+      assert.equal(auditRowsExceptRefusals(), 0);
       assert.equal(logged.mock.callCount(), expected ? 0 : 1);
       if (!expected) {
         const signal = JSON.parse(logged.mock.calls[0].arguments[0]);
@@ -562,13 +570,14 @@ test('rejection after demotion blocks immediate reapply and permits it after 24 
     return application();
   });
 
-  await service.apply(USER_ID, { now: NOW });
+  await service.apply(USER_ID, { ...VALID_APPLICATION, now: NOW });
   latest = application({ status: 'rejected', reviewedAt: NOW });
   await assert.rejects(
-    () => service.apply(USER_ID, { now: NOW }),
+    () => service.apply(USER_ID, { ...VALID_APPLICATION, now: NOW }),
     (error) => error.code === 'MODERATOR_APPLICATION_REAPPLY_COOLDOWN'
   );
   await service.apply(USER_ID, {
+    ...VALID_APPLICATION,
     now: new Date(NOW.getTime() + service.MODERATOR_REAPPLICATION_COOLDOWN_MS),
   });
   assert.equal(createCalls, 2);
@@ -593,8 +602,8 @@ test('the pending unique-index result remains authoritative after cooldown expir
   });
 
   const results = await Promise.allSettled([
-    service.apply(USER_ID, { now: NOW }),
-    service.apply(USER_ID, { now: NOW }),
+    service.apply(USER_ID, { ...VALID_APPLICATION, now: NOW }),
+    service.apply(USER_ID, { ...VALID_APPLICATION, now: NOW }),
   ]);
   assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
   const rejected = results.find((result) => result.status === 'rejected');
@@ -619,7 +628,7 @@ for (const { label, reviewedAt } of [
     t.mock.method(console, 'error', () => {});
 
     await assert.rejects(
-      () => service.apply(USER_ID, { now: NOW }),
+      () => service.apply(USER_ID, { ...VALID_APPLICATION, now: NOW }),
       (error) => {
         assert.equal(error.code, 'MODERATOR_APPLICATION_HISTORY_INVALID');
         assert.equal(error.statusCode, 409);
@@ -634,3 +643,33 @@ for (const { label, reviewedAt } of [
     assert.equal(created, false);
   });
 }
+
+test('a refused approval is audited as a failure with the refusal reason; the refusal still reaches the caller', async (t) => {
+  const events = [];
+  t.mock.method(auditService, 'insertV2', async (event) => { events.push(event); });
+  t.mock.method(applicationRepository, 'findById', async () => application());
+  t.mock.method(userRepository, 'findModeratorApplicantById', async () => eligibleUser({ emailVerified: false }));
+  await assert.rejects(() => service.approve({ applicationId: APPLICATION_ID, ...actor }),
+    { code: 'MODERATOR_APPLICATION_EMAIL_UNVERIFIED' });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].eventType, 'admin.staff.application_approval_refused');
+  assert.equal(events[0].outcome, 'failure');
+  assert.equal(events[0].reasonCode, 'APPLICANT_EMAIL_UNVERIFIED');
+  assert.equal(events[0].targetType, 'moderator_application');
+  assert.equal(String(events[0].targetId), String(APPLICATION_ID));
+  assert.equal(String(events[0].actorUserId), String(actor.reviewedBy));
+});
+
+test('a failed audit write cannot change the approval refusal, and unrelated errors write nothing', async (t) => {
+  let calls = 0;
+  t.mock.method(auditService, 'insertV2', async () => { calls++; throw new Error('audit down'); });
+  t.mock.method(applicationRepository, 'findById', async () => application());
+  t.mock.method(userRepository, 'findModeratorApplicantById', async () => eligibleUser({ emailVerified: false }));
+  await assert.rejects(() => service.approve({ applicationId: APPLICATION_ID, ...actor }),
+    { code: 'MODERATOR_APPLICATION_EMAIL_UNVERIFIED' });
+  assert.equal(calls, 1);
+  t.mock.method(applicationRepository, 'findById', async () => null);
+  await assert.rejects(() => service.approve({ applicationId: APPLICATION_ID, ...actor }),
+    { code: 'MODERATOR_APPLICATION_NOT_FOUND' });
+  assert.equal(calls, 1);
+});

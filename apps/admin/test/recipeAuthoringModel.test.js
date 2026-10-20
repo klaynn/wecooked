@@ -98,8 +98,8 @@ test('Admin validation and payload normalization preserve only canonical lb/oz v
 test('prep time is optional but supplied values must be whole minutes from 1 to 1440', () => {
   const form = emptyRecipeForm();
   const errorFor = (field, value) => { form[field] = value; return validateStep(form, 'details')[field]; };
-  for (const value of ['0', '-1', '1.5', '101']) assert.ok(errorFor('servings', value), value);
-  for (const value of ['1', '100']) assert.equal(errorFor('servings', value), undefined, value);
+  for (const value of ['0', '-1', '1.5', '31']) assert.ok(errorFor('servings', value), value);
+  for (const value of ['1', '30']) assert.equal(errorFor('servings', value), undefined, value);
   for (const value of ['0', '-1', '1.5', '1441', 'abc']) assert.ok(errorFor('prepTimeMinutes', value), value);
   for (const value of ['', '1', '1440']) assert.equal(errorFor('prepTimeMinutes', value), undefined, value);
   assert.equal(validateStep(form, 'details', { published: true }).prepTimeMinutes, undefined);
@@ -316,9 +316,9 @@ test('timer-only authoring uses null spice and requires exact 1 to 10800 second 
   const form = emptyRecipeForm();
   form.instructions = ['Simmer.'];
   form.cooking = cookingForMode(null, 'timers');
-  form.cooking.stepTimers = [{ stepOrder: '1', servings: '100', spiceLevel: null, durationSeconds: '10800' }];
+  form.cooking.stepTimers = [{ stepOrder: '1', servings: '30', spiceLevel: null, durationSeconds: '10800' }];
   assert.deepEqual(validateStep(form, 'instructions'), {});
-  assert.deepEqual(normalizeCooking(form.cooking).stepTimers, [{ stepOrder: 1, servings: 100, spiceLevel: null, durationSeconds: 10800 }]);
+  assert.deepEqual(normalizeCooking(form.cooking).stepTimers, [{ stepOrder: 1, servings: 30, spiceLevel: null, durationSeconds: 10800 }]);
   form.cooking.stepTimers[0].durationSeconds = '10801';
   assert.match(validateStep(form, 'instructions')['cooking.stepTimers.0.durationSeconds'], /10800/);
   form.cooking.stepTimers[0].durationSeconds = '60';

@@ -242,7 +242,7 @@ describe('MOBILE-M27 Login presentation adoption', () => {
       .map((match) => match[1].trim())
       .sort();
     expect(actions).toEqual(
-      ['goRegister', 'login', 'requestPasswordReset', 'signInWithGoogle'].sort()
+      ['goRegister', 'login', 'requestPasswordReset', 'resendVerification', 'signInWithGoogle'].sort()
     );
   });
 });
@@ -323,7 +323,7 @@ describe('MOBILE-M27 Register auth visual consistency', () => {
       .map((match) => match[1].trim())
       .sort();
     expect(actions).toEqual([
-      'goLogin', 'register', 'signInWithGoogle',
+      'goLogin', 'goLogin', 'register', 'resendVerification', 'signInWithGoogle',
       "() => openLegal('Terms')", "() => openLegal('Privacy')",
       'toggleLegalAcknowledgement',
     ].sort());

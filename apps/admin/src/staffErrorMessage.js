@@ -2,6 +2,17 @@ import { ApiError } from './apiClient.js';
 
 const STAFF_ERROR_MESSAGES = Object.freeze({
   AUTH_INVALID_CREDENTIALS: 'Invalid email or password.',
+  PROBATION_REVIEW_REQUIRED: 'New moderators submit recipes for admin review instead of publishing.',
+  PROBATION_RESTRICTED: 'This is not available while you are on probation.',
+  RECIPE_REVIEW_PENDING: 'This recipe is waiting for admin review. Only the admin can approve it or send it back.',
+  RECIPE_AUTHOR_ON_PROBATION: 'This recipe was started by a moderator on probation, so an admin has to approve it. Ask the author to submit it for review.',
+  RECIPE_REVIEW_ALREADY_PENDING: 'This recipe is already waiting for review.',
+  RECIPE_REVIEW_NOT_PENDING: 'This recipe is no longer waiting for review. Refresh the queue.',
+  RECIPE_REVIEW_SUBMITTER_INACTIVE: 'The moderator who submitted this recipe is no longer active. Request changes instead.',
+  MFA_ENROLLMENT_REQUIRED: 'Two-factor sign-in is required for staff accounts. Reload the portal to set it up.',
+  RATE_LIMIT_EXCEEDED: 'Too many attempts. Please wait a while and try again.',
+  MODERATOR_APPLICATION_DETAILS_INVALID: 'Check your answer and accept the guidelines, then try again.',
+  AUTH_EMAIL_NOT_VERIFIED: 'Verify your email before signing in. Check your inbox for the verification link.',
   AUTH_PASSWORD_CHANGE_UNAVAILABLE: 'Password change is not available for this account.',
   AUTH_PASSWORD_RESET_TOKEN_INVALID:
     'This reset link is invalid, expired, or has already been used.',

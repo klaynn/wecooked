@@ -644,7 +644,7 @@ setState({identity,phase:'loading'});
 }  };
   const current=state?.identity===identityRef.current?state:null;
   return <section className="wc-time-preview" aria-label="Serving time preview">    <h3>Serving time preview</h3>
-<p className="wc-author-hint">Preview uses the current form and is unsaved. It does not change authored times or step timers.</p>    <label>Preview servings<input type="number" min="1" max="100" step="1" value={selected} disabled={busy} onChange={(event)=>{flightRef.current=null;
+<p className="wc-author-hint">Preview uses the current form and is unsaved. It does not change authored times or step timers.</p>    <label>Preview servings<input type="number" min="1" max={MAX_SERVINGS} step="1" value={selected} disabled={busy} onChange={(event)=>{flightRef.current=null;
 setSelected(event.target.value);
 }} />
 </label>    <button type="button" className="wc-btn-secondary" disabled={busy||current?.phase==='loading'} onClick={preview}>Preview estimated time</button>    {current?.phase==='loading'&&<p role="status">Loading time preview…</p>}    {current?.phase==='error'&&<p role="alert">Time preview is unavailable. Check the base time and servings, then retry.</p>}    {current?.phase==='ready'&&(current.result.source==='unavailable'      ? <p role="status">Estimate unavailable ({current.result.reason.replaceAll('_',' ')}). Authored times are unchanged.</p>      : <div role="status">
@@ -654,7 +654,8 @@ setSelected(event.target.value);
 </div>)}  </section>;
 }function ServingTimePolicyEditor({form,change,busy,errors}) {  const policy=form.servingTimePolicy;
   return <fieldset className="wc-time-preview">
-<legend>Optional serving-time exception</legend>    <label>Time policy<select value={policy?.mode||'heuristic'} disabled={busy} onChange={(event)=>change('servingTimePolicy',event.target.value==='heuristic'?null:{schemaVersion:1,mode:event.target.value,...(event.target.value==='reviewed_batch'?{servingsPerBatch:'',minutesPerBatch:''}:{})})}>      <option value="heuristic">Automatic prep estimate</option>
+<legend>Optional serving-time exception</legend>    <label>Time policy<select value={policy?.mode||'heuristic'} disabled={busy} onChange={(event)=>change('servingTimePolicy',event.target.value==='heuristic'?null:{schemaVersion:1,mode:event.target.value,...(event.target.value==='reviewed_batch'?{servingsPerBatch:'',minutesPerBatch:''}:{})})}>      <option value="heuristic">Automatic prep and cook estimate</option>
+<option value="prep_only">Prep scales, cook time stays fixed</option>
 <option value="authored_only">Authored baseline only</option>
 <option value="reviewed_batch">Reviewed batches</option>    </select>
 </label>    {policy?.mode==='reviewed_batch'&&<>
@@ -722,7 +723,7 @@ setSelected(event.target.value);
 </option>)}
 </select>
 <FieldError field={`${prefix}.stepOrder`} message={errors[`${prefix}.stepOrder`]} />
-</label>        <label>Servings<input type="number" min="1" max="100" step="1" value={timer.servings} disabled={busy} {...fieldErrorProps(errors, `${prefix}.servings`)} onChange={(event) => update({ servings: event.target.value })} />
+</label>        <label>Servings<input type="number" min="1" max={MAX_SERVINGS} step="1" value={timer.servings} disabled={busy} {...fieldErrorProps(errors, `${prefix}.servings`)} onChange={(event) => update({ servings: event.target.value })} />
 <FieldError field={`${prefix}.servings`} message={errors[`${prefix}.servings`]} />
 </label>        <label>Spice level<select value={timer.spiceLevel ?? ''} disabled={busy} {...fieldErrorProps(errors, `${prefix}.spiceLevel`)} onChange={(event) => update({ spiceLevel: cooking.defaultSpiceLevel === null ? null : event.target.value })}>{cooking.defaultSpiceLevel === null ? <option value="">No spice selection</option> : <>
 <option value="">Choose level</option>{levels.map((level) => <option key={level} value={level}>{level.replace('_', ' ')}

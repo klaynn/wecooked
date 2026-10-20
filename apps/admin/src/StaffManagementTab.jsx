@@ -12,6 +12,8 @@ import {
 } from './staffApi.js';
 import { staffErrorMessage } from './staffErrorMessage.js';
 import { classifyApprovedApplications } from './approvedApplicationPolicy.js';
+import { describeAccountAge } from './applicationReview.js';
+import { describeProbationProgress } from './moderatorProbation.js';
 import ManagementPagination from './ManagementPagination.jsx';
 import { adminMutationSafety, adminMutationSafetyMessage, AdminMutationSafetyError } from './adminMutationSafety.js';
 
@@ -28,6 +30,61 @@ function formatDate(value) {
 function label(value) {
   if (!value) return 'Unknown';
   return value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ');
+}
+
+function ApplicationDetailsDialog({ application, canDecide, onClose, onDecide }) {
+  const applicant = application.applicant;
+  const name = applicant?.name || applicant?.email || 'this applicant';
+
+  useEffect(() => {
+    const closeOnEscape = (event) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [onClose]);
+
+  return (
+    <div className="wc-staff-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className="wc-staff-modal wc-staff-details" role="dialog" aria-modal="true" aria-labelledby="staff-details-title">
+        <button type="button" className="wc-staff-modal-close" onClick={onClose} aria-label="Close dialog"><X size={18} /></button>
+        <h2 id="staff-details-title">Application from {name}</h2>
+
+        <dl className="wc-staff-details__facts">
+          <div><dt>Email</dt><dd>{applicant?.email || '—'} · {applicant?.emailVerified ? 'verified' : 'unverified'}</dd></div>
+          <div><dt>Account</dt><dd>{describeAccountAge(applicant?.createdAt)}{applicant?.createdAt ? ` (${formatDate(applicant.createdAt)})` : ''}</dd></div>
+          <div><dt>Applied</dt><dd>{formatDate(application.createdAt)}</dd></div>
+          <div><dt>Guidelines</dt><dd>{application.guidelinesAcceptedAt ? `Accepted ${formatDate(application.guidelinesAcceptedAt)} (version ${application.guidelinesVersion || 'unknown'})` : 'Not recorded'}</dd></div>
+        </dl>
+
+        <h3>Applicant&rsquo;s answer</h3>
+        {application.statement
+          ? <p className="wc-staff-details__statement">{application.statement}</p>
+          : <p className="wc-staff-details__legacy">{application.statementErasedAt
+            ? `The applicant’s answer was erased on ${formatDate(application.statementErasedAt)}, as answers are kept only for a limited time after a decision.`
+            : 'No details were submitted. This application was made before applicants were asked for an answer.'}</p>}
+
+        <h3>Earlier applications</h3>
+        {application.history?.length
+          ? <ul className="wc-staff-details__history">
+            {application.history.map((entry) => (
+              <li key={entry.id}>
+                <strong>{label(entry.status)}</strong> · applied {formatDate(entry.createdAt)}
+                {entry.reviewedAt ? `, decided ${formatDate(entry.reviewedAt)}` : ''}
+                {entry.rejectionReason ? <span> — {entry.rejectionReason}</span> : null}
+              </li>
+            ))}
+          </ul>
+          : <p className="wc-staff-details__legacy">No earlier decided applications.</p>}
+
+        <div className="wc-staff-modal-actions">
+          <button type="button" className="wc-staff-button secondary" onClick={onClose}>Close</button>
+          {canDecide && <>
+            <button type="button" className="wc-staff-button danger" onClick={() => onDecide('reject')}>Reject</button>
+            <button type="button" className="wc-staff-button primary" onClick={() => onDecide('approve')}><ShieldCheck size={14} /> Approve</button>
+          </>}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function DecisionDialog({ action, application, busy, blocked, error, onCancel, onConfirm }) {
@@ -103,6 +160,7 @@ export default function StaffManagementTab({ onAuthorityLost }) {
   const [nonce, setNonce] = useState(0);
   const [state, setState] = useState({ applications: [], pagination: null, loading: true, error: '' });
   const [dialog, setDialog] = useState(null);
+  const [details, setDetails] = useState(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
@@ -258,13 +316,14 @@ export default function StaffManagementTab({ onAuthorityLost }) {
                         <td>
                           {status === 'approved' && isHistorical ? (
                             <div className="wc-staff-person"><strong>Historical approval</strong><span>{applicant ? `Current account: ${label(applicant.role)} / ${label(applicant.status)}` : 'Applicant unavailable'}</span></div>
-                          ) : applicant ? `${label(applicant.role)} / ${label(applicant.status)}` : 'Unavailable'}
+                          ) : applicant ? <div className="wc-staff-person"><span>{`${label(applicant.role)} / ${label(applicant.status)}`}</span>{applicant.probation && <span className="wc-staff-state">{describeProbationProgress(applicant.probation)}</span>}</div> : 'Unavailable'}
                         </td>
                         <td>{formatDate(application.createdAt)}</td>
                         <td>{formatDate(application.reviewedAt)}</td>
                         {status === 'rejected' && <td>{application.rejectionReason || '—'}</td>}
                         <td>
                           <div className="wc-staff-actions">
+                            <button type="button" className="wc-staff-button secondary" onClick={() => setDetails(application)}>Details</button>
                             {status === 'pending' && <>
                               <button type="button" className="wc-staff-button primary" disabled={actionBusy || mutationBlocked} onClick={() => openDecision('approve', application)}><ShieldCheck size={14} /> Approve</button>
                               <button type="button" className="wc-staff-button danger" disabled={actionBusy || mutationBlocked} onClick={() => openDecision('reject', application)}>Reject</button>
@@ -284,6 +343,14 @@ export default function StaffManagementTab({ onAuthorityLost }) {
             )}
       </div>
 
+      {details && (
+        <ApplicationDetailsDialog
+          application={details}
+          canDecide={status === 'pending' && !actionBusy && !mutationBlocked}
+          onClose={() => setDetails(null)}
+          onDecide={(action) => { setDetails(null); openDecision(action, details); }}
+        />
+      )}
       {dialog && <DecisionDialog action={dialog.action} application={dialog.application} busy={actionBusy} blocked={mutationBlocked} error={actionError} onCancel={() => { if (!actionBusy) setDialog(null); }} onConfirm={confirmAction} />}
     </div>
   );

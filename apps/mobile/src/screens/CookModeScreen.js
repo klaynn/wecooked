@@ -32,6 +32,7 @@ import {
   cookModeSteps,
   formatMinutes,
 } from '../utils/recipe';
+import { autoStepTimers, autoTimerBudget } from '../utils/autoStepTimer';
 import {
   COOK_TIMER_STATES,
   createCookTimerEndAt,
@@ -47,6 +48,7 @@ const IDLE_TIMER = Object.freeze({
   endAtMs: null,
 });
 
+const MAX_ACTIVE_TIMERS = 4;
 const TIMER_INPUT_LIMITS = Object.freeze({ hours: 1, minutes: 2, seconds: 2 });
 
 // Presentation only. Available choices and complete ingredient lists come from cookingSelection.
@@ -74,23 +76,32 @@ export default function CookModeScreen({ navigation, route }) {
 function useServingTimeEstimate(recipe, servings, enabled) {
   const [state, setState] = useState(null);
   const [attempt, setAttempt] = useState(0);
-  const requested = enabled && Number.isSafeInteger(recipe.servings) && servings > recipe.servings
+  const requested = enabled && Number.isSafeInteger(recipe.servings) && servings !== recipe.servings
     && /^[a-f\d]{24}$/i.test(recipe.id || '') && Number.isFinite(Date.parse(recipe.updatedAt));
   const key = JSON.stringify([recipe.id, recipe.updatedAt, servings, requested, attempt]);
   const identity = useRef({ key });
   if (identity.current.key !== key) identity.current = { key };
+  // Keep the last good estimate on screen while the next one loads.
+  const lastReady = useRef({ recipe: null, result: null });
+  const recipeKey = `${recipe.id}:${recipe.updatedAt}`;
+  if (lastReady.current.recipe !== recipeKey) lastReady.current = { recipe: recipeKey, result: null };
   useEffect(() => {
     if (!requested) return undefined;
     const owner = identity.current;
     let cancelled = false;
     setState({ owner, phase: 'loading' });
     getRecipeTimeEstimate(recipe.id, { servings, expectedUpdatedAt: recipe.updatedAt, baseServings: recipe.servings })
-      .then((result) => { if (!cancelled && identity.current === owner) setState({ owner, phase: 'ready', result }); })
+      .then((result) => {
+        if (cancelled || identity.current !== owner) return;
+        lastReady.current.result = result;
+        setState({ owner, phase: 'ready', result });
+      })
       .catch((error) => { if (!cancelled && identity.current === owner) setState({ owner, phase: 'error', error }); });
     return () => { cancelled = true; };
   }, [key]);
   const current = requested && state?.owner === identity.current ? state : { phase: requested ? 'loading' : 'idle' };
-  return { ...current, retry: () => setAttempt((value) => value + 1) };
+  const result = current.result ?? (requested && current.phase === 'loading' ? lastReady.current.result : undefined);
+  return { ...current, result, retry: () => setAttempt((value) => value + 1) };
 }
 
 function CookModeSession({ navigation, route }) {
@@ -114,50 +125,54 @@ function CookModeSession({ navigation, route }) {
   // actual guard against a double-tap firing two POSTs; `isFinishing` only
   // drives the disabled/opacity UI.
   const isFinishingRef = useRef(false);
-  const [timer, setTimer] = useState(IDLE_TIMER);
+  // One timer per step (key = step order; 0 = the prep screen). Several can run
+  // at once; the screen only controls the timer of the step you are viewing.
+  const [timers, setTimers] = useState({});
   const [timerInput, setTimerInput] = useState({ hours: '', minutes: '', seconds: '' });
   const [timerError, setTimerError] = useState('');
-  const timerRef = useRef(IDLE_TIMER);
+  const [timerMode, setTimerMode] = useState('auto');
+  const timersRef = useRef({});
+  const focusKeyRef = useRef(0);
   const mountedRef = useRef(true);
   const intervalRef = useRef(null);
   const timerGenerationRef = useRef(0);
-  const completionAnnouncedRef = useRef(false);
   const invalidLengthFieldsRef = useRef(new Set());
   const promptGenerationRef = useRef(0);
   const activePromptRef = useRef(null);
 
-  const commitTimer = useCallback((nextTimer) => {
-    timerRef.current = nextTimer;
-    if (mountedRef.current) setTimer(nextTimer);
+  const getTimer = (key) => timersRef.current[key] || IDLE_TIMER;
+
+  const commitTimer = useCallback((key, nextTimer) => {
+    const map = { ...timersRef.current };
+    if (nextTimer.status === COOK_TIMER_STATES.IDLE) delete map[key];
+    else map[key] = nextTimer;
+    timersRef.current = map;
+    if (mountedRef.current) setTimers(map);
   }, []);
 
-  const completeTimer = useCallback(() => {
-    if (timerRef.current.status !== COOK_TIMER_STATES.RUNNING) return;
-    commitTimer({
-      ...timerRef.current,
-      status: COOK_TIMER_STATES.COMPLETED,
-      remainingMs: 0,
-      endAtMs: null,
-    });
-    if (!completionAnnouncedRef.current && mountedRef.current) {
-      completionAnnouncedRef.current = true;
-      AccessibilityInfo.announceForAccessibility?.('Timer complete');
+  const clearAllTimers = useCallback(() => {
+    timersRef.current = {};
+    if (mountedRef.current) setTimers({});
+  }, []);
+
+  const completeTimer = useCallback((key) => {
+    const current = timersRef.current[key];
+    if (!current || current.status !== COOK_TIMER_STATES.RUNNING) return;
+    commitTimer(key, { ...current, status: COOK_TIMER_STATES.COMPLETED, remainingMs: 0, endAtMs: null });
+    if (mountedRef.current) {
+      AccessibilityInfo.announceForAccessibility?.(Number(key) > 0 ? `Step ${key} timer complete` : 'Timer complete');
     }
   }, [commitTimer]);
 
-  const reconcileTimer = useCallback(
+  const reconcileTimers = useCallback(
     (nowMs = Date.now(), generation = timerGenerationRef.current) => {
       if (!mountedRef.current || generation !== timerGenerationRef.current) return;
-      const current = timerRef.current;
-      if (current.status !== COOK_TIMER_STATES.RUNNING) return;
-      const remainingMs = getCookTimerRemainingMs(current.endAtMs, nowMs);
-      if (remainingMs === null) return;
-      if (remainingMs <= 0) {
-        completeTimer();
-        return;
-      }
-      if (remainingMs !== current.remainingMs) {
-        commitTimer({ ...current, remainingMs });
+      for (const [key, current] of Object.entries(timersRef.current)) {
+        if (current.status !== COOK_TIMER_STATES.RUNNING) continue;
+        const remainingMs = getCookTimerRemainingMs(current.endAtMs, nowMs);
+        if (remainingMs === null) continue;
+        if (remainingMs <= 0) completeTimer(key);
+        else if (remainingMs !== current.remainingMs) commitTimer(key, { ...current, remainingMs });
       }
     },
     [commitTimer, completeTimer]
@@ -170,34 +185,36 @@ function CookModeSession({ navigation, route }) {
       timerGenerationRef.current += 1;
       promptGenerationRef.current += 1;
       activePromptRef.current = null;
-      timerRef.current = IDLE_TIMER;
+      timersRef.current = {};
       if (intervalRef.current !== null) clearInterval(intervalRef.current);
       intervalRef.current = null;
     };
   }, []);
 
+  const anyRunning = Object.values(timers).some((item) => item.status === COOK_TIMER_STATES.RUNNING);
   useEffect(() => {
-    if (timer.status !== COOK_TIMER_STATES.RUNNING) return undefined;
+    if (!anyRunning) return undefined;
     const generation = timerGenerationRef.current;
-    const reconcileOwnedTimer = () => reconcileTimer(Date.now(), generation);
-    reconcileOwnedTimer();
-    intervalRef.current = setInterval(reconcileOwnedTimer, 250);
+    const reconcileOwnedTimers = () => reconcileTimers(Date.now(), generation);
+    reconcileOwnedTimers();
+    intervalRef.current = setInterval(reconcileOwnedTimers, 250);
     return () => {
       if (intervalRef.current !== null) clearInterval(intervalRef.current);
       intervalRef.current = null;
     };
-  }, [reconcileTimer, timer.endAtMs, timer.status]);
+  }, [reconcileTimers, anyRunning]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
-      if (mountedRef.current && nextState === 'active') reconcileTimer();
+      if (mountedRef.current && nextState === 'active') reconcileTimers();
     });
     return () => subscription.remove();
-  }, [reconcileTimer]);
+  }, [reconcileTimers]);
 
-  const hasActiveTimer =
-    timer.status === COOK_TIMER_STATES.RUNNING ||
-    (timer.status === COOK_TIMER_STATES.PAUSED && timer.remainingMs > 0);
+  const activeTimerCount = Object.values(timers).filter((item) =>
+    item.status === COOK_TIMER_STATES.RUNNING
+    || (item.status === COOK_TIMER_STATES.PAUSED && item.remainingMs > 0)).length;
+  const hasActiveTimer = activeTimerCount > 0;
 
   usePreventRemove(hasActiveTimer, ({ data }) => {
     if (!mountedRef.current || activePromptRef.current !== null) return;
@@ -215,27 +232,27 @@ function CookModeSession({ navigation, route }) {
       if (!ownsPrompt()) return;
       activePromptRef.current = null;
       promptGenerationRef.current += 1;
-      completionAnnouncedRef.current = true;
       invalidLengthFieldsRef.current.clear();
       timerGenerationRef.current += 1;
-      commitTimer(IDLE_TIMER);
+      clearAllTimers();
       setTimerInput({ hours: '', minutes: '', seconds: '' });
       setTimerError('');
       navigation.dispatch(data.action);
     };
 
+    const noun = activeTimerCount > 1 ? 'timers' : 'timer';
     if (Platform.OS === 'web') {
       const accepted =
         typeof window !== 'undefined' &&
-        window.confirm('Discard timer?\n\nLeaving Cook Mode will discard the active timer.');
+        window.confirm(`Discard ${noun}?\n\nLeaving Cook Mode will discard the active ${noun}.`);
       if (accepted) discard();
       else stay();
       return;
     }
 
-    Alert.alert('Discard timer?', 'Leaving Cook Mode will discard the active timer.', [
+    Alert.alert(`Discard ${noun}?`, `Leaving Cook Mode will discard the active ${noun}.`, [
       { text: 'Stay', style: 'cancel', onPress: stay },
-      { text: 'Discard timer and leave', style: 'destructive', onPress: discard },
+      { text: `Discard ${noun} and leave`, style: 'destructive', onPress: discard },
     ]);
   });
 
@@ -252,21 +269,26 @@ function CookModeSession({ navigation, route }) {
     setTimerError('');
   };
 
-  const beginTimer = (durationMs) => {
-    if (!mountedRef.current || timerRef.current.status !== COOK_TIMER_STATES.IDLE) return;
+  const beginTimer = (durationMs, key = focusKeyRef.current) => {
+    if (!mountedRef.current || getTimer(key).status !== COOK_TIMER_STATES.IDLE) return;
+    const active = Object.values(timersRef.current).filter((item) =>
+      item.status === COOK_TIMER_STATES.RUNNING
+      || (item.status === COOK_TIMER_STATES.PAUSED && item.remainingMs > 0)).length;
+    if (active >= MAX_ACTIVE_TIMERS) {
+      setTimerError(`You can run up to ${MAX_ACTIVE_TIMERS} timers at once. Finish or reset one first.`);
+      return;
+    }
     const endAtMs = createCookTimerEndAt(Date.now(), durationMs);
     if (endAtMs === null) {
       setTimerError('The timer could not start. Please try again.');
       return;
     }
-    completionAnnouncedRef.current = false;
-    timerGenerationRef.current += 1;
     setTimerError('');
-    commitTimer({ status: COOK_TIMER_STATES.RUNNING, durationMs, remainingMs: durationMs, endAtMs });
+    commitTimer(key, { status: COOK_TIMER_STATES.RUNNING, durationMs, remainingMs: durationMs, endAtMs });
   };
 
   const startTimer = () => {
-    if (timerRef.current.status !== COOK_TIMER_STATES.IDLE) return;
+    if (getTimer(focusKeyRef.current).status !== COOK_TIMER_STATES.IDLE) return;
     if (invalidLengthFieldsRef.current.size > 0) {
       setTimerError('Enter a duration from 00:00:01 to 03:00:00.');
       return;
@@ -280,34 +302,32 @@ function CookModeSession({ navigation, route }) {
   };
 
   const pauseTimer = () => {
-    const current = timerRef.current;
+    const key = focusKeyRef.current;
+    const current = getTimer(key);
     if (current.status !== COOK_TIMER_STATES.RUNNING) return;
     const remainingMs = getCookTimerRemainingMs(current.endAtMs, Date.now());
     if (remainingMs === null) return;
     if (remainingMs <= 0) {
-      completeTimer();
+      completeTimer(key);
       return;
     }
-    timerGenerationRef.current += 1;
-    commitTimer({ ...current, status: COOK_TIMER_STATES.PAUSED, remainingMs, endAtMs: null });
+    commitTimer(key, { ...current, status: COOK_TIMER_STATES.PAUSED, remainingMs, endAtMs: null });
   };
 
   const resumeTimer = () => {
-    const current = timerRef.current;
+    const key = focusKeyRef.current;
+    const current = getTimer(key);
     if (current.status !== COOK_TIMER_STATES.PAUSED || current.remainingMs <= 0) return;
     const endAtMs = createCookTimerEndAt(Date.now(), current.remainingMs);
     if (endAtMs === null) return;
-    timerGenerationRef.current += 1;
-    commitTimer({ ...current, status: COOK_TIMER_STATES.RUNNING, endAtMs });
+    commitTimer(key, { ...current, status: COOK_TIMER_STATES.RUNNING, endAtMs });
   };
 
   const resetTimer = () => {
-    completionAnnouncedRef.current = false;
-    timerGenerationRef.current += 1;
     promptGenerationRef.current += 1;
     activePromptRef.current = null;
     invalidLengthFieldsRef.current.clear();
-    commitTimer(IDLE_TIMER);
+    commitTimer(focusKeyRef.current, IDLE_TIMER);
     setTimerInput({ hours: '', minutes: '', seconds: '' });
     setTimerError('');
   };
@@ -349,20 +369,20 @@ function CookModeSession({ navigation, route }) {
   const explicitBaseTime = [recipe.prepTimeMinutes, recipe.cookTimeMinutes]
     .every((value) => Number.isSafeInteger(value) && value >= 0 && value <= 1440);
   const estimatedTime = defaultTimeComposition && timeEstimate.result?.isEstimated ? timeEstimate.result : null;
+  const totalMinutes = estimatedTime ? estimatedTime.totalTimeMinutes
+    : explicitBaseTime ? recipe.prepTimeMinutes + recipe.cookTimeMinutes : null;
   const timeSummary = isApiRecipe ? (
     <View style={styles.timeSummary} accessibilityLiveRegion="polite">
-      <Text style={styles.timeSummaryText}>
-        {estimatedTime ? `ESTIMATED: ${formatMinutes(estimatedTime.totalTimeMinutes)} for ${cookServings} servings`
-          : explicitBaseTime ? `Base time: ${formatMinutes(recipe.prepTimeMinutes + recipe.cookTimeMinutes)}` : 'Base time unavailable'}
-      </Text>
-      <Text style={styles.timeSummaryText}>
-        {!defaultTimeComposition ? 'Time for the modified ingredients is unavailable. Base time describes the default recipe.'
-          : estimatedTime ? `Prep ${formatMinutes(estimatedTime.prepTimeMinutes)} · Cook ${formatMinutes(estimatedTime.cookTimeMinutes)}. ${estimatedTime.capacityCaveat || ''}`
-            : cookServings > baseServings ? timeEstimate.phase === 'loading' ? 'Loading selected-serving time estimate…'
-              : timeEstimate.error?.code === 'RECIPE_STALE' ? 'Recipe changed. Reopen recipe details for a current estimate.'
-                : 'Selected-serving estimate unavailable. Base time describes the authored recipe.'
-              : 'Authored recipe time. Step timers use their own durations.'}
-      </Text>
+      {totalMinutes !== null && (
+        <View style={styles.timeSummaryRow}>
+          <Ionicons name="time-outline" size={16} color={colors.inkSoft} />
+          <Text style={styles.timeSummaryValue}>{formatMinutes(totalMinutes)}</Text>
+          <Text style={styles.timeSummaryText}>total time</Text>
+        </View>
+      )}
+      {timeEstimate.error?.code === 'RECIPE_STALE' && (
+        <Text style={styles.timeSummaryText}>Recipe changed. Reopen recipe details for a current time.</Text>
+      )}
       {defaultTimeComposition && timeEstimate.phase === 'error' && timeEstimate.error?.code !== 'SERVING_TIME_ESTIMATES_DISABLED' && (
         <Pressable onPress={timeEstimate.retry} accessibilityRole="button" accessibilityLabel="Retry time estimate" style={styles.timeRetry}>
           <Text style={styles.timeSummaryText}>Retry time estimate</Text>
@@ -458,6 +478,19 @@ function CookModeSession({ navigation, route }) {
     updateChecked(allChecked ? {} : Object.fromEntries(checklist.map((_, index) => [index, true])));
   };
 
+  // Auto mode starts the step's timer as the step opens: an authored preset
+  // first, else the estimate. Timers from earlier steps keep running beside it,
+  // and a step that already has a timer (running, paused or finished) is never
+  // restarted. Manual mode never auto-starts.
+  const autoStartStepTimer = (order) => {
+    if (timerMode !== 'auto' || !mountedRef.current) return;
+    if (getTimer(order).status !== COOK_TIMER_STATES.IDLE) return;
+    const next = matchingCookingTimer(recipe, order, cookServings, cookSpiceLevel)
+      || autoTimers.find((timer) => timer.order === order);
+    if (!next) return;
+    beginTimer(next.durationSeconds * 1000, order);
+  };
+
   const startCooking = () => {
     if (steps.length === 0) return;
     closeSubstitutionFinder();
@@ -465,6 +498,7 @@ function CookModeSession({ navigation, route }) {
     setStepIndex(0);
     setImmersive(false);
     setPhase('cook');
+    autoStartStepTimer(steps[0].order);
   };
 
   const goPrevious = () => {
@@ -517,16 +551,46 @@ function CookModeSession({ navigation, route }) {
       return;
     }
     setStepIndex((index) => clampCookStepIndex(index + 1, steps.length));
+    autoStartStepTimer(steps[clampCookStepIndex(safeStepIndex + 1, steps.length)].order);
   };
 
   const title = recipe.title || 'Cook Mode';
   const preset = phase === 'cook'
     ? matchingCookingTimer(recipe, step?.order, cookServings, cookSpiceLevel) : null;
+  // Estimated step timers from the recipe's total time (the selected-serving
+  // estimate when available). Authored presets above always take precedence.
+  const autoTimers = useMemo(
+    () => autoStepTimers(steps, autoTimerBudget(recipe, estimatedTime)),
+    [steps, recipe, estimatedTime]
+  );
+  const autoPreset = phase === 'cook' && !preset
+    ? autoTimers.find((timer) => timer.order === step?.order) || null : null;
+  // The timer being controlled belongs to the step on screen (a timer started on
+  // the prep screen belongs to step 1); every other started timer is listed as a
+  // chip that jumps to its step.
+  const focusKey = step?.order ?? 0;
+  focusKeyRef.current = focusKey;
+  const timer = timers[focusKey] || IDLE_TIMER;
+  const otherTimers = Object.entries(timers)
+    .filter(([key]) => Number(key) !== focusKey)
+    .map(([key, item]) => ({ key: Number(key), ...item }))
+    .sort((a, b) => a.key - b.key);
+  const focusTimer = (key) => {
+    if (!mountedRef.current) return;
+    if (key === 0) { setPhase('prep'); return; }
+    const index = steps.findIndex((item) => item.order === key);
+    if (index < 0) return;
+    setStepIndex(index);
+    setImmersive(false);
+    setPhase('cook');
+  };
   const timerPanel = (
     <CookTimerPanel
       colors={colors}
       styles={styles}
       timer={timer}
+      otherTimers={otherTimers}
+      onFocusTimer={focusTimer}
       step={step}
       immersive={phase === 'cook' && immersive}
       onOpenImmersive={phase === 'cook' ? () => setImmersive(true) : undefined}
@@ -536,10 +600,12 @@ function CookModeSession({ navigation, route }) {
       onChangeInput={updateTimerInput}
       onStart={startTimer}
       preset={preset}
+      autoPreset={autoPreset}
+      timerMode={timerMode}
       onStartPreset={() => {
-        if (timerRef.current.status === COOK_TIMER_STATES.IDLE && preset) {
-          beginTimer(preset.durationSeconds * 1000);
-        }
+        if (getTimer(focusKeyRef.current).status !== COOK_TIMER_STATES.IDLE) return;
+        const chosen = preset || (timerMode === 'auto' ? autoPreset : null);
+        if (chosen) beginTimer(chosen.durationSeconds * 1000);
       }}
       onPause={pauseTimer}
       onResume={resumeTimer}
@@ -618,6 +684,31 @@ function CookModeSession({ navigation, route }) {
               <Text style={styles.spiceHint}>{SPICE_PRESENTATION[cookSpiceLevel]?.hint}</Text>
             </View>
           )}
+          {steps.length > 0 && (
+            <View style={styles.timerModeCard}>
+              <View style={styles.timerModeHead}>
+                <Text style={styles.spiceTitle}>Step timers</Text>
+                <View style={styles.timerModeRow} accessibilityRole="radiogroup">
+                  {[['auto', 'Auto'], ['manual', 'Manual']].map(([mode, label]) => (
+                    <Pressable
+                      key={mode}
+                      style={[styles.timerModeBtn, timerMode === mode && styles.timerModeBtnOn]}
+                      onPress={() => setTimerMode(mode)}
+                      hitSlop={6}
+                      accessibilityRole="radio"
+                      accessibilityLabel={`${label} timer`}
+                      accessibilityState={{ selected: timerMode === mode }}
+                    >
+                      <Text style={[styles.timerSecondaryText, timerMode === mode && styles.timerModeTextOn]}>{label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+              <Text style={styles.spiceHint}>
+                {timerMode === 'auto' ? "Each step's timer starts when you reach it." : 'You start every timer yourself.'}
+              </Text>
+            </View>
+          )}
 
           <View style={styles.checkList}>
             {checklist.map((ingredient, index) => {
@@ -676,7 +767,6 @@ function CookModeSession({ navigation, route }) {
               <Text style={styles.emptyText}>No cooking steps are available for this recipe.</Text>
             )}
           </View>
-          {timerPanel}
         </ScrollView>
 
         <View style={[styles.prepFooter, { paddingBottom: insets.bottom + spacing.lg }]}>
@@ -764,7 +854,6 @@ function CookModeSession({ navigation, route }) {
                   resizeMode="cover"
                 />
               </Pressable>
-              {timeSummary}
               <Text style={styles.stepEyebrow}>Step {step.order}</Text>
               <Text style={styles.instruction}>{step.text}</Text>
               {timerPanel}
@@ -793,6 +882,8 @@ function CookTimerPanel({
   colors,
   styles,
   timer,
+  otherTimers = [],
+  onFocusTimer,
   step,
   immersive,
   onOpenImmersive,
@@ -802,6 +893,8 @@ function CookTimerPanel({
   onChangeInput,
   onStart,
   preset,
+  autoPreset,
+  timerMode,
   onStartPreset,
   onPause,
   onResume,
@@ -811,6 +904,10 @@ function CookTimerPanel({
   const stateLabel = timer.status === COOK_TIMER_STATES.COMPLETED
     ? 'Timer complete'
     : `Timer ${timer.status.toLowerCase()}, ${display} remaining`;
+  // Where this step's duration comes from, so the timer is never a mystery.
+  const sourceLabel = preset ? 'Set by recipe'
+    : autoPreset && timerMode === 'auto' ? (autoPreset.source === 'step_text' ? 'From the step' : 'Estimated')
+      : 'Manual';
   const fraction = timer.durationMs > 0
     ? Math.min(1, Math.max(0, timer.remainingMs / timer.durationMs)) : 0;
 
@@ -858,6 +955,29 @@ function CookTimerPanel({
             accessibilityElementsHidden
           />
           <Text style={styles.timerHeading}>Cook timer</Text>
+          <Text style={styles.timerSourceTag}>{sourceLabel}</Text>
+        </View>
+      )}
+
+      {!immersive && otherTimers.length > 0 && (
+        <View style={styles.timerChips} accessibilityLabel="Other step timers">
+          {otherTimers.map((item) => {
+            const done = item.status === COOK_TIMER_STATES.COMPLETED;
+            const name = item.key === 0 ? 'Prep' : `Step ${item.key}`;
+            const reading = done ? 'Done' : formatCookTimer(item.remainingMs);
+            return (
+              <Pressable
+                key={item.key}
+                style={[styles.timerChip, done && styles.timerChipDone]}
+                onPress={() => onFocusTimer(item.key)}
+                accessibilityRole="button"
+                accessibilityLabel={`${name} timer, ${done ? 'complete' : `${item.status.toLowerCase()}, ${reading} remaining`}. Go to ${name.toLowerCase()}`}
+              >
+                <Ionicons name={done ? 'checkmark-circle' : 'time-outline'} size={14} color={done ? colors.success : colors.stone} />
+                <Text style={[styles.timerChipText, done && styles.timerDone]}>{name} · {reading}</Text>
+              </Pressable>
+            );
+          })}
         </View>
       )}
 
@@ -875,6 +995,31 @@ function CookTimerPanel({
               </Text>
             </Pressable>
           )}
+          {!preset && autoPreset && timerMode === 'auto' ? (
+            <>
+              <Text style={styles.timerAutoNote} accessibilityLiveRegion="polite">
+                {autoPreset.source === 'step_text'
+                  ? 'Duration taken from this step'
+                  : `Estimated ${autoPreset.kind === 'prep' ? 'prep' : 'cooking'} time from the recipe. Choose Manual on the ingredients screen to set your own.`}
+              </Text>
+              {!!error && (
+                <Text style={styles.timerError} accessibilityRole="alert">
+                  {error}
+                </Text>
+              )}
+              <Pressable
+                style={styles.timerPrimaryButton}
+                onPress={onStartPreset}
+                accessibilityRole="button"
+                accessibilityLabel={`Start auto timer for ${formatCookTimer(autoPreset.durationSeconds * 1000)}`}
+              >
+                <Text style={styles.timerPrimaryText}>
+                  Start auto timer · {formatCookTimer(autoPreset.durationSeconds * 1000)}
+                </Text>
+              </Pressable>
+            </>
+          ) : (
+          <>
           <View style={styles.timerInputs}>
             {[
               ['hours', 'Hours', 1],
@@ -914,6 +1059,8 @@ function CookTimerPanel({
           >
             <Text style={styles.timerPrimaryText}>Start timer</Text>
           </Pressable>
+          </>
+          )}
         </>
       ) : (
         <>
@@ -931,6 +1078,11 @@ function CookTimerPanel({
                 {timer.status === COOK_TIMER_STATES.COMPLETED ? 'Timer complete' : display}
               </Text>
             </Pressable>
+          )}
+          {!immersive && (
+            <View style={styles.timerBarTrack} accessible={false} importantForAccessibility="no-hide-descendants">
+              <View style={[styles.timerBarFill, { width: `${Math.round(fraction * 100)}%` }]} />
+            </View>
           )}
           <View style={styles.timerActions}>
             {timer.status === COOK_TIMER_STATES.RUNNING && (
@@ -1211,7 +1363,20 @@ function makeStyles(colors) {
     immersive: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.xxl, gap: spacing.xxl },
     ringWrap: { width: 220, height: 220, alignItems: 'center', justifyContent: 'center' },
     ringCenter: { position: 'absolute', alignItems: 'center' },
-    timeSummary: { marginVertical: spacing.sm },
+    timeSummary: { marginTop: spacing.xs, marginBottom: spacing.xs },
+    timeSummaryRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    timeSummaryValue: { fontFamily: typography.body.semibold || typography.body.regular, fontSize: 15, color: colors.ink },
+    timerModeCard: {
+      marginTop: spacing.sm,
+      paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: colors.hairline,
+      backgroundColor: colors.paper,
+      gap: 2,
+    },
+    timerModeHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     timeSummaryText: { fontFamily: typography.body.regular, fontSize: 12, lineHeight: 18, color: colors.inkSoft },
     timeRetry: { minWidth: 48, minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start' },
     ringTime: { fontFamily: typography.display.fontFamily, fontSize: 40, fontVariant: ['tabular-nums'], color: colors.ink },
@@ -1255,6 +1420,45 @@ function makeStyles(colors) {
       color: colors.ink,
       textAlign: 'center',
     },
+    timerChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: spacing.sm },
+    timerChip: {
+      minHeight: 36,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 12,
+      borderRadius: radius.pill,
+      borderWidth: 1,
+      borderColor: 'transparent',
+      backgroundColor: colors.creamDeep,
+    },
+    timerChipDone: { borderColor: colors.success },
+    timerChipText: { fontFamily: typography.body.semibold, fontSize: 12, fontVariant: ['tabular-nums'], color: colors.inkSoft },
+    timerSourceTag: { fontFamily: typography.body.regular, fontSize: 11, color: colors.inkSoft, marginLeft: 'auto' },
+    timerBarTrack: { height: 6, borderRadius: 3, backgroundColor: colors.sagePale, overflow: 'hidden', marginTop: spacing.sm },
+    timerBarFill: { height: 6, borderRadius: 3, backgroundColor: colors.sageDeep },
+    timerModeRow: { flexDirection: 'row', gap: 6 },
+    timerModeBtn: {
+      minHeight: 34,
+      minWidth: 70,
+      paddingHorizontal: 12,
+      borderRadius: radius.pill,
+      borderWidth: 1,
+      borderColor: 'transparent',
+      backgroundColor: colors.creamDeep,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    timerModeBtnOn: { backgroundColor: colors.sageDeep, borderColor: colors.sageDeep },
+    timerModeTextOn: { color: colors.onAccent },
+    timerAutoNote: {
+      marginTop: spacing.sm,
+      fontFamily: typography.body.regular,
+      fontSize: 12,
+      lineHeight: 18,
+      color: colors.inkSoft,
+      textAlign: 'center',
+    },
     timerColon: {
       paddingBottom: 10,
       fontFamily: typography.body.bold,
@@ -1284,9 +1488,9 @@ function makeStyles(colors) {
       marginTop: spacing.md,
     },
     timerPrimaryButton: {
-      minHeight: 48,
-      minWidth: 110,
-      paddingHorizontal: spacing.md,
+      minHeight: 40,
+      minWidth: 96,
+      paddingHorizontal: 16,
       borderRadius: radius.pill,
       backgroundColor: colors.sageDeep,
       alignItems: 'center',
@@ -1295,13 +1499,11 @@ function makeStyles(colors) {
       marginTop: spacing.sm,
     },
     timerSecondaryButton: {
-      minHeight: 48,
-      minWidth: 100,
-      paddingHorizontal: spacing.md,
+      minHeight: 40,
+      minWidth: 84,
+      paddingHorizontal: 16,
       borderRadius: radius.pill,
-      borderWidth: 1,
-      borderColor: colors.hairline,
-      backgroundColor: colors.cream,
+      backgroundColor: colors.creamDeep,
       alignItems: 'center',
       justifyContent: 'center',
     },

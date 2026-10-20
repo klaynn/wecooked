@@ -485,7 +485,7 @@ test('non-covered account/apply/catalog helpers and GET token refresh keep their
   };
   await c.api.get('/users');
   await c.api.patch('/users/me', { body: { name: 'Updated' } });
-  await c.applyAsModerator();
+  await c.applyAsModerator({ statement: 'I cook every day and love sharing recipes.', guidelinesAccepted: true });
   await c.changeBackendPassword('current', 'new');
   await c.api.post('/recipes', { body: { title: 'Existing path' } });
   assert.equal(refreshes, 1);

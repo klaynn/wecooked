@@ -25,20 +25,39 @@ const CHICKEN_ID = '507f1f77bcf86cd799439011';
 const GARLIC_ID = '507f1f77bcf86cd799439012';
 const OTHER_ID = '507f1f77bcf86cd799439013';
 
-test('serving-time v1 uses exact rounding, bounded estimates, unchanged baselines and separate batch rules', () => {
+test('serving-time v1 scales prep and cook up and down in exact 5-minute steps with bounded estimates and separate rules', () => {
   const calc = (b,s,p,c,policy) => recipeService.estimateServingTime({ baseServings:b, selectedServings:s, prepTimeMinutes:p, cookTimeMinutes:c, servingTimePolicy:policy });
-  for (const [b,s,p,c,want] of [[4,4,15,40,55],[4,2,15,40,55],[4,5,15,40,60],[4,8,15,40,65],[4,8,0,30,30],[99,100,1,3,9],[9,21,15,40,65]]) {
-    const result=calc(b,s,p,c); assert.equal(result.totalTimeMinutes,want); assert.equal(result.isEstimated,s>b); assert.equal(result.cookTimeMinutes,c);
+  // [base, selected, prep, cook, wantPrep, wantCook]
+  for (const [b,s,p,c,wantPrep,wantCook] of [[4,4,15,40,15,40],[4,2,15,40,11,35],[4,1,40,40,25,32],[4,5,15,40,17,43],[4,8,15,40,23,50],
+    [4,8,0,30,0,38],[99,100,1,3,1,3],[9,21,15,40,25,53]]) {
+    const result=calc(b,s,p,c);
+    assert.equal(result.prepTimeMinutes,wantPrep,`prep ${b}/${s}`); assert.equal(result.cookTimeMinutes,wantCook,`cook ${b}/${s}`);
+    assert.equal(result.totalTimeMinutes,wantPrep+wantCook); assert.equal(result.isEstimated,s!==b);
+    assert.equal(result.source,s===b?'authored_baseline':'heuristic_v1');
   }
   assert.equal(calc(1,100,15,40).reason,'ratio_limit');
   assert.equal(calc(4,8,1440,1440).reason,'total_limit');
-  assert.equal(calc(4,8,15,40,{schemaVersion:1,mode:'authored_only'}).reason,'moderator_disabled');
-  assert.equal(calc(4,8,15,40,{schemaVersion:1,mode:'reviewed_batch',servingsPerBatch:4,minutesPerBatch:40}).totalTimeMinutes,105);
+  // prep_only keeps cook fixed, scaling prep both ways.
+  const prepOnly={schemaVersion:1,mode:'prep_only'};
+  assert.deepEqual([calc(4,8,15,40,prepOnly).prepTimeMinutes,calc(4,8,15,40,prepOnly).cookTimeMinutes,calc(4,8,15,40,prepOnly).source],[23,40,'heuristic_v1']);
+  assert.equal(calc(4,2,40,40,prepOnly).cookTimeMinutes,40);
+  // authored_only: baseline at or below base, unavailable above.
+  const authored={schemaVersion:1,mode:'authored_only'};
+  assert.equal(calc(4,8,15,40,authored).reason,'moderator_disabled');
+  assert.deepEqual([calc(4,2,15,40,authored).totalTimeMinutes,calc(4,2,15,40,authored).isEstimated,calc(4,2,15,40,authored).source],[55,false,'authored_baseline']);
+  assert.equal(calc(4,8,15,40,{schemaVersion:1,mode:'reviewed_batch',servingsPerBatch:4,minutesPerBatch:40}).totalTimeMinutes,103);
+  assert.equal(calc(4,2,15,40,{schemaVersion:1,mode:'reviewed_batch',servingsPerBatch:4,minutesPerBatch:40}).cookTimeMinutes,40);
   assert.equal(calc(4,8,15,40,{schemaVersion:1,mode:'reviewed_batch',servingsPerBatch:4,minutesPerBatch:30}).reason,'invalid_policy');
   for(const bad of [null,undefined,'4',NaN,Infinity,-1,1.5]) assert.equal(calc(4,8,bad,40).reason,'unsupported_input');
   for(let b=1;b<=100;b++) for(let s=1;s<=100;s++) for(const p of [0,1,15,1440]) {
     const result=calc(b,s,p,40);
-    if(result.source!=='unavailable') { assert.ok(result.totalTimeMinutes<=2880); assert.equal(result.cookTimeMinutes,40); if(p===0) assert.equal(result.prepTimeMinutes,0); }
+    if(result.source!=='unavailable') {
+      assert.ok(result.totalTimeMinutes<=2880);
+      if(p===0) assert.equal(result.prepTimeMinutes,0);
+      // Reductions stay under half the prep and a quarter of the cook time; increases never fall below base.
+      if(s<b) { assert.ok(result.prepTimeMinutes>=p/2); assert.ok(result.cookTimeMinutes>=30); assert.ok(result.totalTimeMinutes<=p+40); }
+      if(s>b) { assert.ok(result.prepTimeMinutes>=p); assert.ok(result.cookTimeMinutes>=40); }
+    }
   }
 });
 
@@ -52,7 +71,7 @@ test('serving-time lookup is disabled by default, checks revision and visibility
   const stored=completeStoredRecipe({ updatedAt:new Date('2026-10-17T00:00:00Z'), ingredients:[{ingredientId:activeIngredient(CHICKEN_ID)}] });
   t.mock.method(recipeRepository,'findByIdWithIngredients',async()=>stored);
   const result=await recipeService.getServingTimeEstimate('recipe1',{servings:8,expectedUpdatedAt:stored.updatedAt.toISOString()});
-  assert.equal(result.totalTimeMinutes,65); assert.equal(stored.prepTimeMinutes,15); assert.equal(stored.cookTimeMinutes,40);
+  assert.equal(result.totalTimeMinutes,73); assert.equal(stored.prepTimeMinutes,15); assert.equal(stored.cookTimeMinutes,40);
   await assert.rejects(recipeService.getServingTimeEstimate('recipe1',{servings:8,expectedUpdatedAt:'2020-01-01T00:00:00Z'}),{code:'RECIPE_STALE'});
   stored.isActive=false;
   await assert.rejects(recipeService.getServingTimeEstimate('recipe1',{servings:8,expectedUpdatedAt:stored.updatedAt.toISOString()}),{code:'RECIPE_NOT_FOUND'});
@@ -75,7 +94,7 @@ test('saved reviewed batches require matching server provenance and preserve the
   stored.servingTimePolicyProvenance = { acceptedBy: CHICKEN_ID, acceptedAt: stored.updatedAt,
     policyVersion: 'serving-time-v1', contextHash: recipeService.servingTimeContextHash(stored) };
   const result = await recipeService.getServingTimeEstimate('recipe1', options);
-  assert.equal(result.totalTimeMinutes, 105); assert.equal(result.source, 'reviewed_batch_v1');
+  assert.equal(result.totalTimeMinutes, 103); assert.equal(result.source, 'reviewed_batch_v1');
   assert.equal(stored.cookTimeMinutes, 40); assert.equal(stored.prepTimeMinutes, 15);
   stored.prepTimeMinutes = 16;
   assert.equal((await recipeService.getServingTimeEstimate('recipe1', options)).reason, 'invalid_policy');
@@ -2932,4 +2951,347 @@ test('SHOP5 source summaries use one bounded Recipe lookup and omit hidden title
     Array.from({ length: 201 }, () => visibleId)
   ), TypeError);
   assert.equal(lookup.mock.callCount(), 1);
+});
+
+// ---- Probation review ---------------------------------------------------------
+
+const PROBATION_ACTOR = Object.freeze({
+  role: 'moderator',
+  moderatorProbation: { startedAt: new Date('2026-10-01T00:00:00.000Z'), approvedRecipes: 3 },
+});
+const GRADUATE_ACTOR = Object.freeze({
+  role: 'moderator',
+  moderatorProbation: { startedAt: new Date('2026-09-01T00:00:00.000Z'), approvedRecipes: 10 },
+});
+
+// Runs the privileged mutation as `actor` and records how it was invoked.
+function asActor(actor) {
+  const invocations = [];
+  userService.runPrivilegedAuditTransaction.mock.mockImplementation(async (args) => {
+    invocations.push({ capability: args.capability, operation: args.operation, event: args.event });
+    return args.mutate({ id: 'session' }, actor);
+  });
+  return invocations;
+}
+
+function reviewDraft(overrides = {}) {
+  const updatedAt = new Date('2026-10-20T01:02:03.000Z');
+  return completeStoredRecipe({
+    publicationStatus: 'draft',
+    updatedAt,
+    createdBy: 'moderator1',
+    ingredients: [{ ingredientId: CHICKEN_ID, quantity: 1, unit: 'piece', optional: false }],
+    ...overrides,
+  });
+}
+
+test('a probation moderator submits their own complete draft for review instead of publishing', async (t) => {
+  const invocations = asActor(PROBATION_ACTOR);
+  const draft = reviewDraft();
+  t.mock.method(recipeRepository, 'findRawById', async () => draft);
+  t.mock.method(ingredientService, 'findIngredientById', async (id) => activeIngredient(id));
+  mockNoDuplicateCandidates(t);
+  let write;
+  t.mock.method(recipeRepository, 'submitForReviewById', async (id, args) => {
+    write = { id, ...args };
+    return { ...draft, review: { status: 'pending' } };
+  });
+  t.mock.method(recipeRepository, 'publishById', async () => assert.fail('submitting must not publish'));
+  const now = new Date('2026-10-20T02:00:00.000Z');
+
+  const result = await recipeService.submitRecipeForReview('recipe1',
+    { expectedUpdatedAt: draft.updatedAt.toISOString() }, { actorId: 'moderator1', now });
+
+  assert.equal(result.review.status, 'pending');
+  assert.equal(write.id, 'recipe1');
+  assert.equal(write.actorId, 'moderator1');
+  assert.deepEqual(write.submittedAt, now);
+  assert.equal(write.expectedUpdatedAt, draft.updatedAt.toISOString());
+  assert.equal(invocations[0].capability, 'catalog.write');
+  assert.equal(invocations[0].event.eventType, 'catalog.recipe.submitted_for_review');
+  assert.equal(invocations[0].event.actorRole, 'moderator');
+});
+
+test('a moderator off probation is told to publish directly, and nothing is written', async (t) => {
+  asActor(GRADUATE_ACTOR);
+  const draft = reviewDraft();
+  t.mock.method(recipeRepository, 'findRawById', async () => draft);
+  t.mock.method(ingredientService, 'findIngredientById', async (id) => activeIngredient(id));
+  mockNoDuplicateCandidates(t);
+  t.mock.method(recipeRepository, 'submitForReviewById', async () => assert.fail('must not write'));
+  await assert.rejects(
+    recipeService.submitRecipeForReview('recipe1', { expectedUpdatedAt: draft.updatedAt.toISOString() }, { actorId: 'moderator1' }),
+    { code: 'RECIPE_REVIEW_NOT_REQUIRED', statusCode: 409 }
+  );
+});
+
+test('a probation moderator cannot submit someone else\'s recipe, or one already awaiting review', async (t) => {
+  asActor(PROBATION_ACTOR);
+  let draft = reviewDraft({ createdBy: 'someone-else' });
+  t.mock.method(recipeRepository, 'findRawById', async () => draft);
+  t.mock.method(recipeRepository, 'submitForReviewById', async () => assert.fail('must not write'));
+  await assert.rejects(
+    recipeService.submitRecipeForReview('recipe1', {}, { actorId: 'moderator1' }),
+    { code: 'PROBATION_RESTRICTED', statusCode: 403 }
+  );
+  draft = reviewDraft({ review: { status: 'pending', submittedBy: 'moderator1' } });
+  await assert.rejects(
+    recipeService.submitRecipeForReview('recipe1', {}, { actorId: 'moderator1' }),
+    { code: 'RECIPE_REVIEW_ALREADY_PENDING', statusCode: 409 }
+  );
+});
+
+test('publishing is refused inside the transaction for a moderator on probation', async (t) => {
+  asActor(PROBATION_ACTOR);
+  const draft = reviewDraft();
+  t.mock.method(recipeRepository, 'findRawById', async () => draft);
+  t.mock.method(ingredientService, 'findIngredientById', async (id) => activeIngredient(id));
+  mockNoDuplicateCandidates(t);
+  t.mock.method(recipeRepository, 'publishById', async () => assert.fail('probation moderators never publish'));
+  await assert.rejects(
+    recipeService.publishRecipe('recipe1', { expectedUpdatedAt: draft.updatedAt.toISOString() }, { actorId: 'moderator1' }),
+    { code: 'PROBATION_REVIEW_REQUIRED', statusCode: 403 }
+  );
+});
+
+test('a graduated moderator still publishes directly', async (t) => {
+  asActor(GRADUATE_ACTOR);
+  const draft = reviewDraft();
+  t.mock.method(recipeRepository, 'findRawById', async () => draft);
+  t.mock.method(ingredientService, 'findIngredientById', async (id) => activeIngredient(id));
+  mockNoDuplicateCandidates(t);
+  t.mock.method(recipeRepository, 'publishById', async () => ({ ...draft, publicationStatus: 'published' }));
+  const result = await recipeService.publishRecipe('recipe1',
+    { expectedUpdatedAt: draft.updatedAt.toISOString() }, { actorId: 'moderator1' });
+  assert.equal(result.publicationStatus, 'published');
+});
+
+function pendingReviewDraft(overrides = {}) {
+  return reviewDraft({
+    review: { status: 'pending', submittedBy: 'moderator1', submittedAt: new Date('2026-10-20T01:30:00.000Z') },
+    ...overrides,
+  });
+}
+
+test('approving publishes the recipe, counts it toward probation, and is audited as an admin review', async (t) => {
+  const invocations = asActor({ role: 'admin' });
+  const draft = pendingReviewDraft();
+  const order = [];
+  t.mock.method(recipeRepository, 'findRawById', async () => draft);
+  t.mock.method(ingredientService, 'findIngredientById', async (id) => activeIngredient(id));
+  t.mock.method(userService, 'recordApprovedModeratorRecipe', async (userId, session) => {
+    order.push(['count', userId, session]);
+    return true;
+  });
+  let write;
+  t.mock.method(recipeRepository, 'approveReviewById', async (id, args) => {
+    order.push(['approve']);
+    write = { id, ...args };
+    return { ...draft, publicationStatus: 'published', review: { status: 'approved' } };
+  });
+  const now = new Date('2026-10-20T03:00:00.000Z');
+
+  const result = await recipeService.approveRecipeReview('recipe1',
+    { expectedUpdatedAt: draft.updatedAt.toISOString() }, { actorId: 'admin1', now });
+
+  assert.equal(result.publicationStatus, 'published');
+  assert.deepEqual(order.map(([step]) => step), ['count', 'approve']);
+  assert.equal(order[0][1], 'moderator1');
+  assert.deepEqual(order[0][2], { id: 'session' });
+  assert.equal(write.actorId, 'admin1');
+  assert.deepEqual(write.publishedAt, now);
+  assert.deepEqual(write.reviewedAt, now);
+  assert.equal(write.expectedUpdatedAt, draft.updatedAt.toISOString());
+  assert.equal(invocations[0].capability, 'catalog.review');
+  assert.equal(invocations[0].operation, 'CATALOG_RECIPE_REVIEW');
+  assert.equal(invocations[0].event.eventType, 'catalog.recipe.review_approved');
+  assert.equal(invocations[0].event.actorRole, 'admin');
+});
+
+test('approval is refused when the submitting moderator is no longer active', async (t) => {
+  asActor({ role: 'admin' });
+  const draft = pendingReviewDraft();
+  t.mock.method(recipeRepository, 'findRawById', async () => draft);
+  t.mock.method(ingredientService, 'findIngredientById', async (id) => activeIngredient(id));
+  t.mock.method(userService, 'recordApprovedModeratorRecipe', async () => false);
+  t.mock.method(recipeRepository, 'approveReviewById', async () => assert.fail('must not publish'));
+  await assert.rejects(
+    recipeService.approveRecipeReview('recipe1', { expectedUpdatedAt: draft.updatedAt.toISOString() }, { actorId: 'admin1' }),
+    { code: 'RECIPE_REVIEW_SUBMITTER_INACTIVE', statusCode: 409 }
+  );
+});
+
+test('approval re-checks the ingredients and the exact version the admin read', async (t) => {
+  asActor({ role: 'admin' });
+  const draft = pendingReviewDraft();
+  t.mock.method(recipeRepository, 'findRawById', async () => draft);
+  t.mock.method(userService, 'recordApprovedModeratorRecipe', async () => assert.fail('must not count'));
+  t.mock.method(recipeRepository, 'approveReviewById', async () => assert.fail('must not publish'));
+  // Content changed after the admin opened it.
+  await assert.rejects(
+    recipeService.approveRecipeReview('recipe1', { expectedUpdatedAt: '2020-01-01T00:00:00.000Z' }, { actorId: 'admin1' }),
+    { code: 'RECIPE_EDIT_CONFLICT', statusCode: 409 }
+  );
+  // An ingredient was archived while the recipe waited.
+  t.mock.method(ingredientService, 'findIngredientById', async (id) => inactiveIngredient(id));
+  await assert.rejects(
+    recipeService.approveRecipeReview('recipe1', { expectedUpdatedAt: draft.updatedAt.toISOString() }, { actorId: 'admin1' })
+  );
+});
+
+test('only a pending, active draft can be approved or rejected', async (t) => {
+  asActor({ role: 'admin' });
+  t.mock.method(recipeRepository, 'approveReviewById', async () => assert.fail('must not write'));
+  t.mock.method(recipeRepository, 'rejectReviewById', async () => assert.fail('must not write'));
+  for (const stored of [
+    reviewDraft(),
+    pendingReviewDraft({ publicationStatus: 'published' }),
+    pendingReviewDraft({ review: { status: 'rejected', submittedBy: 'moderator1' } }),
+    pendingReviewDraft({ isActive: false }),
+  ]) {
+    t.mock.method(recipeRepository, 'findRawById', async () => stored);
+    const at = stored.updatedAt.toISOString();
+    await assert.rejects(recipeService.approveRecipeReview('recipe1', { expectedUpdatedAt: at }, { actorId: 'admin1' }),
+      { code: 'RECIPE_REVIEW_NOT_PENDING', statusCode: 409 });
+    if (stored.isActive !== false) {
+      await assert.rejects(recipeService.rejectRecipeReview('recipe1', { expectedUpdatedAt: at, reason: 'No' }, { actorId: 'admin1' }),
+        { code: 'RECIPE_REVIEW_NOT_PENDING', statusCode: 409 });
+    }
+  }
+});
+
+test('rejecting records the reason and reviewer without publishing or counting', async (t) => {
+  const invocations = asActor({ role: 'admin' });
+  const draft = pendingReviewDraft();
+  t.mock.method(recipeRepository, 'findRawById', async () => draft);
+  t.mock.method(userService, 'recordApprovedModeratorRecipe', async () => assert.fail('a rejection counts for nothing'));
+  let write;
+  t.mock.method(recipeRepository, 'rejectReviewById', async (id, args) => {
+    write = { id, ...args };
+    return { ...draft, review: { status: 'rejected', rejectionReason: args.reason } };
+  });
+  const now = new Date('2026-10-20T04:00:00.000Z');
+  const result = await recipeService.rejectRecipeReview('recipe1',
+    { expectedUpdatedAt: draft.updatedAt.toISOString(), reason: 'Add the allergen details.' },
+    { actorId: 'admin1', now });
+  assert.equal(result.review.status, 'rejected');
+  assert.equal(write.reason, 'Add the allergen details.');
+  assert.equal(write.actorId, 'admin1');
+  assert.deepEqual(write.reviewedAt, now);
+  assert.equal(invocations[0].capability, 'catalog.review');
+  assert.equal(invocations[0].event.eventType, 'catalog.recipe.review_rejected');
+  assert.equal(invocations[0].event.actorRole, 'admin');
+});
+
+test('the review queue is paged from the pending repository query', async (t) => {
+  let seen;
+  t.mock.method(recipeRepository, 'findPendingReview', async (args) => { seen = args; return [{ _id: 'r1' }]; });
+  t.mock.method(recipeRepository, 'countPendingReview', async () => 41);
+  const result = await recipeService.listRecipeReviewQueue({ page: 3, limit: 20 });
+  assert.deepEqual(seen, { skip: 40, limit: 20 });
+  assert.deepEqual(result, { items: [{ _id: 'r1' }], total: 41, page: 3, limit: 20 });
+});
+
+test('the probation guard reads only ownership and state, and treats a bad id as missing', async (t) => {
+  t.mock.method(recipeRepository, 'findRawById', async () => reviewDraft({ review: { status: 'pending' } }));
+  assert.deepEqual(await recipeService.describeRecipeForProbation('507f1f77bcf86cd799439011'), {
+    createdBy: 'moderator1', publicationStatus: 'draft', reviewStatus: 'pending', isActive: true,
+  });
+  assert.equal(await recipeService.describeRecipeForProbation('not-an-id'), null);
+});
+
+// ---- A graduated moderator cannot finish or alter a probation moderator's work ------------
+
+const ON_PROBATION = Object.freeze({ active: true, approvedRecipes: 2, required: 10 });
+const OFF_PROBATION = Object.freeze({ active: false, approvedRecipes: 10, required: 10 });
+
+function publishFixtures(t, stored, authorProbation) {
+  t.mock.method(recipeRepository, 'findRawById', async () => stored);
+  t.mock.method(ingredientService, 'findIngredientById', async (id) => activeIngredient(id));
+  mockNoDuplicateCandidates(t);
+  const published = t.mock.method(recipeRepository, 'publishById', async () => ({ ...stored, publicationStatus: 'published' }));
+  const lookup = t.mock.method(userService, 'getModeratorProbation', async () => authorProbation);
+  return { published, lookup };
+}
+
+test('a graduated moderator cannot publish a recipe that is waiting for admin review', async (t) => {
+  asActor(GRADUATE_ACTOR);
+  const draft = pendingReviewDraft();
+  const { published } = publishFixtures(t, draft, OFF_PROBATION);
+  await assert.rejects(
+    recipeService.publishRecipe('recipe1', { expectedUpdatedAt: draft.updatedAt.toISOString() }, { actorId: 'graduate1' }),
+    { code: 'RECIPE_REVIEW_PENDING', statusCode: 409 }
+  );
+  assert.equal(published.mock.callCount(), 0);
+});
+
+test('a graduated moderator cannot publish a draft whose author is still on probation', async (t) => {
+  const invocations = asActor(GRADUATE_ACTOR);
+  const draft = reviewDraft({ createdBy: 'probation-author' });
+  const { published, lookup } = publishFixtures(t, draft, ON_PROBATION);
+  await assert.rejects(
+    recipeService.publishRecipe('recipe1', { expectedUpdatedAt: draft.updatedAt.toISOString() }, { actorId: 'graduate1' }),
+    { code: 'RECIPE_AUTHOR_ON_PROBATION', statusCode: 403 }
+  );
+  assert.equal(published.mock.callCount(), 0);
+  // The author's state is read inside the same transaction as the publish.
+  assert.deepEqual(lookup.mock.calls[0].arguments, ['probation-author', { id: 'session' }]);
+  assert.equal(invocations.length, 1);
+});
+
+test('the same applies to a draft the author submitted and the admin sent back', async (t) => {
+  asActor(GRADUATE_ACTOR);
+  const draft = reviewDraft({ createdBy: 'probation-author', review: { status: 'rejected', submittedBy: 'probation-author' } });
+  const { published } = publishFixtures(t, draft, ON_PROBATION);
+  await assert.rejects(
+    recipeService.publishRecipe('recipe1', { expectedUpdatedAt: draft.updatedAt.toISOString() }, { actorId: 'graduate1' }),
+    { code: 'RECIPE_AUTHOR_ON_PROBATION' }
+  );
+  assert.equal(published.mock.callCount(), 0);
+});
+
+test('a graduated moderator still publishes drafts by graduated, demoted, unknown or their own authors', async (t) => {
+  asActor(GRADUATE_ACTOR);
+  for (const createdBy of ['another-graduate', 'demoted-user', undefined, null]) {
+    const draft = reviewDraft({ createdBy });
+    const { published } = publishFixtures(t, draft, OFF_PROBATION);
+    const result = await recipeService.publishRecipe('recipe1', { expectedUpdatedAt: draft.updatedAt.toISOString() }, { actorId: 'graduate1' });
+    assert.equal(result.publicationStatus, 'published', String(createdBy));
+    assert.equal(published.mock.callCount(), 1);
+  }
+});
+
+test('publishing your own draft needs no extra author lookup', async (t) => {
+  asActor(GRADUATE_ACTOR);
+  const draft = reviewDraft({ createdBy: 'graduate1' });
+  const { lookup } = publishFixtures(t, draft, ON_PROBATION);
+  await recipeService.publishRecipe('recipe1', { expectedUpdatedAt: draft.updatedAt.toISOString() }, { actorId: 'graduate1' });
+  assert.equal(lookup.mock.callCount(), 0);
+});
+
+test('nobody can edit a recipe that is waiting for admin review, through any path', async (t) => {
+  asActor(GRADUATE_ACTOR);
+  const draft = pendingReviewDraft();
+  t.mock.method(recipeRepository, 'findRawById', async () => draft);
+  t.mock.method(recipeRepository, 'updateById', async () => assert.fail('a pending recipe must not be written'));
+  const patch = { title: 'Sneaky change', expectedUpdatedAt: draft.updatedAt.toISOString() };
+  await assert.rejects(recipeService.updateRecipe('recipe1', patch, { actorId: 'graduate1', actorSessionId: 's1' }),
+    { code: 'RECIPE_REVIEW_PENDING', statusCode: 409 });
+  // The internal path used by spice-draft publication is locked too.
+  await assert.rejects(recipeService.updateRecipe('recipe1', patch, { actorId: 'graduate1', session: {} }),
+    { code: 'RECIPE_REVIEW_PENDING' });
+  await assert.rejects(recipeService.updateRecipeSpiceAutomation('recipe1',
+    { schemaVersion: 1, expectedUpdatedAt: draft.updatedAt.toISOString(), heatUsages: [] },
+    { actorId: 'graduate1', actorSessionId: 's1' }), { code: 'RECIPE_REVIEW_PENDING' });
+});
+
+test('a rejected recipe is editable again so its author can fix and resubmit', async (t) => {
+  asActor(PROBATION_ACTOR);
+  const draft = reviewDraft({ review: { status: 'rejected', rejectionReason: 'Add allergens.' } });
+  t.mock.method(recipeRepository, 'findRawById', async () => draft);
+  let wrote = false;
+  t.mock.method(recipeRepository, 'updateById', async () => { wrote = true; return { ...draft, title: 'Fixed title' }; });
+  await recipeService.updateRecipe('recipe1', { title: 'Fixed title', expectedUpdatedAt: draft.updatedAt.toISOString() },
+    { actorId: 'moderator1', actorSessionId: 's1' });
+  assert.equal(wrote, true);
 });

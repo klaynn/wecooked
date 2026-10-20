@@ -207,8 +207,12 @@ No `alert()`, no full-screen error takeover for recoverable errors.
 
 1. Run MongoDB and the API (`npm run dev --workspace=apps/api`).
 2. Create a backend user (`POST /api/v1/auth/register`) and, in MongoDB, set that
-   user's `role` to `"admin"` (registration always creates `role: "user"`; there
-   is no admin-provisioning endpoint yet). No admin credentials are hard-coded
+   user's `role` to `"admin"` **and `emailVerified` to `true`** (registration
+   always creates an unverified `role: "user"`, and login refuses unverified
+   accounts; there is no admin-provisioning endpoint yet). Registration issues
+   no session, so the staff-portal "apply as Moderator" form registers the
+   account, asks the applicant to verify their email, and the application is
+   submitted after they sign in. No admin credentials are hard-coded
    anywhere.
 3. `npm run admin` and sign in with that user's email/password.
 

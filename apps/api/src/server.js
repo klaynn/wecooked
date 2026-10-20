@@ -44,6 +44,9 @@ async function start() {
   }
 
   const app = createApp();
+  // Erases decided Moderator application answers after the retention period (daily, idempotent).
+  const statementRetention = require('./modules/moderator-applications/statement-retention')
+    .startStatementRetentionJob();
   const server = app.listen(env.port, () => {
     console.log(`[server] listening on port ${env.port} (${env.nodeEnv})`);
     deliveryPump.signal('startup');
@@ -57,6 +60,7 @@ async function start() {
     }
     shuttingDown = true;
     console.log(`[server] received ${signal}, shutting down...`);
+    statementRetention.stop();
 
     const drain = deliveryPump.stopAndDrain(22000);
     const httpClosed = new Promise((resolve) => server.close(resolve));

@@ -35,11 +35,15 @@ test('admin has target management capabilities but no catalog-write or image-upl
   assert.deepEqual(ROLE_CAPABILITIES.admin, [
     CAPABILITIES.CONSUMER,
     CAPABILITIES.CATALOG_READ_ALL,
+    CAPABILITIES.CATALOG_REVIEW,
     CAPABILITIES.USERS_MANAGE,
     CAPABILITIES.STAFF_MANAGE,
     CAPABILITIES.MONITORING_READ,
   ]);
   assert.equal(hasCapability('admin', CAPABILITIES.CATALOG_WRITE), false);
+  // Review is a decision on someone else's recipe, not authoring: moderators cannot review.
+  assert.equal(hasCapability('moderator', CAPABILITIES.CATALOG_REVIEW), false);
+  assert.equal(hasCapability('user', CAPABILITIES.CATALOG_REVIEW), false);
   assert.equal(hasCapability('admin', CAPABILITIES.RECIPE_IMAGE_UPLOAD), false);
 });
 

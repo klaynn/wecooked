@@ -46,8 +46,8 @@ test('time estimate inputs and optional policy use strict typed preview/query co
   const {servingTimePreviewSchema,servingTimeEstimateSchema}=require('../src/modules/recipes/recipe.validation');
   const body={baseServings:4,selectedServings:8,prepTimeMinutes:15,cookTimeMinutes:40};
   assert.ok(servingTimePreviewSchema.safeParse({body}).success);
-  for(const bad of [{...body,actorId:RECIPE_ID},{...body,prepTimeMinutes:null},{...body,selectedServings:101},{...body,servingTimePolicy:{schemaVersion:1,mode:'reviewed_batch',servingsPerBatch:0,minutesPerBatch:40}}]) assert.equal(servingTimePreviewSchema.safeParse({body:bad}).success,false);
-  assert.ok(servingTimeEstimateSchema.safeParse({params:{recipeId:RECIPE_ID},query:{servings:'100',expectedUpdatedAt:'2026-10-17T00:00:00.000Z'}}).success);
+  for(const bad of [{...body,actorId:RECIPE_ID},{...body,prepTimeMinutes:null},{...body,selectedServings:31},{...body,servingTimePolicy:{schemaVersion:1,mode:'reviewed_batch',servingsPerBatch:0,minutesPerBatch:40}}]) assert.equal(servingTimePreviewSchema.safeParse({body:bad}).success,false);
+  assert.ok(servingTimeEstimateSchema.safeParse({params:{recipeId:RECIPE_ID},query:{servings:'30',expectedUpdatedAt:'2026-10-17T00:00:00.000Z'}}).success);
   assert.equal(updateRecipeSchema.safeParse({params:{recipeId:RECIPE_ID},body:{servingTimePolicy:null}}).success,false);
 });
 
@@ -138,7 +138,7 @@ test('cooking authoring accepts complete alternatives and exact 1-based timer tu
     authoredCooking({ stepTimers: [{ stepOrder: 2, servings: 4, spiceLevel: 'hot', durationSeconds: 30 },
       { stepOrder: 2, servings: 4, spiceLevel: 'hot', durationSeconds: 40 }] }),
     authoredCooking({ stepTimers: [{ stepOrder: 5, servings: 4, spiceLevel: 'hot', durationSeconds: 30 }] }),
-    authoredCooking({ stepTimers: [{ stepOrder: 2, servings: 101, spiceLevel: 'hot', durationSeconds: 30 }] }),
+    authoredCooking({ stepTimers: [{ stepOrder: 2, servings: 31, spiceLevel: 'hot', durationSeconds: 30 }] }),
     authoredCooking({ stepTimers: [{ stepOrder: 2, servings: 4, spiceLevel: 'hot', durationSeconds: 10801 }] }),
   ]) {
     assert.equal(createRecipeSchema.safeParse({ body: validPayload({ cooking }) }).success, false);

@@ -244,12 +244,19 @@ async function register({ name, email, password }) {
   const user = await userService.registerUser({ name, email, password });
   await recordV2(userEvent('account.registered', user));
   // Best-effort, fire-and-awaited-but-never-throwing: a Resend outage must
-  // never fail registration or withhold the session issued below. The new
-  // account starts emailVerified:false (the User schema default); the user
-  // can always request a fresh link via resendVerification later.
+  // never fail registration. The new account starts emailVerified:false (the
+  // User schema default) and receives NO session: login and refresh refuse
+  // unverified accounts, so the user verifies, then signs in. They can always
+  // request a fresh link via resendVerification.
   await sendRegistrationVerificationEmail(user);
-  const tokens = await issueTokensForUser(user);
-  return { user: tokens.user, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
+  return { user, verificationRequired: true };
+}
+
+function emailNotVerifiedError() {
+  return new AppError('Verify your email address before signing in.', {
+    statusCode: 403,
+    code: 'AUTH_EMAIL_NOT_VERIFIED',
+  });
 }
 
 function invalidCredentialsError() {
@@ -280,6 +287,12 @@ async function login({ email, password }, clientContext) {
       statusCode: 403,
       code: 'AUTH_ACCOUNT_SUSPENDED',
     });
+  }
+
+  // Reached only with a correct password, so this reveals nothing to a caller
+  // who doesn't already hold the credentials.
+  if (user.emailVerified !== true) {
+    throw emailNotVerifiedError();
   }
 
   const mfaChallenge = await primaryMfaGate(user, { method: 'password', passwordHash: user.passwordHash }, clientContext);
@@ -695,6 +708,7 @@ async function refresh(rawRefreshToken) {
     !user
     || user.status !== 'active'
     || user.deactivatedAt
+    || user.emailVerified !== true
     || userService.effectiveSessionGeneration(user) !== sessionGeneration
   ) {
     throw refreshTokenInvalid();
@@ -943,8 +957,8 @@ async function verifyEmailChange(rawToken) {
   return { emailChanged: true };
 }
 
-async function deactivate(userId, auditActor) {
-  const deactivated = await userService.deactivate({ userId });
+async function deactivate(userId, auditActor, currentPassword) {
+  const deactivated = await userService.deactivate({ userId, currentPassword });
   await recordV2(actorEvent(auditActor, 'account.deactivated', 'user', userId));
   try {
     await sessionService.revokeAllSessionsBeforeGeneration(
@@ -1368,6 +1382,8 @@ function createMfaManagementService(dependencies = {}) {
     const req = request(context, true);
     req.failureDefault = 'login_failed';
     let material;
+    let primaryAuthMethod = 'password';
+    let reactivated = false;
     const sessionId = String(new mongoose.Types.ObjectId());
     try {
       const confirmed = await transaction(req, async (session) => {
@@ -1394,6 +1410,8 @@ function createMfaManagementService(dependencies = {}) {
             binding.expectedGeneration !== expected.expectedGeneration || binding.role !== expected.roleSnapshot ||
             !sameDate(binding.deactivatedAt, expected.deactivatedAtSnapshot)) throw changed();
         req.binding = binding;
+        primaryAuthMethod = expected.primaryAuthMethod;
+        reactivated = binding.deactivatedAt !== null;
         let verified;
         try { verified = await verifyCurrent(user, binding, factor); }
         catch (_) { req.failureEvent = 'key_decryption_failed'; throw unavailable(); }
@@ -1434,6 +1452,13 @@ function createMfaManagementService(dependencies = {}) {
       });
       const signer = dependencies.signAccessToken ?? signAccessToken;
       const accessToken = await signer({ userId: confirmed.user._id, role: confirmed.user.role, sessionId });
+      // Same v2 events as the non-MFA login paths. Audit is best effort and
+      // runs after the MFA transaction commits; it never carries challenge ids
+      // or proof material.
+      if (reactivated) await recordV2(userEvent('account.reactivated', confirmed.user));
+      await recordV2(sessionEvent('session.created', confirmed.user, sessionId));
+      await recordV2(sessionEvent(primaryAuthMethod === 'google' ? 'auth.social_login.succeeded' : 'auth.login.succeeded',
+        confirmed.user, sessionId));
       const { toPublicUser } = require('../users/user.serializer');
       return { user: toPublicUser(confirmed.user), accessToken, refreshToken: material.raw,
         mfaAuthenticated: true, primaryAuthenticatedAt: confirmed.session.primaryAuthenticatedAt.toISOString() };

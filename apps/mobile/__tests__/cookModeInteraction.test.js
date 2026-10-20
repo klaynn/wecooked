@@ -108,6 +108,8 @@ function renderCookMode(routeParams = null) {
 }
 
 function enterDuration(view, { hours = '', minutes = '', seconds = '' }) {
+  // The Gather screen has no timer; manual entry lives on the step screen.
+  if (!view.queryByLabelText('Hours')) fireEvent.press(view.getAllByText('Start cooking')[0]);
   fireEvent.changeText(view.getByLabelText('Hours'), hours);
   fireEvent.changeText(view.getByLabelText('Minutes'), minutes);
   fireEvent.changeText(view.getByLabelText('Seconds'), seconds);
@@ -158,7 +160,8 @@ function latestDiscardActions() {
 }
 
 function enterFinalStep(view) {
-  fireEvent.press(view.getByText('Start cooking'));
+  // A timer helper may already have moved past the Gather screen.
+  if (view.queryByText('Start cooking')) fireEvent.press(view.getByText('Start cooking'));
   fireEvent.press(view.getByText('Next Step'));
 }
 
@@ -192,10 +195,10 @@ it('displays the same saved-recipe estimate as Details while authored step timer
     stepTimers: [{ stepOrder: 1, servings: 8, spiceLevel: null, durationSeconds: 90 }] } };
   const view = renderCookMode({ recipeSource: 'api', recipe: saved, servings: 8 });
   await act(async () => {});
-  expect(view.getByText('ESTIMATED: 1 hr 5 min for 8 servings')).toBeTruthy();
+  expect(view.getByText('1 hr 5 min')).toBeTruthy(); expect(view.queryByText(/ESTIMATED|Base time/)).toBeNull();
   expect(getRecipeTimeEstimate).toHaveBeenCalledWith(saved.id, { servings: 8, expectedUpdatedAt: saved.updatedAt, baseServings: 4 });
   fireEvent.press(view.getByText('Start cooking'));
-  fireEvent.press(view.getByLabelText('Start step timer for 01:30'));
+  // Auto mode starts the exact authored preset as the step opens.
   expect(view.getByText('01:30')).toBeTruthy(); expect(mockRecordCompletion).not.toHaveBeenCalled();
 });
 
@@ -206,8 +209,7 @@ it('withholds estimates for a nondefault spice list and ignores a delayed defaul
   const view = renderCookMode({ recipeSource: 'api', recipe: saved, servings: 8 });
   fireEvent.press(view.getByLabelText('Spice level hot'));
   await act(async () => resolve(savedTimeEstimate()));
-  expect(view.queryByText(/ESTIMATED:/)).toBeNull();
-  expect(view.getByText('Time for the modified ingredients is unavailable. Base time describes the default recipe.')).toBeTruthy();
+  expect(view.queryByText(/ESTIMATED|unavailable/)).toBeNull();
   expect(view.getByText('4 piece')).toBeTruthy();
   expect(getRecipeTimeEstimate).toHaveBeenCalledTimes(1);
 });
@@ -218,7 +220,7 @@ it('discards a delayed estimate after a recipe revision replaces the cooking ses
   const revised = { ...saved, updatedAt: '2026-10-17T01:00:00.000Z', servings: 8, cookTimeMinutes: 50 };
   view.rerender(<CookModeScreen navigation={view.navigation} route={{ params: { recipeSource: 'api', recipe: revised, servings: 8 } }} />);
   await act(async () => resolve(savedTimeEstimate()));
-  expect(view.queryByText(/ESTIMATED:/)).toBeNull(); expect(view.getByText('Base time: 1 hr 5 min')).toBeTruthy();
+  expect(view.queryByText(/ESTIMATED|Base time/)).toBeNull(); expect(view.getByText('1 hr 5 min')).toBeTruthy();
 });
 
 it('shows only the exact authored step/servings/spice preset and retains manual fallback', () => {
@@ -247,25 +249,85 @@ it('shows only the exact authored step/servings/spice preset and retains manual 
   expect(view.queryByLabelText('Start step timer for 01:30')).toBeNull();
   expect(view.getByLabelText('Start timer')).toBeTruthy();
   fireEvent.press(view.getByText('Next Step'));
-  fireEvent.press(view.getByLabelText('Start step timer for 01:30'));
+  // Auto mode starts the exact authored preset when its step opens.
   expect(view.getByText('01:30')).toBeTruthy();
   expect(view.queryByLabelText('Start timer')).toBeNull();
   expect(mockRecordCompletion).not.toHaveBeenCalled();
   fireEvent.press(view.getByText('Back'));
+  // Step 2's timer keeps running and is listed as a chip while viewing step 1.
+  expect(view.getByText('Step 2 · 01:30')).toBeTruthy();
+  fireEvent.press(view.getByText('Step 2 · 01:30'));
   expect(view.getByText('01:30')).toBeTruthy();
   fireEvent.press(view.getByLabelText('Reset timer'));
   expect(view.getByLabelText('Start timer')).toBeTruthy();
 });
 
-it('uses a null spice tuple for a timer-only profile and requires an explicit start', () => {
+it('uses a null spice tuple for a timer-only profile and auto-starts it in Auto mode', () => {
   const profiled = { ...recipe(), cooking: { schemaVersion: 1, defaultSpiceLevel: null,
     spiceAlternatives: [], stepTimers: [{ stepOrder: 1, servings: 2, spiceLevel: null, durationSeconds: 12 }] } };
   const view = renderCookMode({ recipeSource: 'api', recipe: profiled, servings: 2 });
   fireEvent.press(view.getByText('Start cooking'));
-  expect(view.queryByLabelText('Pause timer')).toBeNull();
-  fireEvent.press(view.getByLabelText('Start step timer for 00:12'));
+  expect(view.getByLabelText('Pause timer')).toBeTruthy();
   expect(view.getByText('00:12')).toBeTruthy();
+  fireEvent.press(view.getByLabelText('Reset timer'));
+  // After a reset the exact preset is still offered; the mode choice lives on the ingredients screen.
+  expect(view.getByLabelText('Start step timer for 00:12')).toBeTruthy();
+  expect(view.queryByLabelText('Manual timer')).toBeNull();
   expect(mockRecordCompletion).not.toHaveBeenCalled();
+});
+
+const timedRecipe = (texts, extra = {}) => ({ ...recipe(), prepTimeMinutes: 10, cookTimeMinutes: 20, ...extra,
+  instructions: texts, steps: texts.map((text, index) => ({ order: index + 1, text })) });
+
+it('auto-starts each step timer on Next and keeps earlier step timers running as chips', () => {
+  const view = renderCookMode({ recipeSource: 'api', recipe: timedRecipe(['Chop the onions', 'Simmer for 5 minutes', 'Plate it up']) });
+  fireEvent.press(view.getByText('Start cooking'));
+  expect(view.getByText('10:00')).toBeTruthy(); // step 1 gets the prep minutes
+  expect(view.getByLabelText('Pause timer')).toBeTruthy();
+  expect(view.queryByLabelText('Auto timer')).toBeNull(); // the mode is chosen on the ingredients screen
+  fireEvent.press(view.getByText('Next Step'));
+  expect(view.getByText('05:00')).toBeTruthy(); // step 2: duration written in its text
+  expect(view.getByText('Step 1 · 10:00')).toBeTruthy(); // step 1 keeps running, not replaced
+  act(() => jest.advanceTimersByTime(60000));
+  expect(view.getByText('04:00')).toBeTruthy();
+  expect(view.getByText('Step 1 · 09:00')).toBeTruthy();
+  fireEvent.press(view.getByText('Next Step'));
+  expect(view.getByText('Step 1 · 09:00')).toBeTruthy();
+  expect(view.getByText('Step 2 · 04:00')).toBeTruthy();
+  expect(view.getByText('15:00')).toBeTruthy(); // step 3: the 20 cook minutes minus step 2's 5
+  fireEvent.press(view.getByText('Step 1 · 09:00')); // a chip jumps to its step and controls
+  expect(view.getByText('Chop the onions')).toBeOnTheScreen();
+  expect(view.getByText('09:00')).toBeTruthy();
+  expect(mockRecordCompletion).not.toHaveBeenCalled();
+});
+
+it('does not restart a step that already has a timer when going Back and Next', () => {
+  const view = renderCookMode({ recipeSource: 'api', recipe: timedRecipe(['Chop the onions', 'Simmer for 5 minutes', 'Plate it up']) });
+  fireEvent.press(view.getByText('Start cooking'));
+  fireEvent.press(view.getByText('Next Step'));
+  act(() => jest.advanceTimersByTime(60000));
+  fireEvent.press(view.getByText('Back'));
+  fireEvent.press(view.getByText('Next Step'));
+  expect(view.getByText('04:00')).toBeTruthy();
+});
+
+it('caps concurrent timers at four and Manual mode disables auto-start', () => {
+  const texts = ['Boil 1 minute', 'Boil 2 minutes', 'Boil 3 minutes', 'Boil 4 minutes', 'Boil 5 minutes'];
+  const view = renderCookMode({ recipeSource: 'api', recipe: timedRecipe(texts) });
+  fireEvent.press(view.getByText('Start cooking'));
+  for (let step = 0; step < 3; step += 1) fireEvent.press(view.getByText('Next Step'));
+  expect(view.getByText('04:00')).toBeTruthy(); // four timers are now active
+  fireEvent.press(view.getByText('Next Step'));
+  expect(view.queryByLabelText('Pause timer')).toBeNull(); // fifth is not started
+  expect(view.getByText('You can run up to 4 timers at once. Finish or reset one first.')).toBeTruthy();
+
+  const manual = renderCookMode({ recipeSource: 'api', recipe: timedRecipe(['Chop the onions', 'Plate it up']) });
+  fireEvent.press(manual.getByLabelText('Manual timer')); // chosen on the ingredients screen
+  fireEvent.press(manual.getAllByText('Start cooking')[0]);
+  expect(manual.queryByLabelText('Pause timer')).toBeNull();
+  fireEvent.press(manual.getByText('Next Step'));
+  expect(manual.queryByLabelText('Pause timer')).toBeNull(); // Manual: no auto-start
+  expect(manual.getByLabelText('Start timer')).toBeTruthy();
 });
 
 it('rejects a spice selection absent from the fetched profile without substituting the default', () => {
@@ -403,13 +465,19 @@ it.each(['route', 'revision', 'relogin', 'account', 'logout'])('discards timer s
   expect(notify).not.toHaveBeenCalled();
   expect(view.navigation.goBack).not.toHaveBeenCalled();
   if (change === 'logout') expect(view.getByText('Please log in to cook.')).toBeTruthy();
-  else expect(view.getByLabelText('Start timer')).toBeTruthy();
+  else {
+    // The replaced session starts on Gather with no timer carried over.
+    fireEvent.press(view.getAllByText('Start cooking')[0]);
+    expect(view.getByLabelText('Start timer')).toBeTruthy();
+    expect(view.queryByLabelText('Pause timer')).toBeNull();
+  }
   act(() => jest.advanceTimersByTime(10000));
   expect(AccessibilityInfo.announceForAccessibility).not.toHaveBeenCalled();
 });
 
 it('starts only from valid explicit input and rejects zero, malformed, and overflowing entry', () => {
   const view = renderCookMode();
+  fireEvent.press(view.getAllByText('Start cooking')[0]);
   fireEvent.press(view.getByLabelText('Start timer'));
   expect(view.getByText('Enter a duration from 00:00:01 to 03:00:00.')).toBeOnTheScreen();
   expect(view.queryByLabelText('Pause timer')).toBeNull();
@@ -487,7 +555,7 @@ it('completes exactly once at authoritative expiry without changing steps or wri
   expect(mockRecordCompletion).not.toHaveBeenCalled();
   expect(notify).not.toHaveBeenCalled();
   expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledTimes(1);
-  expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith('Timer complete');
+  expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith('Step 1 timer complete');
 
   act(() => {
     jest.advanceTimersByTime(5000);

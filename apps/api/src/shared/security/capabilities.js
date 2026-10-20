@@ -2,6 +2,8 @@ const CAPABILITIES = Object.freeze({
   CONSUMER: 'consumer',
   CATALOG_READ_ALL: 'catalog.read_all',
   CATALOG_WRITE: 'catalog.write',
+  // Approve or reject a probation moderator's recipe. Not authoring: no create/edit/archive.
+  CATALOG_REVIEW: 'catalog.review',
   RECIPE_IMAGE_UPLOAD: 'recipe_image.upload',
   USERS_MANAGE: 'users.manage',
   STAFF_MANAGE: 'staff.manage',
@@ -21,6 +23,7 @@ const ROLE_CAPABILITIES = Object.freeze({
   admin: Object.freeze([
     CAPABILITIES.CONSUMER,
     CAPABILITIES.CATALOG_READ_ALL,
+    CAPABILITIES.CATALOG_REVIEW,
     CAPABILITIES.USERS_MANAGE,
     CAPABILITIES.STAFF_MANAGE,
     CAPABILITIES.MONITORING_READ,

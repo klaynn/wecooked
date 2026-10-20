@@ -9,7 +9,10 @@ function pagination({ page, limit, total }) {
 }
 
 const apply = asyncHandler(async (req, res) => {
-  const application = await service.apply(req.auth.userId);
+  const application = await service.apply(req.auth.userId, {
+    statement: req.body.statement,
+    guidelinesAccepted: req.body.guidelinesAccepted,
+  });
   sendSuccess(res, { application: toApplication(application) }, 201);
 });
 
@@ -18,13 +21,16 @@ const me = asyncHandler(async (req, res) => {
   sendSuccess(res, {
     mode: state.mode,
     application: state.application ? toApplicantState(state.application) : null,
+    ...(state.mfa ? { mfa: state.mfa } : {}),
+    ...(state.probation ? { probation: state.probation } : {}),
   });
 });
 
 const list = asyncHandler(async (req, res) => {
   const result = await service.list(req.validated.query);
   sendSuccess(res, {
-    applications: result.items.map(toAdminApplication),
+    applications: result.items.map((item) =>
+      toAdminApplication(item, result.historyByUser?.[String(item.userId?._id)] ?? [])),
     pagination: pagination(result),
   });
 });

@@ -348,9 +348,17 @@ test('resetPasswordByTokenHash atomically matches, replaces password, and consum
     $ne: '',
   });
   assert.deepEqual(captured.update, {
-    $set: { passwordHash: 'new-password-hash' },
+    // A successful reset proves control of the inbox, so it also verifies the
+    // address and retires any pending verification credential.
+    $set: { passwordHash: 'new-password-hash', emailVerified: true },
     $inc: { sessionGeneration: 1 },
-    $unset: { passwordResetTokenHash: 1, passwordResetExpiresAt: 1, 'mfa.pending': 1 },
+    $unset: {
+      passwordResetTokenHash: 1,
+      passwordResetExpiresAt: 1,
+      'mfa.pending': 1,
+      emailVerificationTokenHash: 1,
+      emailVerificationExpiresAt: 1,
+    },
   });
   assert.deepEqual(captured.options, {
     returnDocument: 'after',
@@ -544,6 +552,32 @@ test('status and hard-coded role CAS pass a supplied Mongo session', async (t) =
   assert.equal(calls.length, 3);
   for (const call of calls) assert.equal(call[2].session, transaction);
   assert.equal(calls[0][1].$inc.sessionGeneration, 1);
-  assert.deepEqual(calls[1][1], { $set: { role: 'moderator' } });
-  assert.deepEqual(calls[2][1], { $set: { role: 'user' } });
+  assert.equal(calls[1][1].$set.role, 'moderator');
+  assert.equal(calls[1][1].$set.moderatorProbation.approvedRecipes, 0);
+  assert.deepEqual(calls[2][1], { $set: { role: 'user' }, $unset: { moderatorProbation: 1 } });
+});
+
+test('isMfaEnabled reads only the MFA state through a one-field projection', async (t) => {
+  const mongoose = require('mongoose');
+  const id = '507f1f77bcf86cd799439011';
+  const seen = [];
+  let stored = { mfa: { state: 'enabled' } };
+  t.mock.method(User.collection, 'findOne', async (filter, options) => {
+    seen.push({ filter, options });
+    return stored;
+  });
+  assert.equal(await userRepository.isMfaEnabled(id), true);
+  assert.deepEqual(seen[0].options, { projection: { 'mfa.state': 1 } });
+  assert.equal(String(seen[0].filter._id), id);
+  assert.ok(seen[0].filter._id instanceof mongoose.Types.ObjectId);
+
+  stored = { mfa: { state: 'disabled' } };
+  assert.equal(await userRepository.isMfaEnabled(id), false);
+  stored = {};
+  assert.equal(await userRepository.isMfaEnabled(id), false);
+  stored = null;
+  assert.equal(await userRepository.isMfaEnabled(id), false);
+  seen.length = 0;
+  assert.equal(await userRepository.isMfaEnabled('not-an-id'), false);
+  assert.equal(seen.length, 0);
 });

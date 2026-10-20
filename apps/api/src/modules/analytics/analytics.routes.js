@@ -28,4 +28,13 @@ router.get(
   controller.getOverview
 );
 
+router.get(
+  '/forecast',
+  noStore,
+  authenticate,
+  requireCapability(CAPABILITIES.MONITORING_READ),
+  rejectQuery,
+  controller.getForecast
+);
+
 module.exports = router;

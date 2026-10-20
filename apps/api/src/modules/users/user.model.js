@@ -251,6 +251,19 @@ const userSchema = new mongoose.Schema(
         message: 'Session generation must be an integer.',
       },
     },
+    // Set when the user is promoted to Moderator: new moderators' recipes are reviewed by
+    // an admin until `approvedRecipes` reaches the required count. Absent for moderators
+    // promoted before probation existed, who are not on probation.
+    moderatorProbation: {
+      type: new mongoose.Schema({
+        startedAt: { type: Date, required: true },
+        approvedRecipes: {
+          type: Number, min: 0, default: 0,
+          validate: { validator: Number.isInteger, message: 'Approved recipes must be an integer.' },
+        },
+      }, { _id: false }),
+      default: undefined,
+    },
     mfa: { type: mfaSchema, default: undefined, select: false },
   },
   { timestamps: true }

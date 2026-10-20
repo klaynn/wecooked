@@ -461,12 +461,14 @@ test('record rendering uses approved fields and never renders raw metadata', () 
   });
 
   for (const expected of [
-    'User status changed',
+    'An admin',
+    'suspended a user’s account',
+    'Partly done',
+    'Their other sessions could not all be ended.',
+    'Technical details',
     record.eventType,
     record.actorUserId,
     record.targetId,
-    'Partial Failure',
-    'SESSION REVOCATION FAILED',
   ]) {
     assert.match(markup, new RegExp(expected.replaceAll('.', '\\.')));
   }
@@ -510,5 +512,54 @@ test('rows for events with no target or an anonymous actor render instead of cra
   assert.match(markup, /auth.login.failed/);
   assert.match(markup, /catalog.recipe.created/);
   assert.match(markup, /security.authorization.denied/);
-  assert.match(markup, />Recipe</);
+  assert.match(markup, /Someone failed to sign in./);
+  assert.match(markup, /A moderator<\/strong> created a recipe/);
+  assert.match(markup, /tried something they are not allowed to do/);
+});
+
+test('rows read as plain sentences with names when the API supplies them', () => {
+  const base = { schemaVersion: 2, integrityStatus: 'verified', actorSessionId: null, metadata: {}, reasonCode: null, outcome: 'success' };
+  const markup = renderView({ items: [
+    { ...base, id: '507f1f77bcf86cd799439601', createdAt: '2026-10-19T01:00:00.000Z', eventType: 'catalog.recipe.archived',
+      actorKind: 'verified_user', actorUserId: '507f1f77bcf86cd799439401', actorRole: 'moderator', actorName: 'Maria Santos',
+      targetType: 'recipe', targetId: '507f1f77bcf86cd799439403', targetName: 'Chicken Adobo' },
+    { ...base, id: '507f1f77bcf86cd799439602', createdAt: '2026-10-19T01:01:00.000Z', eventType: 'admin.staff.application_approval_refused',
+      actorKind: 'verified_user', actorUserId: '507f1f77bcf86cd799439401', actorRole: 'admin', actorName: 'Ana Reyes',
+      targetType: 'moderator_application', targetId: '507f1f77bcf86cd799439404', targetName: 'Juan Cruz',
+      outcome: 'failure', reasonCode: 'APPLICANT_EMAIL_UNVERIFIED' },
+  ], pagination: { limit: 20, hasMore: false, nextCursor: null } });
+  assert.match(markup, /Maria Santos<\/strong>/);
+  assert.match(markup, /archived the recipe “Chicken Adobo”\./);
+  assert.match(markup, /tried to approve Juan Cruz’s moderator application, but it was blocked\./);
+  assert.match(markup, /The applicant has not verified their email\./);
+  assert.match(markup, />Failed</);
+});
+
+test('every audit event the API can record has a plain sentence, filter label and category', async () => {
+  const { describeRecord, eventLabel, eventCategory } = await server.ssrLoadModule('/src/auditDescribe.js');
+  const { AUDIT_EVENT_TYPES } = await server.ssrLoadModule('/src/auditLogApi.js');
+  for (const eventType of AUDIT_EVENT_TYPES) {
+    const record = { eventType, actorKind: 'verified_user', actorUserId: 'a', actorRole: 'user', actorName: 'Sam',
+      targetType: 'user', targetId: 'b', targetName: 'Alex', outcome: 'success', reasonCode: null, metadata: {} };
+    const story = describeRecord(record);
+    assert.ok(story.text, eventType);
+    assert.doesNotMatch(story.text, /undefined|\[object/, eventType);
+    assert.notEqual(eventLabel(eventType), eventType, eventType);
+    assert.ok(eventCategory(eventType), eventType);
+  }
+});
+
+test('friendly time says Today and Yesterday and falls back to a dated form', async () => {
+  const { friendlyTime } = await server.ssrLoadModule('/src/auditDescribe.js');
+  const now = new Date(2026, 9, 20, 15, 0);
+  assert.match(friendlyTime(new Date(2026, 9, 20, 9, 5), now), /^Today, 9:05 AM$/);
+  assert.match(friendlyTime(new Date(2026, 9, 19, 23, 30), now), /^Yesterday, 11:30 PM$/);
+  assert.match(friendlyTime(new Date(2026, 9, 1, 8, 0), now), /^Oct 1, 2026, 8:00 AM$/);
+  assert.equal(friendlyTime('not a date', now), 'Unavailable');
+});
+
+test('an empty page that still has more results keeps the pagination controls', () => {
+  const markup = renderView({ items: [], pagination: { limit: 20, hasMore: true, nextCursor: 'abc.def' } });
+  assert.doesNotMatch(markup, /No audit records found/);
+  assert.match(markup, /More results/);
 });

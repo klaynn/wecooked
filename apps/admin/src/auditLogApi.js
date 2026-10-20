@@ -5,6 +5,8 @@ export const AUDIT_EVENT_TYPES = Object.freeze([
   'admin.staff.moderator_approved',
   'admin.staff.application_rejected',
   'admin.staff.moderator_demoted',
+  'admin.staff.application_approval_refused',
+  'catalog.ingredient.archive_refused',
   'staff.application.submitted',
   'auth.login.succeeded',
   'auth.login.failed',
@@ -35,6 +37,10 @@ export const AUDIT_EVENT_TYPES = Object.freeze([
   'catalog.recipe.published',
   'catalog.recipe.archived',
   'catalog.recipe.restored',
+  'catalog.recipe_image.uploaded',
+  'catalog.recipe.submitted_for_review',
+  'catalog.recipe.review_approved',
+  'catalog.recipe.review_rejected',
   'catalog.ingredient.created',
   'catalog.ingredient.updated',
   'catalog.ingredient.archived',
@@ -124,7 +130,21 @@ function validMetadata(eventType, metadata) {
   }
 }
 
-function validAuditRecord(record) {
+// Display names are looked up by the API when it can; they are optional and
+// never part of the signed record.
+function withoutDisplayNames(record) {
+  if (!isPlainObject(record)) return record;
+  const { actorName, targetName, ...rest } = record;
+  return rest;
+}
+
+function validDisplayName(value) {
+  return value === undefined || value === null || (typeof value === 'string' && value.length <= 200);
+}
+
+function validAuditRecord(full) {
+  if (isPlainObject(full) && !(validDisplayName(full.actorName) && validDisplayName(full.targetName))) return false;
+  const record = withoutDisplayNames(full);
   const legacy = hasExactKeys(record, RECORD_KEYS);
   if (!legacy && !hasExactKeys(record, V2_RECORD_KEYS)) return false;
   if (!isObjectId(record.id) || !isSerializedTimestamp(record.createdAt)) return false;

@@ -16,6 +16,11 @@ const applicationRepository = require('../src/modules/moderator-applications/mod
 const service = require('../src/modules/moderator-applications/moderator-application.service');
 const auditLogRepository = require('../src/modules/audit/audit-log.repository');
 const { signAccessToken } = require('../src/shared/security/access-token');
+const {
+  moderatorApplyIpRateLimiter,
+  moderatorApplyUserRateLimiter,
+  MODERATOR_APPLY_RATE_LIMITS,
+} = require('../src/middleware/rate-limiter');
 
 const app = createApp();
 const USER_ID = '507f1f77bcf86cd799439101';
@@ -25,7 +30,17 @@ const SESSION_ID = '507f1f77bcf86cd799439104';
 const APPLICATION_ID = '507f1f77bcf86cd799439105';
 const HASH = '$2b$10$private-private-private-private-private';
 
-test.beforeEach((t) => {
+// The apply budgets are real in-memory counters shared by every request in this
+// process, so each test starts from a clean slate.
+async function resetApplyLimiters() {
+  await moderatorApplyIpRateLimiter.resetKey('127.0.0.1');
+  for (const id of [USER_ID, MODERATOR_ID, ADMIN_ID]) {
+    await moderatorApplyUserRateLimiter.resetKey(id);
+  }
+}
+
+test.beforeEach(async (t) => {
+  await resetApplyLimiters();
   t.mock.method(auditLogRepository, 'create', async (event) => event);
   t.mock.method(mongoose, 'startSession', async () => ({
     withTransaction: async (fn) => fn(), endSession: async () => {},
@@ -49,10 +64,15 @@ function userDoc({ id = USER_ID, role = 'user', status = 'active', emailVerified
   };
 }
 
-function applicationDoc({ status = 'pending', reason = null, user = USER_ID, reviewedAt } = {}) {
+function applicationDoc({ status = 'pending', reason = null, user = USER_ID, reviewedAt, statement } = {}) {
   return {
     _id: APPLICATION_ID,
     userId: user,
+    ...(statement ? {
+      statement,
+      guidelinesAcceptedAt: new Date('2026-02-01T00:00:00Z'),
+      guidelinesVersion: '2026-10-v1',
+    } : {}),
     status,
     reviewedAt: reviewedAt ?? (status === 'pending' ? null : new Date('2026-02-02T00:00:00Z')),
     reviewedBy: status === 'pending' ? null : ADMIN_ID,
@@ -62,6 +82,11 @@ function applicationDoc({ status = 'pending', reason = null, user = USER_ID, rev
     passwordHash: 'must-never-leak',
   };
 }
+
+const VALID_BODY = Object.freeze({
+  statement: 'I have cooked Filipino home food for ten years and keep a small recipe notebook.',
+  guidelinesAccepted: true,
+});
 
 function tokenFor(user, claimedRole = user.role) {
   return signAccessToken({ userId: String(user._id), role: claimedRole, sessionId: SESSION_ID });
@@ -95,7 +120,7 @@ test('an active local user can apply while unverified without changing authority
   const response = await request(app)
     .post('/api/v1/staff/moderator-applications')
     .set('Authorization', `Bearer ${tokenFor(caller)}`)
-    .send({});
+    .send(VALID_BODY);
 
   assert.equal(response.status, 201);
   assert.equal(response.body.data.application.status, 'pending');
@@ -115,10 +140,11 @@ test('apply strictly rejects all client-owned identity and decision fields', asy
     { reviewedAt: new Date().toISOString() },
     { rejectionReason: 'client controlled' },
   ]) {
+    await resetApplyLimiters();
     const response = await request(app)
       .post('/api/v1/staff/moderator-applications')
       .set('Authorization', `Bearer ${tokenFor(caller)}`)
-      .send(body);
+      .send({ ...VALID_BODY, ...body });
     assert.equal(response.status, 400);
     assert.equal(response.body.error.code, 'VALIDATION_ERROR');
   }
@@ -135,7 +161,7 @@ test('provider-only users cannot apply and create no application', async (t) => 
   const response = await request(app)
     .post('/api/v1/staff/moderator-applications')
     .set('Authorization', `Bearer ${tokenFor(caller)}`)
-    .send({});
+    .send(VALID_BODY);
   assert.equal(response.status, 409);
   assert.equal(response.body.error.code, 'MODERATOR_APPLICATION_PASSWORD_REQUIRED');
   assert.equal(created, false);
@@ -154,7 +180,7 @@ test('moderators and admins cannot apply', async (t) => {
     const response = await request(app)
       .post('/api/v1/staff/moderator-applications')
       .set('Authorization', `Bearer ${tokenFor(caller)}`)
-      .send({});
+      .send(VALID_BODY);
     assert.equal(response.status, 409);
     assert.equal(response.body.error.code, 'MODERATOR_APPLICATION_NOT_ELIGIBLE');
   }
@@ -172,7 +198,7 @@ test('duplicate-key apply races become a stable conflict without Mongo details',
   const response = await request(app)
     .post('/api/v1/staff/moderator-applications')
     .set('Authorization', `Bearer ${tokenFor(caller)}`)
-    .send({});
+    .send(VALID_BODY);
   assert.equal(response.status, 409);
   assert.equal(response.body.error.code, 'MODERATOR_APPLICATION_ALREADY_PENDING');
   assert.equal(JSON.stringify(response.body).includes('E11000'), false);
@@ -199,7 +225,7 @@ test('recent rejection returns the stable cooldown envelope without internal dat
   const response = await request(app)
     .post('/api/v1/staff/moderator-applications')
     .set('Authorization', `Bearer ${tokenFor(caller)}`)
-    .send({});
+    .send(VALID_BODY);
 
   assert.equal(response.status, 429);
   assert.deepEqual(response.body, {
@@ -238,7 +264,7 @@ for (const { label, reviewedAt } of [
     const response = await request(app)
       .post('/api/v1/staff/moderator-applications')
       .set('Authorization', `Bearer ${tokenFor(caller)}`)
-      .send({});
+      .send(VALID_BODY);
 
     assert.equal(response.status, 409);
     assert.deepEqual(response.body, {
@@ -277,6 +303,7 @@ test('/staff/me resolves consumer, verify_email, pending, rejected, moderator, a
   t.mock.method(userRepository, 'findById', async () => caller);
   t.mock.method(applicationRepository, 'findPendingByUserId', async () => item.pending);
   t.mock.method(applicationRepository, 'findLatestByUserId', async () => item.rejected);
+  t.mock.method(userRepository, 'isMfaEnabled', async () => false);
 
   for (const current of cases) {
     item = current;
@@ -327,7 +354,19 @@ test('only admin staff.manage can list applications, with safe pagination and se
   caller = admin;
   t.mock.method(applicationRepository, 'findManyForAdmin', async (options) => {
     assert.deepEqual(options, { status: 'rejected', skip: 5, limit: 5 });
-    return [applicationDoc({ status: 'rejected', reason: 'No', user: applicant })];
+    return [applicationDoc({
+      status: 'rejected', reason: 'No', user: applicant,
+      statement: 'I cook every day and want to keep the catalog accurate.',
+    })];
+  });
+  t.mock.method(applicationRepository, 'findDecidedHistoryForUsers', async (userIds, excludeIds) => {
+    assert.deepEqual(userIds.map(String), [USER_ID]);
+    assert.deepEqual(excludeIds.map(String), [APPLICATION_ID]);
+    return [{
+      _id: '507f1f77bcf86cd799439999', userId: USER_ID, status: 'rejected',
+      createdAt: new Date('2026-01-01T00:00:00Z'), reviewedAt: new Date('2026-01-02T00:00:00Z'),
+      rejectionReason: 'Too little detail',
+    }];
   });
   t.mock.method(applicationRepository, 'countByStatus', async () => 6);
   const response = await request(app)
@@ -335,6 +374,11 @@ test('only admin staff.manage can list applications, with safe pagination and se
     .set('Authorization', `Bearer ${tokenFor(admin)}`);
   assert.equal(response.status, 200);
   assert.deepEqual(response.body.data.pagination, { page: 2, limit: 5, total: 6, totalPages: 2 });
+  const [listed] = response.body.data.applications;
+  assert.equal(listed.statement, 'I cook every day and want to keep the catalog accurate.');
+  assert.equal(listed.guidelinesVersion, '2026-10-v1');
+  assert.equal(listed.applicant.createdAt, '2026-01-01T00:00:00.000Z');
+  assert.deepEqual(listed.history.map((entry) => [entry.status, entry.rejectionReason]), [['rejected', 'Too little detail']]);
   const raw = JSON.stringify(response.body);
   assert.equal(raw.includes('passwordHash'), false);
   assert.equal(raw.includes(HASH), false);
@@ -442,5 +486,136 @@ test('user and moderator cannot approve, reject, or demote through staff routes'
       assert.equal(response.status, 403);
       assert.equal(response.body.error.code, 'FORBIDDEN');
     }
+  }
+});
+
+test('apply rejects a missing, short, long, linked, tagged or over-paragraphed statement', async (t) => {
+  const caller = userDoc();
+  mockAuth(t, caller);
+  const createPending = t.mock.method(applicationRepository, 'createPending', async () => {
+    throw new Error('must not be reached');
+  });
+  const base = VALID_BODY.statement;
+  const cases = [
+    {},
+    { guidelinesAccepted: true },
+    { statement: base },
+    { statement: base, guidelinesAccepted: false },
+    { statement: 'too short', guidelinesAccepted: true },
+    { statement: 'x'.repeat(501), guidelinesAccepted: true },
+    { statement: base + ' https://example.org', guidelinesAccepted: true },
+    { statement: base + ' www.example.org', guidelinesAccepted: true },
+    { statement: '<b>' + base, guidelinesAccepted: true },
+    { statement: [base, base, base, base].join('\n\n').slice(0, 480), guidelinesAccepted: true },
+    { statement: 12345, guidelinesAccepted: true },
+  ];
+  // Four short paragraphs, built explicitly so the case really has four.
+  cases.push({ statement: ['One one one one one.', 'Two two two two two.', 'Three three three three.', 'Four four four four.'].join('\n\n'), guidelinesAccepted: true });
+  for (const body of cases) {
+    await resetApplyLimiters();
+    const response = await request(app)
+      .post('/api/v1/staff/moderator-applications')
+      .set('Authorization', `Bearer ${tokenFor(caller)}`)
+      .send(body);
+    assert.equal(response.status, 400, JSON.stringify(body).slice(0, 80));
+    assert.equal(response.body.error.code, 'VALIDATION_ERROR');
+  }
+  assert.equal(createPending.mock.callCount(), 0);
+});
+
+test('apply stores the normalised statement with the guidelines acceptance record', async (t) => {
+  const caller = userDoc();
+  mockAuth(t, caller);
+  t.mock.method(userRepository, 'findModeratorApplicantById', async () => caller);
+  t.mock.method(applicationRepository, 'findPendingByUserId', async () => null);
+  t.mock.method(applicationRepository, 'findLatestByUserId', async () => null);
+  let stored;
+  t.mock.method(applicationRepository, 'createPending', async (userId, details) => {
+    stored = details;
+    return applicationDoc();
+  });
+
+  const response = await request(app)
+    .post('/api/v1/staff/moderator-applications')
+    .set('Authorization', `Bearer ${tokenFor(caller)}`)
+    .send({ statement: '  ' + VALID_BODY.statement + '  \r\n\r\n\r\n\r\nSecond paragraph about my cooking.  ', guidelinesAccepted: true });
+
+  assert.equal(response.status, 201);
+  assert.equal(stored.statement, VALID_BODY.statement + '\n\nSecond paragraph about my cooking.');
+  assert.ok(stored.guidelinesAcceptedAt instanceof Date);
+  assert.equal(stored.guidelinesVersion, '2026-10-v1');
+  // The applicant's own response never echoes the answer back.
+  assert.equal('statement' in response.body.data.application, false);
+});
+
+test('apply is rate limited per user (5/hour) and per IP (10/hour) with the standard 429', async (t) => {
+  assert.deepEqual(MODERATOR_APPLY_RATE_LIMITS.user, { windowMs: 3600000, limit: 5 });
+  assert.deepEqual(MODERATOR_APPLY_RATE_LIMITS.ip, { windowMs: 3600000, limit: 10 });
+  const caller = userDoc();
+  mockAuth(t, caller);
+  t.mock.method(userRepository, 'findModeratorApplicantById', async () => caller);
+  t.mock.method(applicationRepository, 'findPendingByUserId', async () => applicationDoc());
+
+  const statuses = [];
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const response = await request(app)
+      .post('/api/v1/staff/moderator-applications')
+      .set('Authorization', `Bearer ${tokenFor(caller)}`)
+      .send(VALID_BODY);
+    statuses.push([response.status, response.body.error?.code]);
+  }
+  assert.deepEqual(statuses.slice(0, 5).map(([status]) => status), [409, 409, 409, 409, 409]);
+  assert.deepEqual(statuses[5], [429, 'RATE_LIMIT_EXCEEDED']);
+});
+
+test('/staff/me reports MFA state for staff only, and never exposes factor material', async (t) => {
+  const envConfig = require('../src/config/env');
+  const realEnv = envConfig.loadEnv();
+  t.mock.method(envConfig, 'loadEnv', () => ({
+    ...realEnv, staffMfa: { required: true }, mfa: { ...realEnv.mfa, enrollmentEnabled: true },
+  }));
+  let enabled = false;
+  t.mock.method(userRepository, 'isMfaEnabled', async () => enabled);
+  t.mock.method(applicationRepository, 'findPendingByUserId', async () => null);
+  t.mock.method(applicationRepository, 'findLatestByUserId', async () => null);
+
+  for (const [role, expectMfa] of [['moderator', true], ['admin', true], ['user', false]]) {
+    for (enabled of [false, true]) {
+      const caller = userDoc({ role, emailVerified: true });
+      mockAuth(t, caller);
+      const response = await request(app)
+        .get('/api/v1/staff/me')
+        .set('Authorization', `Bearer ${tokenFor(caller)}`);
+      assert.equal(response.status, 200);
+      if (expectMfa) {
+        assert.deepEqual(response.body.data.mfa, { enabled, required: true, enrollmentAvailable: true });
+      } else {
+        assert.equal('mfa' in response.body.data, false);
+      }
+    }
+  }
+});
+
+test('/staff/me reports probation progress to moderators only', async (t) => {
+  t.mock.method(userRepository, 'isMfaEnabled', async () => true);
+  t.mock.method(applicationRepository, 'findPendingByUserId', async () => null);
+  t.mock.method(applicationRepository, 'findLatestByUserId', async () => null);
+  const cases = [
+    { role: 'moderator', moderatorProbation: { startedAt: new Date('2026-10-01T00:00:00Z'), approvedRecipes: 4 },
+      expected: { active: true, approvedRecipes: 4, required: 10 } },
+    { role: 'moderator', moderatorProbation: { startedAt: new Date('2026-09-01T00:00:00Z'), approvedRecipes: 10 },
+      expected: { active: false, approvedRecipes: 10, required: 10 } },
+    { role: 'moderator', expected: { active: false, approvedRecipes: null, required: 10 } },
+    { role: 'admin', expected: undefined },
+    { role: 'user', expected: undefined },
+  ];
+  for (const { expected, ...extra } of cases) {
+    const caller = { ...userDoc({ role: extra.role, emailVerified: true }), ...extra };
+    mockAuth(t, caller);
+    const response = await request(app)
+      .get('/api/v1/staff/me')
+      .set('Authorization', `Bearer ${tokenFor(caller)}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.data.probation, expected, JSON.stringify(extra.moderatorProbation) || extra.role);
   }
 });

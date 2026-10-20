@@ -3,7 +3,9 @@ import {
   NEW_PASSWORD_ERROR_MESSAGES,
   PASSWORD_MAX_UTF8_BYTES,
   PASSWORD_MIN_CHARS,
+  normalizeModeratorStatement,
   utf8ByteLength,
+  validateModeratorStatement,
   validateNewPassword,
 } from '@wecooked/contracts';
 
@@ -140,6 +142,30 @@ export function loginPayload({ email, password }) {
   return { email: email.trim(), password };
 }
 
+// Shown beside the acceptance checkbox. Bump MODERATOR_GUIDELINES_VERSION in
+// @wecooked/contracts whenever this wording changes.
+export const MODERATOR_GUIDELINES = Object.freeze([
+  'Keep recipe, ingredient and substitution information accurate and safe, including allergen details.',
+  'Do not copy content or images you do not have the right to use.',
+  'Never upload images that are illegal, unsafe or not yours to share.',
+  'Keep your staff access private and never share your account.',
+  'New moderators\u2019 recipes are reviewed by an admin before they are published, and access can be removed at any time.',
+]);
+
+export function applicationPayload({ statement, guidelinesAccepted }) {
+  return {
+    statement: normalizeModeratorStatement(statement),
+    guidelinesAccepted: guidelinesAccepted === true,
+  };
+}
+
+export function validateApplicationDetails({ statement, guidelinesAccepted }) {
+  return {
+    statement: validateModeratorStatement(normalizeModeratorStatement(statement)),
+    guidelines: guidelinesAccepted === true ? [] : ['Accept the moderator guidelines to apply.'],
+  };
+}
+
 export function emptyStaffActionBody() {
   return {};
 }
@@ -149,10 +175,10 @@ export function rejectionPayload(reason) {
 }
 
 export const staffRequests = Object.freeze({
-  apply: () => ({
+  apply: (details) => ({
     method: 'POST',
     path: staffPaths.applications,
-    body: emptyStaffActionBody(),
+    body: applicationPayload(details),
   }),
   approve: (applicationId) => ({
     method: 'POST',

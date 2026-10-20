@@ -65,8 +65,8 @@ async function recordAnonymousAuthFailure(req, eventType, reasonCode) {
 
 const register = asyncHandler(async (req, res) => {
   const { name, email, password } = req.body;
-  const { user, accessToken, refreshToken } = await authService.register({ name, email, password });
-  sendSuccess(res, { user: toPublicUser(user), accessToken, refreshToken }, 201);
+  const { user, verificationRequired } = await authService.register({ name, email, password });
+  sendSuccess(res, { user: toPublicUser(user), verificationRequired }, 201);
 });
 
 const login = asyncHandler(async (req, res) => {
@@ -120,8 +120,18 @@ const googleLogin = asyncHandler(async (req, res) => {
 });
 
 const verifyMfaChallenge = asyncHandler(async (req, res) => {
-  const result = await withMfaRetryHeader(res, () => authService.verifyMfaLoginChallenge(mfaClientContext(req), req.body.challengeId,
-    { type: req.body.factor, code: req.body.code }));
+  let result;
+  try {
+    result = await withMfaRetryHeader(res, () => authService.verifyMfaLoginChallenge(mfaClientContext(req), req.body.challengeId,
+      { type: req.body.factor, code: req.body.code }));
+  } catch (error) {
+    // Definitive proof/challenge rejections only; rate limits and outages are
+    // not failed logins and stay out of the stream.
+    if (['MFA_CHALLENGE_INVALID', 'MFA_CHALLENGE_EXPIRED', 'MFA_INVALID_PROOF'].includes(error?.code)) {
+      await recordAnonymousAuthFailure(req, 'auth.login.failed', 'AUTH_REJECTED');
+    }
+    throw error;
+  }
   sendLoginResult(res, result);
 });
 
@@ -215,7 +225,11 @@ const verifyEmailChange = asyncHandler(async (req, res) => {
 });
 
 const deactivate = asyncHandler(async (req, res) => {
-  sendSuccess(res, await authService.deactivate(req.auth.userId, auditActor(req)));
+  sendSuccess(res, await authService.deactivate(
+    req.auth.userId,
+    auditActor(req),
+    req.body.currentPassword
+  ));
 });
 
 function mfaManagementContext(req) {

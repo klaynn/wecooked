@@ -182,8 +182,8 @@ describe('RecipeDetail (API mode) keeps selection and controls in their approved
     expect(apiCode).toMatch(/style=\{styles\.ddShoppingButton\}\s+hitSlop=\{2\}/);
     expect(raw).toMatch(/ddStepperBtn: \{[\s\S]*?borderRadius: radius\.pill/);
     expect(raw).toMatch(/function formatRecipeDetailQuantity\(value\)/);
-    expect(raw).toMatch(/const tolerance = 0\.0001/);
-    expect(raw).toMatch(/const supportedDenominators = \[2, 3, 4, 5, 8, 10\]/);
+    expect(raw).toMatch(/const tolerance = 0\.005/);
+    expect(raw).toMatch(/const supportedDenominators = \[2, 3, 4, 5, 6, 8\]/);
     expect(raw).toMatch(/closest\.difference > tolerance/);
   });
 });
@@ -467,10 +467,10 @@ describe('RecipeDetail (API mode) keeps cooking instructions in Cook Mode', () =
   it('uses only present timing fields and preserves fetched ingredient rows', () => {
     expect(apiCode).toMatch(/const hasPrep = recipe\.prepTimeMinutes != null/);
     expect(apiCode).toMatch(/const hasCook = recipe\.cookTimeMinutes != null/);
-    expect(raw).toContain('hasPrep ? `Prep ${formatMinutes(recipe.prepTimeMinutes)}` : null');
-    expect(raw).toContain('hasCook ? `Cook ${formatMinutes(recipe.cookTimeMinutes)}` : null');
+    expect(raw).not.toContain('const timeParts');
+    expect(raw).not.toMatch(/ESTIMATED for|Selected-serving estimate unavailable|Loading selected-serving/);
     expect(apiCode).not.toMatch(/<Text style=\{styles\.ddSubStat\}>\{timeParts\.join/);
-    expect(apiCode).toMatch(/label: estimatedTime \? 'ESTIMATED' : servings > baseServings \|\| !defaultTimeComposition \? 'Base time' : 'Time'/);
+    expect(apiCode).toMatch(/label: 'Time' \}/);
     expect(code).toMatch(/String\(entry\.ingredient\.id\)\.trim\(\) \|\| null/);
     expect(apiCode).toMatch(/ingredientRows\.map\(\(row, i\) =>/);
   });

@@ -119,6 +119,9 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
+// The screen debounces stepper taps (250 ms) before requesting an estimate.
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+
 function deferred() {
   let resolve;
   let reject;
@@ -140,7 +143,7 @@ it('uses the backend estimate above base, keeps baseline below base and preserve
   await view.findByText('Chicken Adobo'); expect(view.getByText('55 min')).toBeTruthy(); expect(getRecipeTimeEstimate).not.toHaveBeenCalled();
   fireEvent.press(view.getByLabelText('Decrease servings')); expect(view.getByText('55 min')).toBeTruthy();
   for (let i = 0; i < 5; i += 1) fireEvent.press(view.getByLabelText('Increase servings'));
-  await view.findByText('ESTIMATED'); expect(view.getByText('1 hr 5 min')).toBeTruthy();
+  expect(await view.findByText('1 hr 5 min')).toBeTruthy(); expect(view.queryByText(/ESTIMATED|Prep|Cook /)).toBeNull();
   expect(getRecipeTimeEstimate).toHaveBeenLastCalledWith(original.id, { servings: 8, expectedUpdatedAt: original.updatedAt, baseServings: 4 });
   fireEvent.press(view.getByLabelText('Nutrition information, per serving')); expect(view.getByText('320 kcal')).toBeTruthy();
   fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe')); expect(view.getByText('2560 kcal')).toBeTruthy();
@@ -153,8 +156,9 @@ it('ignores out-of-order and A-B-A serving requests, then retries without local 
   getRecipe.mockResolvedValue(recipe()); const first = deferred(); const second = deferred(); const third = deferred();
   getRecipeTimeEstimate.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValueOnce(third.promise);
   const view = renderScreen(); await view.findByText('Chicken Adobo');
-  fireEvent.press(view.getByLabelText('Increase servings')); expect(view.getByText('Loading selected-serving time estimate…')).toBeTruthy();
-  fireEvent.press(view.getByLabelText('Increase servings')); fireEvent.press(view.getByLabelText('Decrease servings'));
+  fireEvent.press(view.getByLabelText('Increase servings')); await settle();
+  fireEvent.press(view.getByLabelText('Increase servings')); await settle();
+  fireEvent.press(view.getByLabelText('Decrease servings')); await settle();
   await act(async () => first.resolve(estimate({ selectedServings: 5 })));
   expect(view.queryByText('ESTIMATED')).toBeNull();
   await act(async () => second.resolve(estimate({ selectedServings: 6 })));
@@ -162,7 +166,7 @@ it('ignores out-of-order and A-B-A serving requests, then retries without local 
   await act(async () => third.reject(new Error('Offline')));
   expect(view.getByText('40 min')).toBeTruthy();
   getRecipeTimeEstimate.mockResolvedValueOnce(estimate({ selectedServings: 5, prepTimeMinutes: 15, cookTimeMinutes: 30, totalTimeMinutes: 45 }));
-  await act(async () => fireEvent.press(view.getByLabelText('Retry time estimate')));
+  await act(async () => fireEvent.press(view.getByLabelText('Retry time estimate'))); await settle();
   expect(view.getByText('45 min')).toBeTruthy();
 });
 
@@ -179,9 +183,21 @@ it('retains serving selection, ingredients and nutrition beyond the estimate rat
   expect(navigation.navigate).toHaveBeenCalledWith('CookMode', expect.objectContaining({ servings: 10, ingredients: ['10 kg Chicken'] }));
 });
 
+it('keeps the last estimate on screen while the next serving count loads', async () => {
+  getRecipe.mockResolvedValue(recipe()); const next = deferred();
+  getRecipeTimeEstimate.mockResolvedValueOnce(estimate({ selectedServings: 5, totalTimeMinutes: 50 })).mockReturnValueOnce(next.promise);
+  const view = renderScreen(); await view.findByText('Chicken Adobo');
+  fireEvent.press(view.getByLabelText('Increase servings')); await settle();
+  expect(view.getByText('50 min')).toBeTruthy();
+  fireEvent.press(view.getByLabelText('Increase servings')); await settle();
+  expect(view.getByText('50 min')).toBeTruthy(); expect(view.queryByText('40 min')).toBeNull();
+  await act(async () => next.resolve(estimate({ selectedServings: 6, totalTimeMinutes: 58 })));
+  expect(view.getByText('58 min')).toBeTruthy();
+});
+
 it('discards an old account estimate on session replacement', async () => {
   getRecipe.mockResolvedValue(recipe()); const pending = deferred(); getRecipeTimeEstimate.mockReturnValueOnce(pending.promise);
-  const view = renderScreen(); await view.findByText('Chicken Adobo'); fireEvent.press(view.getByLabelText('Increase servings'));
+  const view = renderScreen(); await view.findByText('Chicken Adobo'); fireEvent.press(view.getByLabelText('Increase servings')); await settle();
   mockAuth = { ...mockAuth, user: { id: 'user-b' }, sessionIdentity: { ownerId: 'user-b', generation: 2, localSessionRevision: 1 } };
   view.rerender(<RecipeDetailScreen navigation={{ goBack: jest.fn(), navigate: jest.fn() }} route={{ params: { recipeSource: 'api', recipeId: recipe().id } }} />);
   await view.findByText('Chicken Adobo'); await act(async () => pending.resolve(estimate()));
@@ -191,8 +207,8 @@ it('discards an old account estimate on session replacement', async () => {
 it('keeps a disabled response nonblocking and makes no extra requests on unrelated rerenders', async () => {
   getRecipe.mockResolvedValue(recipe()); const navigation = { goBack: jest.fn(), navigate: jest.fn() };
   const view = renderScreen(navigation); await view.findByText('Chicken Adobo');
-  await act(async () => fireEvent.press(view.getByLabelText('Increase servings')));
-  expect(view.getByText('Base time')).toBeTruthy(); expect(view.queryByText('ESTIMATED')).toBeNull();
+  await act(async () => fireEvent.press(view.getByLabelText('Increase servings'))); await settle();
+  expect(view.getByText('40 min')).toBeTruthy(); expect(view.queryByText(/unavailable/i)).toBeNull();
   expect(view.queryByLabelText('Retry time estimate')).toBeNull(); expect(getRecipeTimeEstimate).toHaveBeenCalledTimes(1);
   fireEvent.press(view.getByLabelText('Nutrition information, per serving'));
   fireEvent.press(view.getByLabelText('Nutrition view: Total Recipe')); fireEvent.press(view.getByLabelText('Nutrition view: Per Serving'));
@@ -203,7 +219,7 @@ it('keeps a disabled response nonblocking and makes no extra requests on unrelat
 
 it('discards a pending estimate when a fresh recipe revision replaces Details', async () => {
   const pending = deferred(); getRecipe.mockResolvedValue(recipe()); getRecipeTimeEstimate.mockReturnValueOnce(pending.promise);
-  const view = renderScreen(); await view.findByText('Chicken Adobo'); fireEvent.press(view.getByLabelText('Increase servings'));
+  const view = renderScreen(); await view.findByText('Chicken Adobo'); fireEvent.press(view.getByLabelText('Increase servings')); await settle();
   const refresh = require('../src/hooks/useRecipeScreenRefresh'); const onRefresh = refresh.mock.calls.at(-1)[0];
   getRecipe.mockResolvedValueOnce(recipe({ updatedAt: '2026-10-17T12:00:00.000Z', cookTimeMinutes: 50 }));
   await act(async () => onRefresh());
@@ -572,6 +588,14 @@ it.each([1, 100])('uses the existing supported serving bound %s without changing
   expect(control.props.disabled).toBe(true);
 });
 
+it('stops the servings stepper at 30', async () => {
+  getRecipe.mockResolvedValue(recipe({ servings: 29 }));
+  const view = renderScreen(); await view.findByText('Chicken Adobo');
+  fireEvent.press(view.getByLabelText('Increase servings'));
+  expect(view.getByLabelText('Increase servings').props.disabled).toBe(true);
+  expect(view.getAllByText('30').length).toBeGreaterThan(0);
+});
+
 it('withholds unsafe totals instead of overflowing or displaying scientific notation', async () => {
   getRecipe.mockResolvedValue(recipe({ nutrition: { ...recipe().nutrition, caloriesKcal: Number.MAX_SAFE_INTEGER } }));
   const view = renderScreen(); await view.findByText('Chicken Adobo');
@@ -636,7 +660,7 @@ it('formats scaled common and mixed fractions while keeping Cook Mode quantities
     { ingredient: { id: 'd', name: 'Quarter cup' }, quantity: 1, unit: 'cup' },
     { ingredient: { id: 'e', name: 'Half kg small' }, quantity: 0.4, unit: 'kg' },
     { ingredient: { id: 'f', name: 'Two thirds' }, quantity: 0.53333336, unit: 'cup' },
-    { ingredient: { id: 'g', name: 'Not a fifth' }, quantity: 0.1608, unit: 'cup' },
+    { ingredient: { id: 'g', name: 'Not a fifth' }, quantity: 0.1448, unit: 'cup' },
   ] });
   getRecipe.mockResolvedValue(fullRecipe);
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
@@ -646,7 +670,7 @@ it('formats scaled common and mixed fractions while keeping Cook Mode quantities
   fireEvent.press(view.getByLabelText('Increase servings'));
   for (const quantity of [
     '5 1/5 lb', '5 1/5 cup', '2 1/2 kg', '1 1/4 cup',
-    '1/2 kg', '2/3 cup', '0.201 cup',
+    '1/2 kg', '2/3 cup', '0.181 cup',
   ]) {
     expect(view.getByText(quantity)).toBeTruthy();
   }
@@ -656,7 +680,7 @@ it('formats scaled common and mixed fractions while keeping Cook Mode quantities
     ingredients: [
       '5.2 lb Fifth pound', '5.2 cup Fifth cup', '2.5 kg Half kg',
       '1.25 cup Quarter cup', '0.5 kg Half kg small', '0.667 cup Two thirds',
-      '0.201 cup Not a fifth',
+      '0.181 cup Not a fifth',
     ],
   }));
 });
@@ -665,7 +689,7 @@ it.each([
   ['lb', 0.75, '3/4 lb'],
   ['oz', 8, '8 oz'],
   ['oz', 0.5, '1/2 oz'],
-  ['lb', 0.201, '0.201 lb'],
+  ['lb', 0.181, '0.181 lb'],
 ])('keeps %s quantities and units intact through the fraction display and Cook Mode handoff', async (unit, quantity, shown) => {
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
   getRecipe.mockResolvedValue(recipe({ ingredients: [

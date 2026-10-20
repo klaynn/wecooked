@@ -4,6 +4,7 @@ const sessionService = require('../sessions/session.service');
 const auditService = require('../audit/audit.service');
 const auditLogRepository = require('../audit/audit-log.repository');
 const { hashPassword, comparePassword } = require('../../shared/security/password');
+const { moderatorProbationState } = require('./moderator-probation');
 const { hashPasswordResetToken } = require('../../shared/security/password-reset-token');
 const { hashEmailVerificationToken } = require('../../shared/security/email-verification-token');
 const {
@@ -837,7 +838,26 @@ async function verifyEmailChangeWithToken(rawToken) {
   };
 }
 
-async function deactivate({ userId }) {
+async function deactivate({ userId, currentPassword }) {
+  // Deactivation signs out every device, so an unattended or stolen session
+  // must not be able to do it silently: a local-password account has to prove
+  // the password. Accounts with no local password (Google-only) have nothing
+  // to prove with and keep the typed DEACTIVATE confirmation alone.
+  const account = await userRepository.findByIdWithPassword(userId);
+  if (!account || account.status !== 'active' || account.deactivatedAt) throw sessionInvalidError();
+  if (typeof account.passwordHash === 'string' && account.passwordHash.trim().length > 0) {
+    // 400, not 401, for the same reason as change-password: a 401 would be
+    // transparently refresh-retried by the clients.
+    const valid = typeof currentPassword === 'string'
+      && currentPassword.length > 0
+      && await comparePassword(currentPassword, account.passwordHash);
+    if (!valid) {
+      throw new AppError('Current password is incorrect.', {
+        statusCode: 400,
+        code: 'AUTH_CURRENT_PASSWORD_INVALID',
+      });
+    }
+  }
   const user = await userRepository.deactivateIfActive({ userId });
   if (!user) throw sessionInvalidError();
   return {
@@ -852,7 +872,28 @@ async function advanceSessionGeneration(userId) {
   return effectiveSessionGeneration(user);
 }
 
+// `session` lets a caller read inside its own transaction.
+async function getModeratorProbation(userId, session) {
+  return moderatorProbationState(await userRepository.findById(userId, session));
+}
+
+// Runs inside the reviewing admin's transaction. Returns false when the submitter is no
+// longer an active moderator (the recipe can then only be rejected).
+async function recordApprovedModeratorRecipe(userId, session) {
+  const submitter = await userRepository.findActiveModeratorById(userId, session);
+  if (!submitter) return false;
+  await userRepository.incrementModeratorApprovedRecipes(userId, session);
+  return true;
+}
+
+function isMfaEnabled(userId) {
+  return userRepository.isMfaEnabled(userId);
+}
+
 module.exports = {
+  getModeratorProbation,
+  recordApprovedModeratorRecipe,
+  isMfaEnabled,
   registerUser,
   verifyCredentials,
   effectiveSessionGeneration,

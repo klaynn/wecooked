@@ -10,6 +10,7 @@ const {
   EMAIL_VERIFICATION_TOKEN_PATTERN,
 } = require('../../shared/security/email-verification-token');
 const { objectIdSchema } = require('../../shared/validation/object-id');
+const { getEmailDomainRejection } = require('../../shared/validation/email-policy');
 
 const emailSchema = z
   .string()
@@ -17,6 +18,14 @@ const emailSchema = z
   .toLowerCase()
   .email('Invalid email address.')
   .max(EMAIL_MAX_CHARS, `Email must be ${EMAIL_MAX_CHARS} characters or fewer.`);
+
+// Stricter variant for addresses entering the system (register, email change).
+// Login / forgot / resend keep the plain emailSchema so existing accounts are
+// never locked out by a later blocklist change.
+const newEmailSchema = emailSchema.superRefine((value, context) => {
+  const rejection = getEmailDomainRejection(value);
+  if (rejection) context.addIssue({ code: 'custom', message: rejection });
+});
 
 const maxPasswordBytesRefinement = (value) =>
   utf8ByteLength(value) <= PASSWORD_MAX_UTF8_BYTES;
@@ -49,7 +58,7 @@ const registerSchema = z.object({
         .trim()
         .min(1, 'Name is required.')
         .max(100, 'Name must be 100 characters or fewer.'),
-      email: emailSchema,
+      email: newEmailSchema,
       password: newPasswordSchema,
     })
     .strict(),
@@ -115,7 +124,7 @@ const resendVerificationSchema = z.object({
 });
 
 const emailChangeSchema = z.object({
-  body: z.object({ newEmail: emailSchema, currentPassword: loginPasswordSchema }).strict(),
+  body: z.object({ newEmail: newEmailSchema, currentPassword: loginPasswordSchema }).strict(),
 });
 
 const emailChangeCancelSchema = z.object({ body: z.object({}).strict() });
@@ -127,7 +136,11 @@ const emailChangeVerifySchema = z.object({
 });
 
 const deactivateSchema = z.object({
-  body: z.object({ confirmation: z.literal('DEACTIVATE') }).strict(),
+  // currentPassword is required by the service for any account that has a
+  // local password; accounts without one (Google-only) confirm by typing alone.
+  body: z
+    .object({ confirmation: z.literal('DEACTIVATE'), currentPassword: loginPasswordSchema.optional() })
+    .strict(),
 });
 
 const socialChallengeSchema = z.object({

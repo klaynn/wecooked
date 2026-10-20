@@ -1,6 +1,7 @@
 const ingredientRepository = require('./ingredient.repository');
 const mongoose = require('mongoose');
 const userService = require('../users/user.service');
+const auditService = require('../audit/audit.service');
 const { assertIngredientCanDeactivate } = require('./ingredient-dependency.guard');
 const { AppError } = require('../../shared/errors/app-error');
 const { resolveIngredientLines } = require('./ingredient-resolution');
@@ -248,6 +249,23 @@ async function updateIngredient(id, patch, { actorId, actorSessionId } = {}) {
 }
 
 async function archiveIngredient(id, { actorId, actorSessionId } = {}) {
+  try {
+    return await archiveIngredientNow(id, { actorId, actorSessionId });
+  } catch (error) {
+    if (error?.code === 'INGREDIENT_HAS_ACTIVE_DEPENDENCIES') {
+      try {
+        await auditService.insertV2({
+          eventType: 'catalog.ingredient.archive_refused', actorKind: 'verified_user',
+          actorUserId: actorId, actorRole: 'moderator', actorSessionId, targetType: 'ingredient',
+          targetId: id, outcome: 'failure', reasonCode: 'HAS_ACTIVE_DEPENDENCIES', metadata: {},
+        });
+      } catch { /* insertV2 reports its own write drops */ }
+    }
+    throw error;
+  }
+}
+
+async function archiveIngredientNow(id, { actorId, actorSessionId }) {
   const outcome = await runIngredientAuditMutation({
     actorId, actorSessionId, eventType: 'catalog.ingredient.archived', ingredientId: id,
     mutate: async (session) => {

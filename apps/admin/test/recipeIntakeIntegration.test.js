@@ -40,6 +40,7 @@ function createHookHarness(hook, props = {}) {
       const slot = nextSlot(init ? init(initialArg) : initialArg);
       return [slot.value, (action) => { slot.value = reducer(slot.value, action); }];
     },
+    useContext() { return null; },
     useRef(initialValue) { return nextSlot({ current: initialValue }).value; },
     useState(initialValue) {
       const slot = nextSlot(typeof initialValue === 'function' ? initialValue() : initialValue);
@@ -76,6 +77,7 @@ async function loadAuthoringHookWithApi(api) {
           export const createDraft = (...args) => globalThis.__recipeAuthoringIntegrationApi.createDraft(...args);
           export const getRecipe = (...args) => globalThis.__recipeAuthoringIntegrationApi.getRecipe(...args);
           export const publishRecipe = (...args) => globalThis.__recipeAuthoringIntegrationApi.publishRecipe(...args);
+          export const submitRecipeForReview = (...args) => globalThis.__recipeAuthoringIntegrationApi.submitRecipeForReview(...args);
           export const updateRecipe = (...args) => globalThis.__recipeAuthoringIntegrationApi.updateRecipe(...args);
           export const uploadRecipeImage = (...args) => globalThis.__recipeAuthoringIntegrationApi.uploadRecipeImage(...args);
         ` };

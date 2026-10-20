@@ -103,6 +103,7 @@ function authoringHookHarness(hook, props) {
       const slot = nextSlot(init ? init(initialArg) : initialArg);
       return [slot.value, (action) => { slot.value = reducer(slot.value, action); }];
     },
+    useContext() { return null; },
     useRef(initialValue) { return nextSlot({ current: initialValue }).value; },
     useState(initialValue) {
       const slot = nextSlot(typeof initialValue === 'function' ? initialValue() : initialValue);

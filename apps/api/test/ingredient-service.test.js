@@ -838,3 +838,19 @@ test('alias collision catalog read is complete, projected, deterministic, and le
     ['lean'],
   ]);
 });
+
+test('archiveIngredient audits a dependency refusal as a failure row and still throws the refusal', async (t) => {
+  const events = [];
+  t.mock.method(require('../src/modules/audit/audit.service'), 'insertV2', async (event) => { events.push(event); });
+  t.mock.method(ingredientRepository, 'findById', async (id) => ({ _id: id, isActive: true }));
+  mockDependencies(t, { recipe: true, substitution: false });
+  const ids = { actorId: '507f1f77bcf86cd799439011', actorSessionId: '507f1f77bcf86cd799439012' };
+  await assert.rejects(() => ingredientService.archiveIngredient('507f1f77bcf86cd799439013', ids),
+    { code: 'INGREDIENT_HAS_ACTIVE_DEPENDENCIES' });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].eventType, 'catalog.ingredient.archive_refused');
+  assert.equal(events[0].outcome, 'failure');
+  assert.equal(events[0].reasonCode, 'HAS_ACTIVE_DEPENDENCIES');
+  assert.equal(events[0].targetId, '507f1f77bcf86cd799439013');
+  assert.deepEqual(events[0].metadata, {});
+});

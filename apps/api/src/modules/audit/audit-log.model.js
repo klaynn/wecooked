@@ -15,12 +15,16 @@ const EVENT_TYPES = Object.freeze([
   'community.comment.created', 'community.comment.deleted',
   'catalog.recipe.created', 'catalog.recipe.draft_created', 'catalog.recipe.updated',
   'catalog.recipe.published', 'catalog.recipe.archived', 'catalog.recipe.restored',
+  'catalog.recipe_image.uploaded',
+  'catalog.recipe.submitted_for_review', 'catalog.recipe.review_approved',
+  'catalog.recipe.review_rejected',
   'catalog.ingredient.created', 'catalog.ingredient.updated',
   'catalog.ingredient.archived', 'catalog.ingredient.restored',
   'catalog.substitution.created', 'catalog.substitution.updated',
   'catalog.substitution.archived', 'catalog.substitution.restored',
   'staff.application.submitted', 'security.authorization.denied',
   'security.audit_log.read',
+  'admin.staff.application_approval_refused', 'catalog.ingredient.archive_refused',
 ]);
 const TARGET_TYPES = Object.freeze([
   'user', 'session', 'community_post', 'community_comment', 'recipe',
@@ -29,7 +33,8 @@ const TARGET_TYPES = Object.freeze([
 const OUTCOMES = Object.freeze(['success', 'denied', 'failure', 'partial_failure']);
 const REASON_CODES = Object.freeze([
   'SESSION_REVOCATION_FAILED', 'AUTH_REJECTED', 'TOKEN_REJECTED',
-  'CAPABILITY_DENIED', 'AUTH_UNVERIFIED',
+  'CAPABILITY_DENIED', 'AUTH_UNVERIFIED', 'APPLICANT_EMAIL_UNVERIFIED',
+  'APPLICANT_NOT_ELIGIBLE', 'APPLICANT_PASSWORD_REQUIRED', 'HAS_ACTIVE_DEPENDENCIES',
 ]);
 const LEGACY_EVENT_TYPES = Object.freeze([
   'admin.user.status_changed', 'admin.staff.moderator_approved',

@@ -42,6 +42,7 @@ export default function LoginScreen({ navigation }) {
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [fieldErrors, setFieldErrors] = useState({});
+  const [needsVerification, setNeedsVerification] = useState(false);
   const inFlightRef = useRef(false);
 
   const google = useGoogleSignIn();
@@ -84,6 +85,7 @@ export default function LoginScreen({ navigation }) {
     google.cancel();
     setNotice(null);
     setError(null);
+    setNeedsVerification(false);
     const trimmedEmail = email.trim();
     const nextFieldErrors = {
       email: getEmailValidationError(email),
@@ -103,7 +105,27 @@ export default function LoginScreen({ navigation }) {
     } catch (err) {
       const apiFieldErrors = getAuthFieldErrors(err, ['email', 'password']);
       setFieldErrors(apiFieldErrors);
+      if (err?.code === 'AUTH_EMAIL_NOT_VERIFIED') setNeedsVerification(true);
       if (Object.keys(apiFieldErrors).length === 0) setError(getAuthErrorMessage(err));
+    } finally {
+      inFlightRef.current = false;
+      setActiveAction(null);
+    }
+  };
+
+  // Public, enumeration-safe resend: the backend answers identically whatever
+  // the address, so the notice below never confirms an account exists.
+  const resendVerification = async () => {
+    if (inFlightRef.current) return;
+    setNotice(null);
+    setError(null);
+    inFlightRef.current = true;
+    setActiveAction('resend');
+    try {
+      await authService.resendVerification(email.trim());
+      setNotice('If that account still needs verifying, we sent a new link. Check your inbox.');
+    } catch (err) {
+      setError(getAuthErrorMessage(err));
     } finally {
       inFlightRef.current = false;
       setActiveAction(null);
@@ -162,6 +184,7 @@ export default function LoginScreen({ navigation }) {
   else if (notice) status = { text: notice, tone: styles.statusNotice };
   else if (submitting) status = { text: 'Logging in…', tone: styles.statusMuted };
   else if (resetting) status = { text: 'Sending reset instructions…', tone: styles.statusMuted };
+  else if (activeAction === 'resend') status = { text: 'Sending verification email…', tone: styles.statusMuted };
 
   return (
     <View style={styles.root}>
@@ -244,6 +267,19 @@ export default function LoginScreen({ navigation }) {
             <Text style={[styles.status, status.tone]} accessibilityLiveRegion="polite">
               {status.text}
             </Text>
+          )}
+
+          {needsVerification && (
+            <Pressable
+              hitSlop={8}
+              onPress={resendVerification}
+              disabled={busy}
+              style={({ pressed }) => [styles.forgotWrap, (pressed || busy) && styles.dim]}
+              accessibilityRole="button"
+              accessibilityLabel="Resend verification email"
+            >
+              <Text style={styles.forgot}>Resend verification email</Text>
+            </Pressable>
           )}
 
           <Button

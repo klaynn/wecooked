@@ -13,6 +13,10 @@ const userId = '507f1f77bcf86cd799439011';
 const now = new Date('2026-10-18T00:00:00.000Z');
 const key = Buffer.alloc(32, 1), pepper = Buffer.alloc(32, 2), seed = Buffer.alloc(20, 3);
 const context = { ip: '127.0.0.1', clientFamily: 'mobile' };
+// v2 audit is best effort and out of transaction; capture it instead of hitting Mongo.
+const auditService = require('../src/modules/audit/audit.service');
+const auditEvents = [];
+auditService.insertV2 = async (event) => { auditEvents.push(event); };
 
 function harness({ enrolled = true, deactivated = false } = {}) {
   let time = new Date(now), active = false, committed = false, mode = 'normal', stampNull = false, eventFail = false;
@@ -163,6 +167,33 @@ test('valid proof commits challenge and one session before signing; public respo
   for (const key of ['mfa', 'passwordHash', 'deactivatedAt', 'sessionGeneration']) assert.equal(result.user[key], undefined);
   assert.equal(result.user.id, userId); assert.equal(result.user.authIdentities[0].subject, undefined);
   assert.ok(!JSON.stringify(h.state().sessions).includes(result.refreshToken));
+});
+
+test('successful MFA login emits the same v2 audit events as a non-MFA login, after commit', async () => {
+  for (const method of ['password', 'google']) {
+    const h = harness(); auditEvents.length = 0;
+    const challenge = await h.service.issueLoginChallenge(h.primary(method), context);
+    const result = await h.service.verifyLoginChallenge(context, challenge.challengeId, h.proof());
+    assert.deepEqual(auditEvents.map((event) => event.eventType),
+      ['session.created', method === 'google' ? 'auth.social_login.succeeded' : 'auth.login.succeeded']);
+    for (const event of auditEvents) {
+      assert.equal(event.actorKind, 'verified_user'); assert.equal(event.actorUserId, userId);
+      assert.equal(event.targetType, 'session'); assert.equal(event.outcome, 'success');
+      assert.equal(event.targetId, event.actorSessionId);
+    }
+    const text = JSON.stringify(auditEvents);
+    for (const secret of [challenge.challengeId, result.refreshToken, result.accessToken]) assert.ok(!text.includes(secret));
+  }
+});
+
+test('MFA reactivation also emits account.reactivated; failed proofs emit nothing from the service', async () => {
+  const h = harness({ deactivated: true }); auditEvents.length = 0;
+  const challenge = await h.service.issueLoginChallenge(h.primary(), context);
+  await assert.rejects(h.service.verifyLoginChallenge(context, challenge.challengeId, { type: 'totp', code: 'invalid' }), { code: 'MFA_INVALID_PROOF' });
+  assert.equal(auditEvents.length, 0);
+  await h.service.verifyLoginChallenge(context, challenge.challengeId, h.proof());
+  assert.deepEqual(auditEvents.map((event) => event.eventType), ['account.reactivated', 'session.created', 'auth.login.succeeded']);
+  assert.equal(auditEvents[0].targetType, 'user');
 });
 
 test('invalid proof commits attempts and account/IP reservations but creates no session or credential', async () => {

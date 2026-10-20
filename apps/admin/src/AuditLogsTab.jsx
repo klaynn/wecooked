@@ -13,21 +13,23 @@ import {
   listAuditLogs,
   validateAuditLogResponse,
 } from './auditLogApi.js';
+import {
+  EVENT_CATEGORIES,
+  TARGET_LABELS,
+  describeRecord,
+  eventCategory,
+  eventLabel,
+  friendlyTime,
+  outcomeText,
+} from './auditDescribe.js';
 
 const PAGE_LIMIT = 20;
 const OBJECT_ID_PATTERN = /^[a-f\d]{24}$/i;
 
-const EVENT_LABELS = Object.freeze({
-  'admin.user.status_changed': 'User status changed',
-  'admin.staff.moderator_approved': 'Moderator approved',
-  'admin.staff.application_rejected': 'Application rejected',
-  'admin.staff.moderator_demoted': 'Moderator demoted',
-});
-
-const TARGET_LABELS = Object.freeze({
-  user: 'User',
-  moderator_application: 'Moderator application',
-});
+const EVENT_GROUPS = EVENT_CATEGORIES.map((category) => ({
+  ...category,
+  events: AUDIT_EVENT_TYPES.filter((value) => category.match.test(value)),
+})).filter((group) => group.events.length > 0);
 
 export const EMPTY_AUDIT_FILTERS = Object.freeze({
   eventType: '',
@@ -267,7 +269,7 @@ function formatTimestamp(value) {
 
 function optionLabel(value) {
   // Events with no target (failed logins, authorization denials) carry null fields.
-  if (typeof value !== 'string' || value === '') return '';
+  if (typeof value !== 'string' || value === '') return '';
   return value
     .split(/[._]/)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
@@ -295,56 +297,42 @@ export function AuditLogsView({
         <div>
           <p className="wc-audit-eyebrow">Monitoring</p>
           <h1>Audit Logs</h1>
-          <p>Review recorded administrative activity. Results are read-only and newest first.</p>
+          <p>See what happened in the system: who did what, when, and whether it worked. Newest first. Read-only.</p>
         </div>
       </header>
 
       <form className="wc-audit-filters" onSubmit={onApplyFilters} aria-label="Audit log filters">
         <div className="wc-audit-filter-grid">
           <label>
-            <span>Event</span>
+            <span>What happened</span>
             <select value={draft.eventType} onChange={(event) => onDraftChange('eventType', event.target.value)}>
-              <option value="">All events</option>
-              {AUDIT_EVENT_TYPES.map((value) => (
-                <option key={value} value={value}>{EVENT_LABELS[value] || optionLabel(value)}</option>
+              <option value="">Anything</option>
+              {EVENT_GROUPS.map((group) => (
+                <optgroup key={group.id} label={group.label}>
+                  {group.events.map((value) => (
+                    <option key={value} value={value}>{eventLabel(value)}</option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           </label>
           <label>
-            <span>Outcome</span>
+            <span>Result</span>
             <select value={draft.outcome} onChange={(event) => onDraftChange('outcome', event.target.value)}>
-              <option value="">All outcomes</option>
+              <option value="">Any result</option>
               {AUDIT_OUTCOMES.map((value) => (
-                <option key={value} value={value}>{optionLabel(value)}</option>
+                <option key={value} value={value}>{outcomeText(value)}</option>
               ))}
             </select>
           </label>
           <label>
-            <span>Target type</span>
+            <span>About</span>
             <select value={draft.targetType} onChange={(event) => onDraftChange('targetType', event.target.value)}>
-              <option value="">All target types</option>
+              <option value="">Anything</option>
               {AUDIT_TARGET_TYPES.map((value) => (
                 <option key={value} value={value}>{TARGET_LABELS[value] || optionLabel(value)}</option>
               ))}
             </select>
-          </label>
-          <label>
-            <span>Actor ID</span>
-            <input
-              value={draft.actorUserId}
-              onChange={(event) => onDraftChange('actorUserId', event.target.value)}
-              placeholder="24-character ID"
-              autoComplete="off"
-            />
-          </label>
-          <label>
-            <span>Target ID</span>
-            <input
-              value={draft.targetId}
-              onChange={(event) => onDraftChange('targetId', event.target.value)}
-              placeholder="24-character ID"
-              autoComplete="off"
-            />
           </label>
           <label>
             <span>From</span>
@@ -363,7 +351,30 @@ export function AuditLogsView({
             />
           </label>
         </div>
-        {filterError && <p className="wc-audit-filter-error" role="alert">{filterError}</p>}
+        <details className="wc-audit-advanced">
+          <summary>Search by ID</summary>
+          <div className="wc-audit-filter-grid">
+            <label>
+              <span>Person’s ID</span>
+              <input
+                value={draft.actorUserId}
+                onChange={(event) => onDraftChange('actorUserId', event.target.value)}
+                placeholder="24-character ID"
+                autoComplete="off"
+              />
+            </label>
+            <label>
+              <span>Item’s ID</span>
+              <input
+                value={draft.targetId}
+                onChange={(event) => onDraftChange('targetId', event.target.value)}
+                placeholder="24-character ID"
+                autoComplete="off"
+              />
+            </label>
+          </div>
+        </details>
+        {filterError &&<p className="wc-audit-filter-error" role="alert">{filterError}</p>}
         <div className="wc-audit-filter-actions">
           <button type="submit" className="wc-audit-primary" disabled={loading}>Apply filters</button>
           <button type="button" className="wc-audit-secondary" onClick={onResetFilters}>
@@ -384,7 +395,7 @@ export function AuditLogsView({
             <span>{error.message}</span>
             {error.kind === 'error' && <button type="button" onClick={onRetry}>Try again</button>}
           </div>
-        ) : items.length === 0 ? (
+        ) : items.length === 0 && !pagination?.hasMore ? (
           <div className="wc-audit-state">
             <strong>No audit records found</strong>
             <span>No records match the current filters.</span>
@@ -398,46 +409,64 @@ export function AuditLogsView({
             </nav>
             <div className="wc-audit-table-wrap">
               <table className="wc-audit-table">
-                <caption>Administrative audit records, newest first</caption>
+                <caption>Activity in the system, newest first</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Time</th>
-                    <th scope="col">Event</th>
-                    <th scope="col">Actor</th>
-                    <th scope="col">Target</th>
-                    <th scope="col">Outcome</th>
-                    <th scope="col">Reason</th>
+                    <th scope="col">When</th>
+                    <th scope="col">What happened</th>
+                    <th scope="col">Result</th>
+                    <th scope="col">Details</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map((record) => (
-                    <tr key={record.id}>
-                      <td data-label="Time">
-                        <time dateTime={record.createdAt}>{formatTimestamp(record.createdAt)}</time>
-                      </td>
-                      <td data-label="Event">
-                        <strong>{EVENT_LABELS[record.eventType] || optionLabel(record.eventType)}</strong>
-                        <code>{record.eventType}</code>
-                      </td>
-                      <td data-label="Actor">
-                        <span className="wc-audit-id">{record.actorUserId || 'System'}</span>
-                        <span className="wc-audit-detail">{optionLabel(record.actorRole || 'unknown role')}</span>
-                      </td>
-                      <td data-label="Target">
-                        <span>{TARGET_LABELS[record.targetType] || optionLabel(record.targetType)}</span>
-                        <span className="wc-audit-id">{record.targetId || 'Unavailable'}</span>
-                      </td>
-                      <td data-label="Outcome">
-                        <span className={`wc-audit-outcome wc-audit-outcome-${record.outcome}`}>
-                          {record.outcome === 'success'
-                            ? <CheckCircle2 size={14} aria-hidden="true" />
-                            : <AlertCircle size={14} aria-hidden="true" />}
-                          {optionLabel(record.outcome)}
-                        </span>
-                      </td>
-                      <td data-label="Reason">{record.reasonCode ? optionLabel(record.reasonCode) : '—'}</td>
-                    </tr>
-                  ))}
+                  {items.map((record) => {
+                    const story = describeRecord(record);
+                    const category = eventCategory(record.eventType);
+                    return (
+                      <tr key={record.id} className={`wc-audit-row wc-audit-row-${story.tone}`}>
+                        <td data-label="When">
+                          <time dateTime={record.createdAt} title={formatTimestamp(record.createdAt)}>
+                            {friendlyTime(record.createdAt)}
+                          </time>
+                        </td>
+                        <td data-label="What happened">
+                          {category && <span className="wc-audit-category">{category.label}</span>}
+                          <p className="wc-audit-story">
+                            {story.actor && <strong>{story.actor}</strong>}
+                            {story.role && <span className="wc-audit-role">{story.role}</span>}
+                            {story.actor ? ` ${story.text}.` : story.text}
+                          </p>
+                          {story.reason && story.tone !== 'ok' && (
+                            <p className="wc-audit-reason">{story.reason}</p>
+                          )}
+                        </td>
+                        <td data-label="Result">
+                          <span className={`wc-audit-outcome wc-audit-outcome-${record.outcome}`}>
+                            {record.outcome === 'success'
+                              ? <CheckCircle2 size={14} aria-hidden="true" />
+                              : <AlertCircle size={14} aria-hidden="true" />}
+                            {outcomeText(record.outcome)}
+                          </span>
+                        </td>
+                        <td data-label="Details">
+                          <details className="wc-audit-tech">
+                            <summary>Technical details</summary>
+                            <dl>
+                              <dt>Event</dt>
+                              <dd><code>{record.eventType}</code></dd>
+                              <dt>Person</dt>
+                              <dd><span className="wc-audit-id">{record.actorUserId || 'Not signed in'}</span></dd>
+                              <dt>{TARGET_LABELS[record.targetType] || optionLabel(record.targetType) || 'Item'}</dt>
+                              <dd><span className="wc-audit-id">{record.targetId || 'None'}</span></dd>
+                              {record.reasonCode && (<><dt>Reason code</dt><dd><code>{record.reasonCode}</code></dd></>)}
+                              <dt>Exact time</dt>
+                              <dd>{formatTimestamp(record.createdAt)}</dd>
+                            </dl>
+                          </details>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

@@ -3,10 +3,17 @@ import {
   AlertCircle, ArrowRight, Check, CheckCircle2, Clock, Eye, EyeOff,
   Leaf, Lock, Mail, ShieldAlert, User, XCircle,
 } from 'lucide-react';
-import { EMAIL_MAX_CHARS } from '@wecooked/contracts';
+import {
+  EMAIL_MAX_CHARS,
+  MODERATOR_STATEMENT_MAX_CHARS,
+  MODERATOR_STATEMENT_MAX_PARAGRAPHS,
+  normalizeModeratorStatement,
+} from '@wecooked/contracts';
 import {
   hasStaffAuthErrors,
   loginPayload,
+  MODERATOR_GUIDELINES,
+  validateApplicationDetails,
   passwordRequirementState,
   registrationPayload,
   STAFF_PASSWORD_UI_MESSAGES,
@@ -209,8 +216,10 @@ export function StaffPortalAuthScreen({ onSignIn, onVerifyMfa, onRegisterAndAppl
 
     setSubmitting(true);
     try {
-      if (applying) await onRegisterAndApply(registrationPayload(values));
-      else {
+      if (applying) {
+        const outcome = await onRegisterAndApply(registrationPayload(values));
+        if (outcome?.registered === true) switchMode('signin');
+      } else {
         const outcome = await onSignIn(loginPayload(values));
         if (outcome?.mfaRequired === true) {
           setPassword('');
@@ -480,20 +489,77 @@ function ActionError({ message }) {
   return message ? <div className="wc-auth-error" role="alert"><AlertCircle size={14} /> {message}</div> : null;
 }
 
-export function ConsumerScreen({ user, notice, onApply, onSignOut }) {
+// Moderator application form. One plain-text answer plus an acceptance of the
+// guidelines; nothing else is collected. Rules come from @wecooked/contracts so
+// the form and the API can never disagree. `<` and `>` are not typeable.
+function ModeratorApplicationForm({ onSubmit, submitLabel = 'Submit Application' }) {
+  const [statement, setStatement] = useState('');
+  const [accepted, setAccepted] = useState(false);
+  const [showErrors, setShowErrors] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  async function apply() {
+  const problems = validateApplicationDetails({ statement, guidelinesAccepted: accepted });
+  const length = [...normalizeModeratorStatement(statement)].length;
+  const invalid = problems.statement.length > 0 || problems.guidelines.length > 0;
+
+  async function submit(event) {
+    event.preventDefault();
+    setShowErrors(true);
+    if (invalid || busy) return;
     setBusy(true); setError('');
-    try { await onApply(); } catch (requestError) { setError(staffErrorMessage(requestError)); }
+    try { await onSubmit({ statement, guidelinesAccepted: accepted }); }
+    catch (requestError) { setError(staffErrorMessage(requestError)); }
     finally { setBusy(false); }
   }
+
+  return (
+    <form className="wc-apply-form" onSubmit={submit} noValidate>
+      <div className="wc-auth-field">
+        <label htmlFor="moderator-statement">Why do you want to moderate, and what cooking or recipe experience do you have?</label>
+        <textarea
+          id="moderator-statement"
+          className="wc-apply-form__textarea"
+          rows={7}
+          maxLength={MODERATOR_STATEMENT_MAX_CHARS}
+          value={statement}
+          onChange={(event) => setStatement(event.target.value.replace(/[<>]/g, ''))}
+          aria-invalid={showErrors && problems.statement.length > 0}
+          aria-describedby="moderator-statement-help"
+          disabled={busy}
+        />
+        <div id="moderator-statement-help" className="wc-apply-form__help">
+          <span>Plain text, up to {MODERATOR_STATEMENT_MAX_PARAGRAPHS} paragraphs. No links.</span>
+          <span>{length}/{MODERATOR_STATEMENT_MAX_CHARS}</span>
+        </div>
+        {showErrors && problems.statement.map((message) => (
+          <div key={message} className="wc-auth-field-error" role="alert">{message}</div>
+        ))}
+      </div>
+
+      <fieldset className="wc-apply-form__guidelines">
+        <legend>Moderator guidelines</legend>
+        <ul>{MODERATOR_GUIDELINES.map((item) => <li key={item}>{item}</li>)}</ul>
+        <label className="wc-apply-form__check">
+          <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} disabled={busy} />
+          <span>I have read and agree to the moderator guidelines.</span>
+        </label>
+        {showErrors && problems.guidelines.map((message) => (
+          <div key={message} className="wc-auth-field-error" role="alert">{message}</div>
+        ))}
+      </fieldset>
+
+      <ActionError message={error} />
+      <button type="submit" className="wc-btn-primary wc-auth-submit" disabled={busy}>{busy ? 'Submitting…' : submitLabel}</button>
+    </form>
+  );
+}
+
+export function ConsumerScreen({ user, notice, onApply, onSignOut }) {
   return (
     <SupportingAuthFrame icon={<ShieldAlert size={20} />} eyebrow="Account active" title="Staff access not enabled" subtitle={<>You&rsquo;re signed in as <strong>{user?.email}</strong>. This valid account does not currently have Staff Portal access.</>}>
       {notice && <div className="wc-support-auth__notice" role="status">{notice}</div>}
-      <p className="wc-support-auth__prompt">Want to help manage WeCooked recipes? You can submit a Moderator application for review.</p>
-      <ActionError message={error} />
-      <button type="button" className="wc-btn-primary wc-auth-submit" onClick={apply} disabled={busy}>{busy ? 'Submitting…' : notice ? 'Retry Application' : 'Apply as Moderator'}</button>
+      <p className="wc-support-auth__prompt">Want to help manage WeCooked recipes? Tell us a little about yourself and an admin will review your Moderator application.</p>
+      <ModeratorApplicationForm onSubmit={onApply} submitLabel="Apply as Moderator" />
       <div className="wc-auth-switch"><button type="button" onClick={onSignOut}>Sign Out</button></div>
     </SupportingAuthFrame>
   );
@@ -541,18 +607,10 @@ export function PendingState({ onRefresh, onSignOut }) {
 }
 
 export function RejectedState({ reason, onApplyAgain, onSignOut }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  async function applyAgain() {
-    setBusy(true); setError('');
-    try { await onApplyAgain(); } catch (requestError) { setError(staffErrorMessage(requestError)); }
-    finally { setBusy(false); }
-  }
   return (
     <SupportingAuthFrame icon={<XCircle size={20} />} eyebrow="Application status" title="Application not approved" subtitle="Your account remains active. You can review the decision and submit a new Moderator application.">
       {reason && <div className="wc-support-auth__reason"><strong>Reason</strong><span>{reason}</span></div>}
-      <ActionError message={error} />
-      <button type="button" className="wc-btn-primary wc-auth-submit" onClick={applyAgain} disabled={busy}>{busy ? 'Submitting…' : 'Apply Again'}</button>
+      <ModeratorApplicationForm onSubmit={onApplyAgain} submitLabel="Apply Again" />
       <div className="wc-auth-switch"><button type="button" onClick={onSignOut}>Sign Out</button></div>
     </SupportingAuthFrame>
   );

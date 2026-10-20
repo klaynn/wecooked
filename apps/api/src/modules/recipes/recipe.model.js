@@ -13,7 +13,10 @@ const MAX_TITLE_LENGTH = 150;
 const MAX_DESCRIPTION_LENGTH = 2000;
 const MAX_PREP_TIME_MINUTES = 1440;
 const MAX_COOK_TIME_MINUTES = 1440;
+// MAX_SERVINGS stays the legacy read ceiling (public listing filter) so older
+// recipes stay visible; new and edited recipes are limited to the authored max.
 const MAX_SERVINGS = 100;
+const MAX_AUTHORED_SERVINGS = 30;
 const MAX_INGREDIENTS = 50;
 const MAX_INSTRUCTIONS = 50;
 const MAX_INSTRUCTION_LENGTH = 1000;
@@ -28,7 +31,7 @@ function validServingTimePolicy(value) {
   if (typeof value !== 'object' || Array.isArray(value) || value.schemaVersion !== 1) return false;
   const batch = value.mode === 'reviewed_batch';
   const keys = batch ? ['schemaVersion', 'mode', 'servingsPerBatch', 'minutesPerBatch'] : ['schemaVersion', 'mode'];
-  return ['heuristic', 'authored_only', 'reviewed_batch'].includes(value.mode)
+  return ['heuristic', 'authored_only', 'prep_only', 'reviewed_batch'].includes(value.mode)
     && Object.keys(value).length === keys.length && Object.keys(value).every((key) => keys.includes(key))
     && (!batch || (Number.isInteger(value.servingsPerBatch) && value.servingsPerBatch >= 1 && value.servingsPerBatch <= 100
       && Number.isInteger(value.minutesPerBatch) && value.minutesPerBatch >= 1 && value.minutesPerBatch <= 1440));
@@ -93,7 +96,7 @@ const spiceAlternativeSchema = new mongoose.Schema({
 
 const stepTimerSchema = new mongoose.Schema({
   stepOrder: { type: Number, required: true, min: 1, max: MAX_INSTRUCTIONS, validate: Number.isInteger },
-  servings: { type: Number, required: true, min: 1, max: MAX_SERVINGS, validate: Number.isInteger },
+  servings: { type: Number, required: true, min: 1, max: MAX_AUTHORED_SERVINGS, validate: Number.isInteger },
   spiceLevel: { type: String, enum: SPICE_LEVELS, default: null },
   durationSeconds: { type: Number, required: true, min: 1, max: 10800, validate: Number.isInteger },
 }, { _id: false, strict: 'throw' });
@@ -230,7 +233,7 @@ const recipeSchema = new mongoose.Schema(
     servings: {
       type: Number,
       min: 1,
-      max: MAX_SERVINGS,
+      max: MAX_AUTHORED_SERVINGS,
       validate: {
         validator: Number.isInteger,
         message: 'servings must be an integer.',
@@ -337,6 +340,20 @@ const recipeSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    // Admin review of a probation moderator's recipe. The recipe stays a `draft` while
+    // `status` is 'pending' or 'rejected', so no consumer query can ever surface it.
+    // Absent for every recipe that was never submitted for review.
+    review: {
+      type: new mongoose.Schema({
+        status: { type: String, enum: ['pending', 'rejected', 'approved'], required: true },
+        submittedAt: { type: Date },
+        submittedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        reviewedAt: { type: Date },
+        reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        rejectionReason: { type: String, trim: true, maxlength: 500 },
+      }, { _id: false }),
+      default: undefined,
+    },
     publishedAt: {
       type: Date,
       default: null,
@@ -403,6 +420,7 @@ module.exports.MAX_DESCRIPTION_LENGTH = MAX_DESCRIPTION_LENGTH;
 module.exports.MAX_PREP_TIME_MINUTES = MAX_PREP_TIME_MINUTES;
 module.exports.MAX_COOK_TIME_MINUTES = MAX_COOK_TIME_MINUTES;
 module.exports.MAX_SERVINGS = MAX_SERVINGS;
+module.exports.MAX_AUTHORED_SERVINGS = MAX_AUTHORED_SERVINGS;
 module.exports.MAX_INGREDIENTS = MAX_INGREDIENTS;
 module.exports.MAX_INSTRUCTIONS = MAX_INSTRUCTIONS;
 module.exports.MAX_INSTRUCTION_LENGTH = MAX_INSTRUCTION_LENGTH;

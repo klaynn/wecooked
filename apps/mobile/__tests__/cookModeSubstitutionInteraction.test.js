@@ -98,12 +98,11 @@ it('withholds default time after a session substitution and refetches on revert 
   getRecipeTimeEstimate.mockResolvedValue({ source: 'heuristic_v1', isEstimated: true, totalTimeMinutes: 45,
     prepTimeMinutes: 15, cookTimeMinutes: 30, capacityCaveat: 'Default recipe only.' });
   const view = renderCook({ recipe: { ...recipe(), prepTimeMinutes: 10, cookTimeMinutes: 30 } });
-  await act(async () => {}); expect(view.getByText('ESTIMATED: 45 min for 3 servings')).toBeTruthy();
-  await apply(view); expect(view.queryByText(/ESTIMATED:/)).toBeNull();
-  expect(view.getByText('Time for the modified ingredients is unavailable. Base time describes the default recipe.')).toBeTruthy();
+  await act(async () => {}); expect(view.getByText('45 min')).toBeTruthy();
+  await apply(view); expect(view.queryByText('45 min')).toBeNull(); expect(view.getByText('40 min')).toBeTruthy();
   expect(view.getAllByRole('checkbox').every((row) => !row.props.accessibilityState.checked)).toBe(true);
   await act(async () => fireEvent.press(view.getByLabelText('Revert to original, ingredient 1')));
-  expect(view.getByText('ESTIMATED: 45 min for 3 servings')).toBeTruthy(); expect(getRecipeTimeEstimate).toHaveBeenCalledTimes(2);
+  expect(view.getByText('45 min')).toBeTruthy(); expect(getRecipeTimeEstimate).toHaveBeenCalledTimes(2);
 });
 
 it('uses the real service query and requires explicit amount confirmation without copying quantities or ratios', async () => {
@@ -282,10 +281,13 @@ it('does not offer session selection without a usable recipe revision', () => {
 
 it('preserves timer pause, circular view, elapsed completion and guarded exit while selecting substitutes', async () => {
   const view = renderCook();
+  fireEvent.press(view.getAllByText('Start cooking')[0]);
   fireEvent.changeText(view.getByLabelText('Seconds'), '10'); fireEvent.press(view.getByLabelText('Start timer'));
+  fireEvent.press(view.getByText('Back')); // back to Gather; the step timer keeps running
   await apply(view); expect(mockRemoval.enabled).toBe(true);
-  act(() => jest.advanceTimersByTime(2000)); fireEvent.press(view.getByLabelText('Pause timer'));
-  fireEvent.press(view.getByText('Start cooking')); fireEvent.press(view.getByLabelText('Expand cook timer'));
+  act(() => jest.advanceTimersByTime(2000));
+  fireEvent.press(view.getByText('Start cooking')); fireEvent.press(view.getByLabelText('Pause timer'));
+  fireEvent.press(view.getByLabelText('Expand cook timer'));
   expect(view.getByText('PAUSED')).toBeOnTheScreen(); fireEvent.press(view.getByLabelText('Resume timer'));
   act(() => mockRemoval.callback({ data: { action: { type: 'GO_BACK' } } }));
   expect(Alert.alert.mock.calls.at(-1)[0]).toBe('Discard timer?');

@@ -405,10 +405,12 @@ test('recovery code with internal whitespace is normalized before submission', a
     body: expect.objectContaining({ factor: 'recovery', code: 'ABCD1234EF56' }) });
 });
 
-test('registration that returns a 202 challenge stays unauthenticated and requires MFA', async () => {
-  await provider(); api.post.mockResolvedValueOnce(pending());
-  await act(async () => { await currentAuth.signUp({ name: 'Synthetic', ...credentials }); });
-  expect(currentAuth.status).toBe('mfa_required'); expect(currentAuth.isLoggedIn).toBe(false); expect(currentAuth.user).toBeNull();
+test('registration issues no session: it stays unauthenticated and stores no tokens until the email is verified', async () => {
+  await provider(); api.post.mockResolvedValueOnce({ user: { id: 'u1' }, verificationRequired: true });
+  let result;
+  await act(async () => { result = await currentAuth.signUp({ name: 'Synthetic', ...credentials }); });
+  expect(result).toEqual({ verificationRequired: true, email: credentials.email });
+  expect(currentAuth.status).toBe('unauthenticated'); expect(currentAuth.isLoggedIn).toBe(false); expect(currentAuth.user).toBeNull();
   expect(store.setRefreshToken).not.toHaveBeenCalled(); expect(store.setAccessToken).not.toHaveBeenCalled();
 });
 

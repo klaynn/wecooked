@@ -112,10 +112,10 @@ it('requires acknowledgement before password signUp and sends the unchanged payl
   expect(mockSignUp).toHaveBeenCalledWith({
     name: 'Ada Cook', email: 'ada@example.com', password: 'Generated1!',
   });
-  fireEvent.press(view.getByLabelText('I acknowledge the Terms & Conditions and Privacy Policy'));
-  fireEvent.press(view.UNSAFE_getByType('Button'));
-  expect(mockSignUp).toHaveBeenCalledTimes(1);
-  expect(view.getByText('Acknowledge the Terms & Conditions and Privacy Policy to create an account.')).toBeOnTheScreen();
+  // Registration issues no session: the screen swaps to the verification prompt.
+  expect(view.getByText('Check your inbox')).toBeOnTheScreen();
+  expect(view.UNSAFE_getAllByType('Button').map((button) => button.props.title))
+    .toEqual(['Go to log in', 'Resend verification email']);
 });
 
 it('renders the agreement as one wrapping sentence with inline policy links', () => {

@@ -258,6 +258,28 @@ export function publishRecipe(id, body) {
   return api.post(`/recipes/${encodeURIComponent(id)}/publish`, { body }).then((data) => data.recipe);
 }
 
+/** A probation moderator's replacement for publish: the recipe stays a draft awaiting an admin. */
+export function submitRecipeForReview(id, body) {
+  return api.post(`/recipes/${encodeURIComponent(id)}/submit-review`, { body }).then((data) => data.recipe);
+}
+
+/** Admin review queue: pending probation recipes, oldest submission first. */
+export function listRecipeReviewQueue({ page = 1, limit = 20 } = {}) {
+  return api.get('/recipes/review-queue', { query: { page, limit } })
+    .then((data) => ({ recipes: data.recipes || [], pagination: data.pagination || null }));
+}
+
+export function approveRecipeReview(id, expectedUpdatedAt) {
+  return api.post(`/recipes/review-queue/${encodeURIComponent(id)}/approve`, { body: { expectedUpdatedAt } })
+    .then((data) => data.recipe);
+}
+
+export function rejectRecipeReview(id, expectedUpdatedAt, reason) {
+  return api.post(`/recipes/review-queue/${encodeURIComponent(id)}/reject`, {
+    body: { expectedUpdatedAt, reason: reason.trim() },
+  }).then((data) => data.recipe);
+}
+
 export function archiveRecipe(id, expectedUpdatedAt) {
   const body = expectedUpdatedAt ? { expectedUpdatedAt } : {};
   return api.post(`/recipes/${encodeURIComponent(id)}/archive`, { body }).then((data) => data.recipe);

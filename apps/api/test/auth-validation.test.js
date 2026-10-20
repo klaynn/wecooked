@@ -26,7 +26,7 @@ const {
 const VALID_NEW_PASSWORD = 'WeCooked2026!';
 const TOKEN = 'A'.repeat(43);
 
-function register(password, email = 'ada@example.com') {
+function register(password, email = 'ada@gmail.com') {
   return registerSchema.safeParse({ body: { name: 'Ada', email, password } });
 }
 
@@ -40,17 +40,17 @@ function emailWithLength(length) {
 
 test('registerSchema accepts a well-formed registration payload', () => {
   const result = registerSchema.safeParse({
-    body: { name: 'Ada Lovelace', email: '  Ada@Example.com ', password: VALID_NEW_PASSWORD },
+    body: { name: 'Ada Lovelace', email: '  Ada@Gmail.com ', password: VALID_NEW_PASSWORD },
   });
 
   assert.equal(result.success, true);
-  assert.equal(result.data.body.email, 'ada@example.com');
+  assert.equal(result.data.body.email, 'ada@gmail.com');
 });
 
 test('registerSchema rejects caller-supplied moderator and admin roles', () => {
   for (const role of ['moderator', 'admin']) {
     const result = registerSchema.safeParse({
-      body: { name: 'Ada', email: 'ada@example.com', password: VALID_NEW_PASSWORD, role },
+      body: { name: 'Ada', email: 'ada@gmail.com', password: VALID_NEW_PASSWORD, role },
     });
     assert.equal(result.success, false);
   }
@@ -66,7 +66,7 @@ test('registerSchema rejects caller-supplied auth internals including legacy aut
     const result = registerSchema.safeParse({
       body: {
         name: 'Ada',
-        email: 'ada@example.com',
+        email: 'ada@gmail.com',
         password: VALID_NEW_PASSWORD,
         ...extra,
       },
@@ -149,36 +149,36 @@ test('new-password policy never silently trims a password', () => {
 });
 
 test('loginSchema normalizes email and requires a non-empty password', () => {
-  const valid = loginSchema.safeParse({ body: { email: 'Ada@Example.com', password: 'x' } });
+  const valid = loginSchema.safeParse({ body: { email: 'Ada@Gmail.com', password: 'x' } });
   assert.equal(valid.success, true);
-  assert.equal(valid.data.body.email, 'ada@example.com');
+  assert.equal(valid.data.body.email, 'ada@gmail.com');
 
-  const invalid = loginSchema.safeParse({ body: { email: 'ada@example.com', password: '' } });
+  const invalid = loginSchema.safeParse({ body: { email: 'ada@gmail.com', password: '' } });
   assert.equal(invalid.success, false);
 });
 
 test('loginSchema rejects a password whose UTF-8 byte length exceeds 72 bytes', () => {
   const result = loginSchema.safeParse({
-    body: { email: 'ada@example.com', password: 'a'.repeat(73) },
+    body: { email: 'ada@gmail.com', password: 'a'.repeat(73) },
   });
   assert.equal(result.success, false);
 });
 
 test('loginSchema accepts a password exactly at the 72-byte boundary', () => {
   const result = loginSchema.safeParse({
-    body: { email: 'ada@example.com', password: 'a'.repeat(72) },
+    body: { email: 'ada@gmail.com', password: 'a'.repeat(72) },
   });
   assert.equal(result.success, true);
 });
 
 test('loginSchema does not enforce the 8-character minimum (existing accounts may predate it)', () => {
-  const result = loginSchema.safeParse({ body: { email: 'ada@example.com', password: 'short' } });
+  const result = loginSchema.safeParse({ body: { email: 'ada@gmail.com', password: 'short' } });
   assert.equal(result.success, true);
 });
 
 test('loginSchema remains legacy-compatible and does not require new-password composition', () => {
   for (const password of ['lowercase', 'UPPERCASE', 'Password', '12345678', 'has spaces']) {
-    const result = loginSchema.safeParse({ body: { email: 'ada@example.com', password } });
+    const result = loginSchema.safeParse({ body: { email: 'ada@gmail.com', password } });
     assert.equal(result.success, true, `expected ${JSON.stringify(password)} to pass`);
     assert.equal(result.data.body.password, password);
   }
@@ -228,7 +228,7 @@ test('changePasswordSchema rejects an extra email field', () => {
   const result = changePassword({
     currentPassword: 'old-password',
     newPassword: VALID_NEW_PASSWORD,
-    email: 'admin@example.com',
+    email: 'admin@gmail.com',
   });
   assert.equal(result.success, false);
 });
@@ -306,27 +306,27 @@ test('changePasswordSchema preserves a padded current password but rejects a pad
 });
 
 test('forgotPasswordSchema normalizes email and rejects malformed/extra fields', () => {
-  const valid = forgotPasswordSchema.safeParse({ body: { email: '  Ada@Example.com ' } });
+  const valid = forgotPasswordSchema.safeParse({ body: { email: '  Ada@Gmail.com ' } });
   assert.equal(valid.success, true);
-  assert.equal(valid.data.body.email, 'ada@example.com');
+  assert.equal(valid.data.body.email, 'ada@gmail.com');
   assert.equal(forgotPasswordSchema.safeParse({ body: { email: 'not-email' } }).success, false);
   assert.equal(forgotPasswordSchema.safeParse({ body: {} }).success, false);
   assert.equal(
-    forgotPasswordSchema.safeParse({ body: { email: 'ada@example.com', client: 'admin' } }).success,
+    forgotPasswordSchema.safeParse({ body: { email: 'ada@gmail.com', client: 'admin' } }).success,
     false
   );
 });
 
 test('email policy accepts common suffixes, rejects internal whitespace, and enforces 254 characters', () => {
   for (const email of [
-    'user@example.com',
+    'user@gmail.com',
     'student@school.edu',
     'chef@company.org',
-    'user@example.com.ph',
+    'user@gmail.com.ph',
   ]) {
     assert.equal(register(VALID_NEW_PASSWORD, email).success, true, `expected ${email} to pass`);
   }
-  assert.equal(register(VALID_NEW_PASSWORD, 'user @example.com').success, false);
+  assert.equal(register(VALID_NEW_PASSWORD, 'user @gmail.com').success, false);
 
   const maxEmail = emailWithLength(EMAIL_MAX_CHARS);
   assert.equal(register(VALID_NEW_PASSWORD, maxEmail).success, true);
@@ -366,12 +366,12 @@ test('verifyEmailSchema enforces the token shape and a strict body', () => {
 });
 
 test('resendVerificationSchema normalizes email and enforces a strict body', () => {
-  const valid = resendVerificationSchema.safeParse({ body: { email: '  Ada@Example.com ' } });
+  const valid = resendVerificationSchema.safeParse({ body: { email: '  Ada@Gmail.com ' } });
   assert.equal(valid.success, true);
-  assert.equal(valid.data.body.email, 'ada@example.com');
+  assert.equal(valid.data.body.email, 'ada@gmail.com');
   assert.equal(resendVerificationSchema.safeParse({ body: { email: 'not-an-email' } }).success, false);
   assert.equal(
-    resendVerificationSchema.safeParse({ body: { email: 'ada@example.com', client: 'admin' } })
+    resendVerificationSchema.safeParse({ body: { email: 'ada@gmail.com', client: 'admin' } })
       .success,
     false
   );
@@ -426,11 +426,11 @@ test('googleSocialSchema rejects every caller-controlled identity and policy fie
 
 test('ACCOUNT2 auth bodies are exact and normalize new email', () => {
   const request = emailChangeSchema.safeParse({
-    body: { newEmail: ' NEW@Example.com ', currentPassword: 'legacy' },
+    body: { newEmail: ' NEW@Gmail.com ', currentPassword: 'legacy' },
   });
   assert.equal(request.success, true);
-  assert.equal(request.data.body.newEmail, 'new@example.com');
-  assert.equal(emailChangeSchema.safeParse({ body: { newEmail: 'new@example.com', currentPassword: 'legacy', userId: 'x' } }).success, false);
+  assert.equal(request.data.body.newEmail, 'new@gmail.com');
+  assert.equal(emailChangeSchema.safeParse({ body: { newEmail: 'new@gmail.com', currentPassword: 'legacy', userId: 'x' } }).success, false);
   assert.equal(emailChangeCancelSchema.safeParse({ body: {} }).success, true);
   assert.equal(emailChangeCancelSchema.safeParse({ body: { userId: 'x' } }).success, false);
   assert.equal(emailChangeVerifySchema.safeParse({ body: { token: TOKEN } }).success, true);
@@ -439,4 +439,51 @@ test('ACCOUNT2 auth bodies are exact and normalize new email', () => {
   assert.equal(emailChangeVerifySchema.safeParse({ body: { token: TOKEN, userId: 'x' } }).success, false);
   assert.equal(deactivateSchema.safeParse({ body: { confirmation: 'DEACTIVATE' } }).success, true);
   assert.equal(deactivateSchema.safeParse({ body: { confirmation: 'deactivate' } }).success, false);
+  assert.equal(
+    deactivateSchema.safeParse({ body: { confirmation: 'DEACTIVATE', currentPassword: 'pw' } }).success,
+    true
+  );
+  assert.equal(
+    deactivateSchema.safeParse({ body: { confirmation: 'DEACTIVATE', currentPassword: 'a'.repeat(73) } }).success,
+    false
+  );
+  assert.equal(
+    deactivateSchema.safeParse({ body: { confirmation: 'DEACTIVATE', role: 'admin' } }).success,
+    false
+  );
+});
+
+test('registration and email change reject placeholder, reserved, disposable and malformed domains', () => {
+  const rejected = [
+    'ada@example.com',
+    'ada@example.org',
+    'ada@test.com',
+    'ada@domain.com',
+    'ada@localhost',
+    'ada@mail.test',
+    'ada@mailinator.com',
+    'ada@sub.mailinator.com',
+    'ada@yopmail.com',
+    'ada@nodot',
+  ];
+  for (const email of rejected) {
+    assert.equal(register(VALID_NEW_PASSWORD, email).success, false, `${email} should be rejected on register`);
+    assert.equal(
+      emailChangeSchema.safeParse({ body: { newEmail: email, currentPassword: 'legacy' } }).success,
+      false,
+      `${email} should be rejected on email change`
+    );
+  }
+});
+
+test('registration accepts real providers including email.com', () => {
+  for (const email of ['ada@email.com', 'ada@gmail.com', 'ada@outlook.com', 'ada@school.edu.ph']) {
+    assert.equal(register(VALID_NEW_PASSWORD, email).success, true, `${email} should be accepted`);
+  }
+});
+
+test('login, forgot and resend keep the plain format check so existing accounts are never locked out', () => {
+  assert.equal(loginSchema.safeParse({ body: { email: 'old@example.com', password: 'x' } }).success, true);
+  assert.equal(forgotPasswordSchema.safeParse({ body: { email: 'old@mailinator.com' } }).success, true);
+  assert.equal(resendVerificationSchema.safeParse({ body: { email: 'old@example.com' } }).success, true);
 });

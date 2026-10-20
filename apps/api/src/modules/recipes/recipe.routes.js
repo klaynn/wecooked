@@ -3,6 +3,7 @@ const recipeController = require('./recipe.controller');
 const { validate } = require('../../middleware/validate.middleware');
 const { authenticate } = require('../../middleware/authenticate.middleware');
 const { requireCapability } = require('../../middleware/require-capability.middleware');
+const { probationGuard, blockWhileReviewPending } = require('../../middleware/probation.middleware');
 const {
   requireCatalogReadAllForNonActive,
   requireCatalogWriteForDraftList,
@@ -23,6 +24,9 @@ const {
   updateRecipeSchema,
   publishRecipeSchema,
   publishReadinessSchema,
+  reviewQueueSchema,
+  reviewApproveSchema,
+  reviewRejectSchema,
   lifecycleRecipeSchema,
   importRecipeUrlSchema,
   servingTimeEstimateSchema,
@@ -39,13 +43,16 @@ for (const [method, suffix, action] of [
   ['patch', '/:draftId', 'update'], ['post', '/:draftId/approve', 'approve'], ['post', '/:draftId/publish', 'publish'],
 ]) {
   router[method](`/:recipeId/spice-drafts${suffix}`, authenticate, requireCapability(CAPABILITIES.CATALOG_WRITE),
-    validate(spiceDraftSchemas[action]), recipeController.spiceDraftAction(action));
+    ...(method === 'get' ? [] : [probationGuard('own-draft')]),
+    validate(spiceDraftSchemas[action]),
+    ...(method === 'get' ? [] : [blockWhileReviewPending]),
+    recipeController.spiceDraftAction(action));
 }
 
 router.post('/:recipeId/spice-automation/preview', authenticate, requireCapability(CAPABILITIES.CATALOG_WRITE),
   validate(spicePreviewSchema), recipeController.previewSpiceSuggestions);
 router.patch('/:recipeId/spice-automation', authenticate, requireCapability(CAPABILITIES.CATALOG_WRITE),
-  validate(spiceAutomationSchema), recipeController.updateRecipeSpiceAutomation);
+  probationGuard('own-draft'), validate(spiceAutomationSchema), blockWhileReviewPending, recipeController.updateRecipeSpiceAutomation);
 
 router.post('/time-estimate/preview', authenticate, requireCapability(CAPABILITIES.CATALOG_WRITE),
   validate(servingTimePreviewSchema), recipeController.previewServingTimeEstimate);
@@ -109,6 +116,17 @@ router.post(
   validate(publishReadinessSchema),
   recipeController.getRecipePublishReadiness
 );
+// Admin review of probation moderators' recipes (catalog.review: approve/reject only).
+router.get('/review-queue', authenticate, requireCapability(CAPABILITIES.CATALOG_REVIEW),
+  validate(reviewQueueSchema), recipeController.listReviewQueue);
+router.post('/review-queue/:recipeId/approve', authenticate, requireCapability(CAPABILITIES.CATALOG_REVIEW),
+  validate(reviewApproveSchema), recipeController.approveReview);
+router.post('/review-queue/:recipeId/reject', authenticate, requireCapability(CAPABILITIES.CATALOG_REVIEW),
+  validate(reviewRejectSchema), recipeController.rejectReview);
+// A probation moderator's replacement for publish.
+router.post('/:recipeId/submit-review', authenticate, requireCapability(CAPABILITIES.CATALOG_WRITE),
+  validate(publishRecipeSchema), recipeController.submitForReview);
+
 router.get('/:recipeId', authenticate, validate(recipeParamsSchema), recipeController.getRecipe);
 
 router.post(
@@ -122,6 +140,8 @@ router.post(
   '/',
   authenticate,
   requireCapability(CAPABILITIES.CATALOG_WRITE),
+  // POST / creates a recipe already published, which review would be bypassed by.
+  probationGuard('forbid'),
   validate(createRecipeSchema),
   recipeController.createRecipe
 );
@@ -136,6 +156,7 @@ router.post(
   '/:recipeId/archive',
   authenticate,
   requireCapability(CAPABILITIES.CATALOG_WRITE),
+  probationGuard('own'),
   validate(lifecycleRecipeSchema),
   recipeController.archiveRecipe
 );
@@ -143,6 +164,7 @@ router.post(
   '/:recipeId/restore',
   authenticate,
   requireCapability(CAPABILITIES.CATALOG_WRITE),
+  probationGuard('own'),
   validate(lifecycleRecipeSchema),
   recipeController.restoreRecipe
 );
@@ -150,13 +172,16 @@ router.patch(
   '/:recipeId',
   authenticate,
   requireCapability(CAPABILITIES.CATALOG_WRITE),
+  probationGuard('own-draft'),
   validate(updateRecipeSchema),
+  blockWhileReviewPending,
   recipeController.updateRecipe
 );
 router.delete(
   '/:recipeId',
   authenticate,
   requireCapability(CAPABILITIES.CATALOG_WRITE),
+  probationGuard('own'),
   validate(recipeParamsSchema),
   recipeController.archiveRecipe
 );

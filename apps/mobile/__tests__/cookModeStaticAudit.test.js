@@ -208,7 +208,7 @@ describe('CookMode Finish is real, M5C Cook History backend', () => {
     )).toBe(false);
     expect(code).toMatch(/clearInterval\(intervalRef\.current\)/);
     expect(code).toMatch(/AccessibilityInfo\.announceForAccessibility/);
-    const completeTimer = code.match(/const completeTimer = useCallback\(\(\) => \{([\s\S]*?)\n  \}, \[commitTimer\]\);/);
+    const completeTimer = code.match(/const completeTimer = useCallback\(\(key\) => \{([\s\S]*?)\n  \}, \[commitTimer\]\);/);
     expect(completeTimer).toBeTruthy();
     expect(completeTimer[1]).not.toMatch(/goNext|finishCooking|recordCompletion|navigation/);
   });

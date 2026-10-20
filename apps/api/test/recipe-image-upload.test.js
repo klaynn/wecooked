@@ -14,6 +14,11 @@ const sessionRepository = require('../src/modules/sessions/session.repository');
 const imageProvider = require('../src/modules/uploads/cloudinary-image.provider');
 const recipeImageService = require('../src/modules/uploads/recipe-image.service');
 const { signAccessToken } = require('../src/shared/security/access-token');
+const auditService = require('../src/modules/audit/audit.service');
+const {
+  recipeImageUploadRateLimiter,
+  RECIPE_IMAGE_UPLOAD_RATE_LIMIT,
+} = require('../src/middleware/rate-limiter');
 
 const app = createApp();
 const MODERATOR = {
@@ -36,6 +41,12 @@ const FILES = {
   },
   webp: { name: 'dish.webp', type: 'image/webp', buffer: Buffer.from('RIFF0000WEBPdata') },
 };
+
+// The upload budget is a real in-memory counter shared by every request in this
+// process, so each test starts from a clean slate.
+test.beforeEach(async () => {
+  await recipeImageUploadRateLimiter.resetKey(MODERATOR.id);
+});
 
 function mockAuth(t, identity) {
   t.mock.method(sessionRepository, 'findActiveById', async () => ({
@@ -225,4 +236,90 @@ test('unexpected provider format/result is rejected and its asset is best-effort
   assert.equal(response.status, 502);
   assert.equal(response.body.error.code, 'IMAGE_UPLOAD_FAILED');
   assert.equal(deleted, 'bad-output-asset');
+});
+
+test('a successful upload writes one audit row naming the uploader, asset and size', async (t) => {
+  mockAuth(t, MODERATOR);
+  mockSuccessfulProvider(t, { asset_id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90' });
+  const insert = t.mock.method(auditService, 'insertV2', async () => {});
+
+  const response = await moderatorUpload();
+
+  assert.equal(response.status, 201);
+  assert.equal(insert.mock.callCount(), 1);
+  const [event, options] = insert.mock.calls[0].arguments;
+  assert.deepEqual(event, {
+    eventType: 'catalog.recipe_image.uploaded',
+    actorKind: 'verified_user',
+    actorUserId: MODERATOR.id,
+    actorRole: 'moderator',
+    actorSessionId: MODERATOR.sessionId,
+    targetType: null,
+    targetId: null,
+    outcome: 'success',
+    reasonCode: null,
+    metadata: { assetId: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', sizeBytes: FILES.jpeg.buffer.length },
+  });
+  assert.equal(options.operation, 'catalog.recipe_image.uploaded');
+});
+
+test('a failed audit write never turns a stored upload into an error', async (t) => {
+  mockAuth(t, MODERATOR);
+  mockSuccessfulProvider(t);
+  t.mock.method(auditService, 'insertV2', async () => { throw new Error('audit store down'); });
+  const logged = [];
+  t.mock.method(console, 'error', (...args) => logged.push(args));
+
+  const response = await moderatorUpload();
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.data.image.assetId, 'opaque-asset-id');
+  assert.ok(logged.some((args) => String(args[0]).includes('upload audit failed')));
+});
+
+test('rejected uploads are not audited as uploads', async (t) => {
+  mockAuth(t, MODERATOR);
+  t.mock.method(imageProvider, 'isConfigured', () => true);
+  const insert = t.mock.method(auditService, 'insertV2', async () => {});
+  const response = await moderatorUpload({ name: 'x.gif', type: 'image/gif', buffer: Buffer.from('GIF89a') });
+  assert.equal(response.status, 400);
+  assert.equal(insert.mock.callCount(), 0);
+});
+
+test('the audit contract accepts a provider asset id and refuses malformed metadata', () => {
+  const base = {
+    eventType: 'catalog.recipe_image.uploaded', actorKind: 'verified_user',
+    actorUserId: MODERATOR.id, actorRole: 'moderator', actorSessionId: MODERATOR.sessionId,
+    targetType: null, targetId: null, outcome: 'success', reasonCode: null,
+    metadata: { assetId: 'abc123_-DEF', sizeBytes: 10 },
+  };
+  assert.doesNotThrow(() => auditService.buildV2(base));
+  for (const metadata of [
+    { assetId: '', sizeBytes: 10 },
+    { assetId: 'has space', sizeBytes: 10 },
+    { assetId: 'x'.repeat(65), sizeBytes: 10 },
+    { assetId: 'abc', sizeBytes: 0 },
+    { assetId: 'abc', sizeBytes: 1.5 },
+    { assetId: 'abc' },
+    { assetId: 'abc', sizeBytes: 10, extra: 1 },
+  ]) {
+    assert.throws(() => auditService.buildV2({ ...base, metadata }), TypeError, JSON.stringify(metadata));
+  }
+  // A different role may not claim the event.
+  assert.throws(() => auditService.buildV2({ ...base, actorRole: 'admin' }), TypeError);
+});
+
+test('image upload is rate limited per moderator with the standard 429', async (t) => {
+  assert.deepEqual(RECIPE_IMAGE_UPLOAD_RATE_LIMIT, { windowMs: 900000, limit: 20 });
+  mockAuth(t, MODERATOR);
+  mockSuccessfulProvider(t);
+  t.mock.method(auditService, 'insertV2', async () => {});
+
+  let last;
+  for (let attempt = 0; attempt < RECIPE_IMAGE_UPLOAD_RATE_LIMIT.limit + 1; attempt += 1) {
+    last = await moderatorUpload();
+    if (attempt < RECIPE_IMAGE_UPLOAD_RATE_LIMIT.limit) assert.equal(last.status, 201);
+  }
+  assert.equal(last.status, 429);
+  assert.equal(last.body.error.code, 'RATE_LIMIT_EXCEEDED');
 });
