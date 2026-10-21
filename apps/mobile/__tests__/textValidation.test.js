@@ -51,6 +51,10 @@ describe('getBioError', () => {
 });
 
 describe('getComposerHint', () => {
+  test('asks for a letter when the text is only digits or symbols, but allows emoji', () => {
+    expect(getComposerHint('--000', { max: 100, label: 'Post' })).toBe('Post needs at least one letter.');
+    expect(getComposerHint('😋', { max: 100, label: 'Post' })).toBeNull();
+  });
   const opts = { max: 10, label: 'Comment' };
   test('is silent for empty and ordinary drafts', () => {
     expect(getComposerHint('', opts)).toBeNull();

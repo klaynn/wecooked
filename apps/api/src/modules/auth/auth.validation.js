@@ -1,4 +1,5 @@
 const { z } = require('zod');
+const { shortTextRefinement } = require('../../shared/validation/short-text');
 const {
   PASSWORD_MAX_UTF8_BYTES,
   EMAIL_MAX_CHARS,
@@ -57,7 +58,8 @@ const registerSchema = z.object({
         .string()
         .trim()
         .min(1, 'Name is required.')
-        .max(100, 'Name must be 100 characters or fewer.'),
+        .max(100, 'Name must be 100 characters or fewer.')
+        .superRefine(shortTextRefinement),
       email: newEmailSchema,
       password: newPasswordSchema,
     })

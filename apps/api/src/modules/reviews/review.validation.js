@@ -1,6 +1,7 @@
 const { z } = require('zod');
 const { objectIdSchema } = require('../../shared/validation/object-id');
 const { COMMENT_MAX_LENGTH } = require('./review.model');
+const { optionalSocialTextRefinement } = require('../../shared/validation/free-text');
 
 const sortSchema = z.enum(['newest', 'oldest'], 'Invalid sort value.').default('newest');
 const pageSchema = z.coerce.number().int().min(1).default(1);
@@ -18,7 +19,8 @@ const ratingSchema = z
 const commentSchema = z
   .string()
   .trim()
-  .max(COMMENT_MAX_LENGTH, `Comment must be ${COMMENT_MAX_LENGTH} characters or fewer.`);
+  .max(COMMENT_MAX_LENGTH, `Comment must be ${COMMENT_MAX_LENGTH} characters or fewer.`)
+  .superRefine(optionalSocialTextRefinement);
 
 const recipeReviewParamsSchema = z.object({
   params: z.object({ recipeId: objectIdSchema }).strict(),

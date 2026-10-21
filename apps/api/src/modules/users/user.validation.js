@@ -1,5 +1,6 @@
 const { z } = require('zod');
 const { objectIdSchema } = require('../../shared/validation/object-id');
+const { shortTextRefinement } = require('../../shared/validation/short-text');
 const { ROLES, STATUSES, COOKING_LEVELS } = require('./user.model');
 
 // Explicit allow-list of list sort keys. Never a raw Mongo sort string — the
@@ -65,7 +66,8 @@ const selfNameSchema = z
   .string()
   .trim()
   .min(1, 'Name is required.')
-  .max(MAX_SELF_NAME_LENGTH, `Name must be ${MAX_SELF_NAME_LENGTH} characters or fewer.`);
+  .max(MAX_SELF_NAME_LENGTH, `Name must be ${MAX_SELF_NAME_LENGTH} characters or fewer.`)
+  .superRefine(shortTextRefinement);
 
 const preferenceEntrySchema = z
   .string()
@@ -74,7 +76,8 @@ const preferenceEntrySchema = z
   .max(
     MAX_PREFERENCE_ENTRY_LENGTH,
     `Each preference entry must be ${MAX_PREFERENCE_ENTRY_LENGTH} characters or fewer.`
-  );
+  )
+  .superRefine(shortTextRefinement);
 
 // No .default([]) — an omitted array leaves the stored value untouched. A
 // supplied array (including []) replaces that array wholesale. Comparison is

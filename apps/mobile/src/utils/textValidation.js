@@ -6,6 +6,8 @@
 const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const MARKUP_CHARS = /[<>]/;
 const HAS_LETTER = /\p{L}/u;
+// Posts, comments and reviews may be emoji-only, but not just digits or symbols.
+const HAS_CONTENT = /[\p{L}\p{Extended_Pictographic}]/u;
 
 export const NAME_MAX_LENGTH = 100;
 
@@ -49,6 +51,7 @@ export function getComposerHint(value, { max, label = 'Text' }) {
   if (raw.length === 0) return null;
   if (raw.trim().length === 0) return `${label} can’t be blank.`;
   if (CONTROL_CHARS.test(raw)) return `${label} contains characters that aren’t allowed.`;
+  if (!HAS_CONTENT.test(raw)) return `${label} needs at least one letter.`;
   if (raw.length >= max) return `Character limit reached (${max}).`;
   return null;
 }

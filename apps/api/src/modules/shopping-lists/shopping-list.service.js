@@ -5,6 +5,7 @@ const ShoppingList = require('./shopping-list.model');
 const { isPositiveFiniteNumber } = require('../../shared/constants/measurement-units');
 const { AppError } = require('../../shared/errors/app-error');
 const { normalizeCustomLabel } = require('./shopping-list.custom-label');
+const { exceedsQuantityLimit } = require('./shopping-list.quantity-limits');
 
 function ingredientNotFoundError() {
   return new AppError('Ingredient not found.', { statusCode: 404, code: 'INGREDIENT_NOT_FOUND' });
@@ -316,6 +317,10 @@ async function patchItem(userId, itemId, patch, v2 = false) {
         ? 'quantity must be omitted when unit is "toTaste".'
         : 'quantity is required and must be a finite number greater than zero unless unit is "toTaste".'
     );
+  }
+
+  if (patch.quantity !== undefined && exceedsQuantityLimit(patch.quantity, nextUnit)) {
+    throw invalidQuantityError('quantity is too large for that unit.');
   }
 
   // Only a unit change can move this item onto another item's

@@ -3,7 +3,7 @@ const { objectIdSchema } = require('../../shared/validation/object-id');
 const { CAPTION_MAX_LENGTH } = require('./community-post.model');
 const { COMMENT_MAX_LENGTH } = require('./community-comment.model');
 const { REPORT_REASONS, REPORT_NOTE_MAX_LENGTH } = require('./community-report.model');
-const { freeTextRefinement, optionalFreeTextRefinement } = require('../../shared/validation/free-text');
+const { optionalFreeTextRefinement, socialTextRefinement } = require('../../shared/validation/free-text');
 
 const pageSchema = z.coerce.number().int().min(1).default(1);
 const limitSchema = z.coerce.number().int().min(1).max(100).default(20);
@@ -13,7 +13,7 @@ const captionSchema = z
   .trim()
   .min(1, 'Caption is required.')
   .max(CAPTION_MAX_LENGTH, `Caption must be ${CAPTION_MAX_LENGTH} characters or fewer.`)
-  .superRefine(freeTextRefinement({ allowNewlines: true, quality: 'social' }));
+  .superRefine(socialTextRefinement);
 
 const listCommunityPostsSchema = z.object({
   query: z.object({ page: pageSchema, limit: limitSchema }).strict(),
@@ -49,7 +49,7 @@ const commentBodySchema = z
   .trim()
   .min(1, 'Comment is required.')
   .max(COMMENT_MAX_LENGTH, `Comment must be ${COMMENT_MAX_LENGTH} characters or fewer.`)
-  .superRefine(freeTextRefinement({ allowNewlines: true, quality: 'social' }));
+  .superRefine(socialTextRefinement);
 
 const listCommunityCommentsSchema = z.object({
   params: z.object({ postId: objectIdSchema }).strict(),

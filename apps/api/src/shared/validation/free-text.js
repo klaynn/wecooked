@@ -18,4 +18,18 @@ function optionalFreeTextRefinement(options) {
   };
 }
 
-module.exports = { freeTextRefinement, optionalFreeTextRefinement };
+// Posts, comments and reviews: the shared social rule, plus real content (a letter
+// or an emoji) so filler like "--000" is not a post. Newlines are allowed.
+const socialRule = freeTextRefinement({ allowNewlines: true, quality: 'social' });
+function socialTextRefinement(value, context) {
+  socialRule(value, context);
+  if (!/[\p{L}\p{Extended_Pictographic}]/u.test(value)) {
+    context.addIssue({ code: 'custom', message: 'Write something with at least one letter.' });
+  }
+}
+
+function optionalSocialTextRefinement(value, context) {
+  if (value) socialTextRefinement(value, context);
+}
+
+module.exports = { freeTextRefinement, optionalFreeTextRefinement, socialTextRefinement, optionalSocialTextRefinement };

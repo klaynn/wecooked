@@ -2,6 +2,7 @@ const { z } = require('zod');
 const { objectIdSchema } = require('../../shared/validation/object-id');
 const { UNITS } = require('../../shared/constants/measurement-units');
 const { normalizeCustomLabel } = require('./shopping-list.custom-label');
+const { exceedsQuantityLimit, quantityLimitFor } = require('./shopping-list.quantity-limits');
 
 const unitSchema = z.enum(UNITS, 'Invalid unit.');
 
@@ -39,7 +40,11 @@ const createItemSchema = z.object({
         message: 'quantity is required for measurable units and must be omitted (or null) when unit is "toTaste".',
         path: ['quantity'],
       }
-    ),
+    )
+    .refine((body) => !exceedsQuantityLimit(body.quantity, body.unit), {
+      message: 'quantity is too large for that unit.',
+      path: ['quantity'],
+    }),
 });
 
 // Deliberately excludes ingredientId — PATCH never allows ownership or
@@ -59,6 +64,10 @@ const patchItemSchema = z.object({
     .strict()
     .refine((body) => Object.keys(body).length > 0, {
       message: 'At least one field must be provided.',
+    })
+    .refine((body) => body.unit === undefined || !exceedsQuantityLimit(body.quantity, body.unit), {
+      message: 'quantity is too large for that unit.',
+      path: ['quantity'],
     }),
 });
 
@@ -93,6 +102,7 @@ const v2PatchItemSchema = z.object({
 });
 
 module.exports = {
+  quantityLimitFor,
   itemParamsSchema,
   recipeParamsSchema,
   createItemSchema,
