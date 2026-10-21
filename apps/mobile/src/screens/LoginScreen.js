@@ -19,6 +19,7 @@ import Button from '../components/Button';
 import StatusBanner from '../components/StatusBanner';
 import useGoogleSignIn from '../hooks/useGoogleSignIn';
 import { useAuth, AUTH_NOTICES } from '../context/AuthContext';
+import { useGuest } from '../context/GuestContext';
 import * as authService from '../api/authService';
 import {
   getAuthErrorMessage,
@@ -43,6 +44,7 @@ export default function LoginScreen({ navigation }) {
 
   const google = useGoogleSignIn();
   const { signIn, authNotice, consumeAuthNotice } = useAuth();
+  const { enterGuestBrowsing } = useGuest();
 
   // One-shot notice left by a terminal MFA outcome. Only the focused guest screen consumes it, once.
   useEffect(() => {
@@ -315,6 +317,20 @@ export default function LoginScreen({ navigation }) {
               <Text style={styles.signupLink}>Sign up</Text>
             </Pressable>
           </View>
+
+          <Pressable
+            onPress={enterGuestBrowsing}
+            disabled={busy}
+            hitSlop={8}
+            style={({ pressed }) => [styles.guestRow, (pressed || busy) && styles.dim]}
+            accessibilityRole="button"
+            accessibilityLabel="Continue as guest"
+            accessibilityHint="Browse recipes and ingredient swaps without an account"
+            accessibilityState={{ disabled: busy }}
+          >
+            <Text style={styles.signupLink}>Continue as guest</Text>
+            <Text style={styles.signupText}>Browse recipes without an account</Text>
+          </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
     </View>
@@ -398,6 +414,7 @@ function makeStyles(colors, isDark) {
       marginTop: spacing.md,
     },
 
+    guestRow: { alignItems: 'center', marginTop: spacing.lg, gap: 2 },
     signupRow: {
       flexDirection: 'row',
       justifyContent: 'center',

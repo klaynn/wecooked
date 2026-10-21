@@ -3,6 +3,7 @@ import { NavigationContainer, DefaultTheme, DarkTheme } from '@react-navigation/
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useTheme } from '../theme/ThemeContext';
 import { useAuth } from '../context/AuthContext';
+import { useGuest } from '../context/GuestContext';
 import { navigationRef } from './navigationRef';
 
 import LandingScreen from '../screens/LandingScreen';
@@ -11,6 +12,9 @@ import { MfaScreenLayout } from '../screens/MfaChallengeScreen';
 import RegisterScreen from '../screens/RegisterScreen';
 import ForgotPasswordScreen from '../screens/ForgotPasswordScreen';
 import MainTabs from './MainTabs';
+import GuestTabs from './GuestTabs';
+import GuestRecipeDetailScreen from '../screens/guest/GuestRecipeDetailScreen';
+import GuestSwapsScreen from '../screens/guest/GuestSwapsScreen';
 import DiscoverScreen from '../screens/DiscoverScreen';
 import TrendingScreen from '../screens/TrendingScreen';
 import SavedScreen from '../screens/SavedScreen';
@@ -66,6 +70,7 @@ const Stack = createNativeStackNavigator();
 export default function RootNavigator() {
   const { colors, isDark } = useTheme();
   const { isLoggedIn } = useAuth();
+  const { isGuestBrowsing } = useGuest();
 
   // Keeps the (mostly invisible) native-stack transition background in sync
   // with the active theme, so a screen transition never flashes white/black.
@@ -208,6 +213,19 @@ export default function RootNavigator() {
               component={VerifyEmailChangeScreen}
               navigationKey="verify-change-authed"
             />
+          </>
+        ) : isGuestBrowsing ? (
+          // --- guest browsing stack ---
+          // Signed out, read-only. Reached only from Landing / Login and only
+          // while isLoggedIn is false; every screen here reads the public
+          // catalog and none of them can write. ResetPassword / VerifyEmail are
+          // intentionally not registered here: their continue handler resets to
+          // 'Login', which belongs to the signed-out stack, so a link opened
+          // mid-browse is ignored (links opened from Landing work as before).
+          <>
+            <Stack.Screen name="GuestTabs" component={GuestTabs} />
+            <Stack.Screen name="GuestRecipeDetail" component={GuestRecipeDetailScreen} />
+            <Stack.Screen name="GuestSwapsFor" component={GuestSwapsScreen} />
           </>
         ) : (
           // --- unauthenticated stack ---

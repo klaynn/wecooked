@@ -22,6 +22,7 @@ const catalogInsightsRoutes = require('../modules/catalog-insights/catalog-insig
 const assistantRoutes = require('../modules/assistant/assistant.routes');
 const assistantHistoryRoutes = require('../modules/assistant/assistant-history.routes');
 const notificationRoutes = require('../modules/notifications/notification.routes');
+const publicCatalogRoutes = require('../modules/public-catalog/public-catalog.routes');
 
 const router = Router();
 
@@ -50,5 +51,7 @@ router.use('/catalog-insights', catalogInsightsRoutes);
 router.use('/assistant', assistantRoutes);
 router.use('/assistant/conversations', assistantHistoryRoutes);
 router.use('/notifications', notificationRoutes);
+// Unauthenticated, read-only guest overview. Keep every write route out of here.
+router.use('/public', publicCatalogRoutes);
 
 module.exports = router;

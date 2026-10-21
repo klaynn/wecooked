@@ -201,6 +201,10 @@ describe('RootNavigator — non-tab destinations stay registered & reachable', (
       'ResetPassword',
       'VerifyEmail',
       'VerifyEmailChange',
+      // Signed-out, read-only guest browsing (GUEST-BROWSE1).
+      'GuestTabs',
+      'GuestRecipeDetail',
+      'GuestSwapsFor',
       'Landing',
       'Login',
       'Register',
