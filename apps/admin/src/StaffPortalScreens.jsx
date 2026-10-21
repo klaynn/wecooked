@@ -13,6 +13,7 @@ import {
   hasStaffAuthErrors,
   loginPayload,
   MODERATOR_GUIDELINES,
+  PASSWORD_REQUIREMENTS,
   validateApplicationDetails,
   passwordRequirementState,
   registrationPayload,
@@ -99,7 +100,7 @@ export function SupportingAuthFrame({ icon, eyebrow, title, subtitle, children }
 
 const RING_TEXT = 'WECOOKED · STAFF · RECIPES · INGREDIENTS · SWAPS · MODERATION · ';
 
-function StaffSignInFrame({ children }) {
+function StaffSignInFrame({ children, variant = 'signin' }) {
   const today = new Date();
   const month = today.toLocaleString('en-US', { month: 'short' }).toUpperCase();
   return (
@@ -140,38 +141,29 @@ function StaffSignInFrame({ children }) {
         <figcaption className="wc-ticket-auth__tag"><small>Today’s plate</small><strong>Chicken Adobo</strong></figcaption>
       </figure>
 
-      <section className="wc-ticket-auth__access" aria-labelledby="staff-sign-in-title">
+      <section className="wc-ticket-auth__access" aria-labelledby={variant === 'apply' ? 'staff-apply-title' : variant === 'forgot' ? 'staff-forgot-title' : 'staff-sign-in-title'}>
         <div className="wc-ticket-auth__rail" aria-hidden="true"><span /></div>
         <div className="wc-ticket-auth__ticket">
-          <div className="wc-ticket-auth__meta"><span>Staff ticket</span><span>{month} {today.getDate()}</span></div>
-          <h2 id="staff-sign-in-title">Sign in</h2>
-          <p className="wc-ticket-auth__support">Use your WeCooked account to start your shift.</p>
+          <div className="wc-ticket-auth__meta"><span>{variant === 'apply' ? 'Moderator application' : variant === 'forgot' ? 'Account recovery' : 'Staff ticket'}</span><span>{month} {today.getDate()}</span></div>
+          {variant === 'forgot' ? (
+            <>
+              <h2 id="staff-forgot-title">Forgot your password?</h2>
+              <p className="wc-ticket-auth__support">Enter the email used for your WeCooked account. We’ll send reset instructions when the account is eligible.</p>
+            </>
+          ) : variant === 'apply' ? (
+            <>
+              <h2 id="staff-apply-title">Apply as Moderator</h2>
+              <p className="wc-ticket-auth__support">Applications are reviewed before Staff access is granted.</p>
+            </>
+          ) : (
+            <>
+              <h2 id="staff-sign-in-title">Sign in</h2>
+              <p className="wc-ticket-auth__support">Use your WeCooked account to start your shift.</p>
+            </>
+          )}
           {children}
         </div>
         <p className="wc-ticket-auth__note"><Lock size={13} aria-hidden="true" /> Staff only. Sign-ins are recorded in the audit log.</p>
-      </section>
-    </main>
-  );
-}
-
-function ModeratorApplicationFrame({ children }) {
-  return (
-    <main className="wc-moderator-apply">
-      <header className="wc-moderator-apply__brand" aria-label="WeCooked Staff Portal">
-        <span className="wc-staff-auth__brand-mark" aria-hidden="true"><Leaf size={18} strokeWidth={2.25} /></span>
-        <span className="wc-staff-auth__wordmark">WeCooked</span>
-        <span className="wc-staff-auth__designation">Staff Portal</span>
-      </header>
-
-      <section className="wc-moderator-apply__form-region" aria-labelledby="moderator-application-form-title">
-        <div className="wc-moderator-apply__form-surface">
-          <p className="wc-moderator-apply__form-kicker">Moderator application</p>
-          <h1 id="moderator-application-form-title">Apply as Moderator</h1>
-          <p className="wc-moderator-apply__form-support">
-            Applications are reviewed before Staff access is granted.
-          </p>
-          {children}
-        </div>
       </section>
     </main>
   );
@@ -196,6 +188,11 @@ export function StaffPortalAuthScreen({ onSignIn, onVerifyMfa, onRegisterAndAppl
   const [resetStatus, setResetStatus] = useState('');
   const [resetting, setResetting] = useState(false);
   const applying = mode === 'apply';
+  // The requirements checklist already reports every password rule, so the
+  // field only repeats errors that the checklist does not cover.
+  const passwordMessages = applying
+    ? staffPasswordFieldErrors(fieldErrors.password || []).filter((message) => !PASSWORD_REQUIREMENTS.some((rule) => rule.message === message))
+    : fieldErrors.password;
   const forgot = mode === 'forgot';
 
   function updateField(field, value, setter) {
@@ -360,144 +357,56 @@ export function StaffPortalAuthScreen({ onSignIn, onVerifyMfa, onRegisterAndAppl
 
   if (forgot) {
     return (
-      <SupportingAuthFrame
-        icon={<Mail size={20} />}
-        eyebrow="Account recovery"
-        title="Forgot your password?"
-        subtitle="Enter the email used for your WeCooked account. We’ll send reset instructions when the account is eligible."
-      >
-        <form onSubmit={forgotPassword} noValidate aria-busy={resetting}>
-          <div className="wc-auth-field">
-            <label htmlFor="staff-forgot-email">Email <span aria-hidden="true">*</span></label>
-            <div className="wc-auth-input-wrap">
-              <Mail size={15} />
-              <input
-                id="staff-forgot-email"
-                type="email"
-                value={email}
-                onChange={(changeEvent) => setEmail(changeEvent.target.value)}
-                autoComplete="username"
-                maxLength={EMAIL_MAX_CHARS}
-                required
-              />
-            </div>
-          </div>
-          {resetStatus && <div className="wc-support-auth__notice" role="status">{resetStatus}</div>}
-          <button type="submit" className="wc-btn-primary wc-auth-submit" disabled={resetting}>
-            {resetting ? 'Sending…' : 'Send Reset Instructions'} <ArrowRight size={15} />
-          </button>
-        </form>
-        <div className="wc-auth-switch">
-          <button type="button" onClick={() => switchMode('signin')}>Back to Sign In</button>
-        </div>
-      </SupportingAuthFrame>
-    );
-  }
-
-  const formContent = (
-    <>
-      {notice && <div className="wc-settings-success" role="status">{notice}</div>}
-      <form className={applying ? 'wc-apply-form' : undefined} onSubmit={submit} noValidate aria-busy={submitting}>
-        {applying && (
-          <div className="wc-auth-field wc-apply-form__name">
-            <label htmlFor="staff-apply-name">Name <span aria-hidden="true">*</span></label>
-            <div className="wc-auth-input-wrap">
-              <User size={15} />
-              <input
-                id="staff-apply-name"
-                value={name}
-                onChange={(e) => updateField('name', e.target.value, setName)}
-                autoComplete="name"
-                required
-                aria-invalid={Boolean(fieldErrors.name?.length)}
-                aria-describedby={fieldErrors.name?.length ? 'staff-name-error' : undefined}
-              />
-            </div>
-            <FieldErrors id="staff-name-error" messages={fieldErrors.name} />
-          </div>
-        )}
-        <div className={`wc-auth-field${applying ? ' wc-apply-form__email' : ''}`}>
-          <label htmlFor="staff-auth-email">Email <span aria-hidden="true">*</span></label>
-          <div className="wc-auth-input-wrap">
-            <Mail size={15} />
+      <StaffSignInFrame variant="forgot">
+        <form className="wc-ticket-form" onSubmit={forgotPassword} noValidate aria-busy={resetting}>
+          <div className="wc-ticket-field">
+            <label htmlFor="staff-forgot-email"><b aria-hidden="true">01</b> Email</label>
             <input
-              id="staff-auth-email"
+              id="staff-forgot-email"
               type="email"
               value={email}
-              onChange={(e) => updateField('email', e.target.value, setEmail)}
+              onChange={(changeEvent) => setEmail(changeEvent.target.value)}
+              placeholder="you@example.com"
               autoComplete="username"
               maxLength={EMAIL_MAX_CHARS}
               required
-              aria-invalid={Boolean(fieldErrors.email?.length)}
-              aria-describedby={fieldErrors.email?.length ? 'staff-email-error' : undefined}
             />
           </div>
-          <FieldErrors id="staff-email-error" messages={fieldErrors.email} />
+          {resetStatus && <div className="wc-settings-success" role="status">{resetStatus}</div>}
+          <button type="submit" className="wc-ticket-submit" disabled={resetting}>
+            {resetting ? 'Sending…' : 'Send Reset Instructions'} <ArrowRight size={15} />
+          </button>
+        </form>
+        <div className="wc-ticket-switch">
+          <span>Remembered it?</span>
+          <button type="button" onClick={() => switchMode('signin')}>Back to Sign In</button>
         </div>
-        <div className={`wc-auth-field${applying ? ' wc-apply-form__password' : ''}`}>
-          <label htmlFor="staff-auth-password">Password <span aria-hidden="true">*</span></label>
-          <div className="wc-auth-input-wrap">
-            <Lock size={15} />
-            <input
-              id="staff-auth-password"
-              type={showPassword ? 'text' : 'password'}
-              value={password}
-              onChange={(e) => updateField('password', e.target.value, setPassword)}
-              onBlur={() => applying && setPasswordTouched(true)}
-              autoComplete={applying ? 'new-password' : 'current-password'}
-              required
-              aria-invalid={Boolean(fieldErrors.password?.length)}
-              aria-describedby={[
-                fieldErrors.password?.length ? 'staff-password-error' : '',
-                applying ? 'staff-password-requirements' : '',
-              ].filter(Boolean).join(' ') || undefined}
-            />
-            <button type="button" className="wc-auth-eye" onClick={() => setShowPassword((shown) => !shown)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword}>
-              {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-            </button>
-          </div>
-          <FieldErrors
-            id="staff-password-error"
-            messages={applying ? staffPasswordFieldErrors(fieldErrors.password) : fieldErrors.password}
-          />
-        </div>
-
-        {applying && <PasswordRequirements password={password} revealErrors={passwordTouched} />}
-
-        {!applying && (
-          <div className="wc-auth-switch wc-auth-forgot">
-            <button type="button" onClick={() => switchMode('forgot')}>Forgot password?</button>
-          </div>
-        )}
-        {error && <div className="wc-auth-error" role="alert"><AlertCircle size={14} /> {error}</div>}
-        <button type="submit" className="wc-btn-primary wc-auth-submit" disabled={submitting}>
-          {submitting ? 'Please wait…' : applying ? 'Create account and apply' : 'Sign In'} <ArrowRight size={15} />
-        </button>
-      </form>
-      <div className="wc-auth-switch">
-        {applying ? (
-          <>Already have an account? <button type="button" onClick={() => switchMode('signin')}>Sign In</button></>
-        ) : (
-          <>Want to help manage WeCooked recipes? <button type="button" onClick={() => switchMode('apply')}>Apply as Moderator</button></>
-        )}
-      </div>
-    </>
-  );
-
-  if (applying) {
-    return (
-      <ModeratorApplicationFrame>
-        {formContent}
-      </ModeratorApplicationFrame>
+      </StaffSignInFrame>
     );
   }
 
   return (
-    <StaffSignInFrame>
+    <StaffSignInFrame variant={applying ? 'apply' : 'signin'}>
       {notice && <div className="wc-settings-success" role="status">{notice}</div>}
-      <form className="wc-ticket-form" onSubmit={submit} noValidate aria-busy={submitting}>
+      <form className="wc-ticket-form wc-apply-form" onSubmit={submit} noValidate aria-busy={submitting}>
+        {applying && (
+          <div className="wc-ticket-field">
+            <label htmlFor="staff-apply-name"><b aria-hidden="true">01</b> Name</label>
+            <input
+              id="staff-apply-name"
+              value={name}
+              onChange={(e) => updateField('name', e.target.value, setName)}
+              placeholder="Your full name"
+              autoComplete="name"
+              required
+              aria-invalid={Boolean(fieldErrors.name?.length)}
+              aria-describedby={fieldErrors.name?.length ? 'staff-name-error' : undefined}
+            />
+            <FieldErrors id="staff-name-error" messages={fieldErrors.name} />
+          </div>
+        )}
         <div className="wc-ticket-field">
-          <label htmlFor="staff-auth-email"><b aria-hidden="true">01</b> Email</label>
+          <label htmlFor="staff-auth-email"><b aria-hidden="true">{applying ? '02' : '01'}</b> Email</label>
           <input
             id="staff-auth-email"
             type="email"
@@ -514,8 +423,8 @@ export function StaffPortalAuthScreen({ onSignIn, onVerifyMfa, onRegisterAndAppl
         </div>
         <div className="wc-ticket-field">
           <div className="wc-ticket-field__head">
-            <label htmlFor="staff-auth-password"><b aria-hidden="true">02</b> Password</label>
-            <button type="button" className="wc-ticket-link" onClick={() => switchMode('forgot')} aria-label="Forgot password?">Forgot it?</button>
+            <label htmlFor="staff-auth-password"><b aria-hidden="true">{applying ? '03' : '02'}</b> Password</label>
+            {!applying && <button type="button" className="wc-ticket-link" onClick={() => switchMode('forgot')} aria-label="Forgot password?">Forgot it?</button>}
           </div>
           <div className="wc-ticket-field__wrap">
             <input
@@ -523,26 +432,43 @@ export function StaffPortalAuthScreen({ onSignIn, onVerifyMfa, onRegisterAndAppl
               type={showPassword ? 'text' : 'password'}
               value={password}
               onChange={(e) => updateField('password', e.target.value, setPassword)}
-              placeholder="Your password"
-              autoComplete="current-password"
+              onBlur={() => applying && setPasswordTouched(true)}
+              placeholder={applying ? 'Create a password' : 'Your password'}
+              autoComplete={applying ? 'new-password' : 'current-password'}
               required
               aria-invalid={Boolean(fieldErrors.password?.length)}
-              aria-describedby={fieldErrors.password?.length ? 'staff-password-error' : undefined}
+              aria-describedby={[
+                passwordMessages?.length ? 'staff-password-error' : '',
+                applying ? 'staff-password-requirements' : '',
+              ].filter(Boolean).join(' ') || undefined}
             />
             <button type="button" className="wc-ticket-show" onClick={() => setShowPassword((shown) => !shown)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword}>
               {showPassword ? 'Hide' : 'Show'}
             </button>
           </div>
-          <FieldErrors id="staff-password-error" messages={fieldErrors.password} />
+          <FieldErrors
+            id="staff-password-error"
+            messages={passwordMessages}
+          />
         </div>
+        {applying && <PasswordRequirements password={password} revealErrors={passwordTouched} />}
         {error && <div className="wc-auth-error" role="alert"><AlertCircle size={14} /> {error}</div>}
         <button type="submit" className="wc-ticket-submit" disabled={submitting}>
-          {submitting ? 'Please wait…' : 'Start my shift'} <ArrowRight size={15} />
+          {submitting ? 'Please wait…' : applying ? 'Create account and apply' : 'Start my shift'} <ArrowRight size={15} />
         </button>
       </form>
       <div className="wc-ticket-switch">
-        <span>New to the team?</span>
-        <button type="button" onClick={() => switchMode('apply')}>Apply to be a Moderator →</button>
+        {applying ? (
+          <>
+            <span>Already have an account?</span>
+            <button type="button" onClick={() => switchMode('signin')}>Sign In</button>
+          </>
+        ) : (
+          <>
+            <span>New to the team?</span>
+            <button type="button" onClick={() => switchMode('apply')}>Apply to be a Moderator →</button>
+          </>
+        )}
       </div>
     </StaffSignInFrame>
   );

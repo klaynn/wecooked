@@ -411,3 +411,55 @@
     padding: var(--space-8) var(--space-4) var(--space-6);
   }
 }
+
+/* Registration reuses the sign-in ticket; password rules sit inside it. */
+.wc-ticket-form .wc-pw-requirements {
+  padding: var(--space-3);
+  border: var(--border-width) dashed var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background-subtle);
+}
+
+.wc-ticket-form .wc-pw-title {
+  margin-bottom: var(--space-2);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.wc-ticket-form .wc-pw-checklist {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+
+.wc-ticket-form .wc-pw-checklist li {
+  min-width: 0;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.wc-ticket-form .wc-pw-checklist li.ok,
+.wc-ticket-form .wc-pw-complete {
+  color: var(--success);
+}
+
+.wc-ticket-form .wc-pw-checklist li.error,
+.wc-ticket-form .wc-pw-context-error {
+  color: var(--destructive);
+}
+
+.wc-ticket-form .wc-pw-context-error {
+  margin: var(--space-1) 0 0;
+  font-size: 0.7rem;
+}
+
+.wc-ticket-form .wc-pw-complete {
+  margin-top: var(--space-2);
+}
+
+@media (max-width: 37.5rem) {
+  .wc-ticket-form .wc-pw-checklist {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -124,7 +124,7 @@ test('application mode renders the structured Moderator application without chan
   assert.ok(markup.includes('Apply as Moderator'));
   assert.ok(markup.includes('Moderator application'));
   assert.ok(markup.includes('Applications are reviewed before Staff access is granted.'));
-  assert.ok(markup.includes('class="wc-apply-form"'));
+  assert.ok(markup.includes('class="wc-ticket-form wc-apply-form"'));
   assert.ok(markup.includes('for="staff-apply-name"'));
   assert.ok(markup.includes('autoComplete="name"'));
   assert.ok(markup.includes('for="staff-auth-email"'));
