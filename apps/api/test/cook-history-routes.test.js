@@ -18,6 +18,11 @@ const { signAccessToken } = require('../src/shared/security/access-token');
 
 const app = createApp();
 
+test.beforeEach((t) => {
+  // By default nothing was cooked in the last few minutes.
+  t.mock.method(cookHistoryRepository, 'findRecentForRecipe', async () => null);
+});
+
 const USER_ID = '507f1f77bcf86cd799439003';
 const USER_SESSION_ID = '507f1f77bcf86cd799439004';
 const OTHER_USER_ID = '507f1f77bcf86cd799439005';
@@ -233,22 +238,62 @@ test('POST /api/v1/cook-history returns 404 RECIPE_NOT_FOUND for an archived/ina
   assert.equal(response.body.error.code, 'RECIPE_NOT_FOUND');
 });
 
-test('POST /api/v1/cook-history twice for the same recipe creates two independent events (repeated cooking)', async (t) => {
+test('POST /api/v1/cook-history twice within minutes records one event (double tap)', async (t) => {
   const auth = authHeader(t, { id: USER_ID, sessionId: USER_SESSION_ID });
   mockRecipeUsable(t);
-  let createCount = 0;
+  let createCount = 0; let stored = null;
   t.mock.method(cookHistoryRepository, 'create', async (doc) => {
     createCount += 1;
-    return fakeEntryDoc({ ...doc, _id: `entry-${createCount}` });
+    stored = fakeEntryDoc({ ...doc, _id: 'entry-1' });
+    return stored;
   });
+  t.mock.method(cookHistoryRepository, 'findRecentForRecipe', async () => stored);
 
   const first = await request(app).post('/api/v1/cook-history').set('Authorization', auth).send({ recipeId: RECIPE_ID });
   const second = await request(app).post('/api/v1/cook-history').set('Authorization', auth).send({ recipeId: RECIPE_ID });
 
   assert.equal(first.status, 201);
   assert.equal(second.status, 201);
+  assert.equal(first.body.data.cookHistory.id, second.body.data.cookHistory.id);
+  assert.equal(createCount, 1);
+});
+
+test('POST /api/v1/cook-history cooking the same recipe again later is a new event (repeated cooking)', async (t) => {
+  const auth = authHeader(t, { id: USER_ID, sessionId: USER_SESSION_ID });
+  mockRecipeUsable(t);
+  let createCount = 0;
+  t.mock.method(cookHistoryRepository, 'create', async (doc) => {
+    createCount += 1;
+    return fakeEntryDoc({ ...doc, _id: 'entry-' + createCount });
+  });
+
+  const first = await request(app).post('/api/v1/cook-history').set('Authorization', auth).send({ recipeId: RECIPE_ID });
+  const second = await request(app).post('/api/v1/cook-history').set('Authorization', auth).send({ recipeId: RECIPE_ID });
+
   assert.notEqual(first.body.data.cookHistory.id, second.body.data.cookHistory.id);
   assert.equal(createCount, 2);
+});
+
+test('DELETE /api/v1/cook-history/:entryId removes only their own entry', async (t) => {
+  const auth = authHeader(t, { id: USER_ID, sessionId: USER_SESSION_ID });
+  const calls = [];
+  t.mock.method(cookHistoryRepository, 'deleteOwned', async (userId, entryId) => { calls.push([String(userId), String(entryId)]); return { _id: entryId }; });
+  const response = await request(app).delete('/api/v1/cook-history/' + ENTRY_ID).set('Authorization', auth);
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.data, { deleted: true });
+  assert.deepEqual(calls, [[USER_ID, ENTRY_ID]]);
+});
+
+test('DELETE /api/v1/cook-history/:entryId reads a missing or foreign entry as 404, and needs sign-in', async (t) => {
+  const auth = authHeader(t, { id: USER_ID, sessionId: USER_SESSION_ID });
+  t.mock.method(cookHistoryRepository, 'deleteOwned', async () => null);
+  const missing = await request(app).delete('/api/v1/cook-history/' + ENTRY_ID).set('Authorization', auth);
+  assert.equal(missing.status, 404);
+  assert.equal(missing.body.error.code, 'COOK_HISTORY_NOT_FOUND');
+  const anonymous = await request(app).delete('/api/v1/cook-history/' + ENTRY_ID);
+  assert.equal(anonymous.status, 401);
+  const badId = await request(app).delete('/api/v1/cook-history/not-an-id').set('Authorization', auth);
+  assert.equal(badId.status, 400);
 });
 
 test('POST /api/v1/cook-history surfaces an unexpected database failure as a generic 500, never leaking internals', async (t) => {

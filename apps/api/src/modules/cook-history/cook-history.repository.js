@@ -13,6 +13,16 @@ function countByFilter(filter) {
   return CookHistory.countDocuments(filter);
 }
 
+// The most recent event for this user+recipe at or after `since` (double-tap guard).
+function findRecentForRecipe(userId, recipeId, since) {
+  return CookHistory.findOne({ userId, recipeId, completedAt: { $gte: since } }).sort({ completedAt: -1 });
+}
+
+// Removes one event, only if it belongs to this user.
+function deleteOwned(userId, entryId) {
+  return CookHistory.findOneAndDelete({ _id: entryId, userId });
+}
+
 // Existence-only check for the RecipeDetail "Cooked" pill — never fetches or
 // counts full documents, just whether at least one event exists for this
 // user+recipe pair. `Model.exists()` resolves `{ _id }` or `null`; normalized
@@ -41,5 +51,7 @@ module.exports = {
   findMany,
   countByFilter,
   existsForUserAndRecipe,
+  findRecentForRecipe,
+  deleteOwned,
   aggregateStats,
 };

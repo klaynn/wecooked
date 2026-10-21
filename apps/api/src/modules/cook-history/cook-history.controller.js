@@ -19,6 +19,11 @@ const recordCompletion = asyncHandler(async (req, res) => {
   sendSuccess(res, { cookHistory: toPublicCookHistoryEntry(result) }, 201);
 });
 
+const deleteEntry = asyncHandler(async (req, res) => {
+  await cookHistoryService.deleteEntry(req.auth.userId, req.validated.params.entryId);
+  sendSuccess(res, { deleted: true });
+});
+
 const listHistory = asyncHandler(async (req, res) => {
   const userId = req.auth.userId;
   const { page, limit, sort } = req.validated.query;
@@ -47,6 +52,7 @@ const getRecipeStatus = asyncHandler(async (req, res) => {
 });
 
 module.exports = {
+  deleteEntry,
   recordCompletion,
   listHistory,
   getStats,

@@ -13,6 +13,11 @@ const recipeService = require('../src/modules/recipes/recipe.service');
 const cookHistoryService = require('../src/modules/cook-history/cook-history.service');
 const { AppError } = require('../src/shared/errors/app-error');
 
+test.beforeEach((t) => {
+  // By default nothing was cooked in the last few minutes.
+  t.mock.method(cookHistoryRepository, 'findRecentForRecipe', async () => null);
+});
+
 const USER_ID = '507f1f77bcf86cd799439001';
 const OTHER_USER_ID = '507f1f77bcf86cd799439002';
 const RECIPE_ID = '507f1f77bcf86cd799439099';
@@ -122,12 +127,26 @@ test('recordCompletion persists the real selected servings when supplied', async
   assert.equal(capturedDoc.servings, 6);
 });
 
-test('recordCompletion allows a second completion of the same recipe by the same user (repeated cooking)', async (t) => {
+test('recordCompletion returns the existing event for a repeat within the duplicate window', async (t) => {
   t.mock.method(recipeService, 'findUsableRecipeById', async () => usableRecipe());
+  const existing = fakeEntry({ _id: 'entry-1' });
+  t.mock.method(cookHistoryRepository, 'findRecentForRecipe', async () => existing);
   let createCount = 0;
+  t.mock.method(cookHistoryRepository, 'create', async () => { createCount += 1; return fakeEntry({}); });
+
+  const result = await cookHistoryService.recordCompletion(USER_ID, { recipeId: RECIPE_ID });
+
+  assert.equal(createCount, 0);
+  assert.equal(result.entry._id, 'entry-1');
+});
+
+test('recordCompletion records a new event once the duplicate window has passed (repeated cooking)', async (t) => {
+  t.mock.method(recipeService, 'findUsableRecipeById', async () => usableRecipe());
+  let createCount = 0; let since = null;
+  t.mock.method(cookHistoryRepository, 'findRecentForRecipe', async (u, r, s) => { since = s; return null; });
   t.mock.method(cookHistoryRepository, 'create', async (doc) => {
     createCount += 1;
-    return fakeEntry({ ...doc, _id: `entry-${createCount}` });
+    return fakeEntry({ ...doc, _id: 'entry-' + createCount });
   });
 
   const first = await cookHistoryService.recordCompletion(USER_ID, { recipeId: RECIPE_ID });
@@ -135,6 +154,14 @@ test('recordCompletion allows a second completion of the same recipe by the same
 
   assert.equal(createCount, 2);
   assert.notEqual(first.entry._id, second.entry._id);
+  const windowMs = Date.now() - since.getTime();
+  assert.ok(windowMs >= cookHistoryService.DUPLICATE_WINDOW_MS - 1000 && windowMs <= cookHistoryService.DUPLICATE_WINDOW_MS + 5000);
+});
+
+test('deleteEntry removes their own entry and reads anything else as not found', async (t) => {
+  t.mock.method(cookHistoryRepository, 'deleteOwned', async (userId) => (String(userId) === USER_ID ? { _id: ENTRY_ID } : null));
+  await cookHistoryService.deleteEntry(USER_ID, ENTRY_ID);
+  await assert.rejects(() => cookHistoryService.deleteEntry(OTHER_USER_ID, ENTRY_ID), (err) => err.statusCode === 404 && err.code === 'COOK_HISTORY_NOT_FOUND');
 });
 
 test('recordCompletion lets a genuine repository failure propagate as-is, never as RECIPE_NOT_FOUND', async (t) => {

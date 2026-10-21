@@ -8,6 +8,9 @@ const SORT_MAP = {
 };
 
 const EMPTY_STATS = { totalCooks: 0, uniqueRecipesCooked: 0 };
+// Marking the same recipe cooked again inside this window is a double tap or a
+// retry, not a second meal: it returns the existing event instead of inflating stats.
+const DUPLICATE_WINDOW_MS = 5 * 60 * 1000;
 
 function recipeNotFoundError() {
   return new AppError('Recipe not found.', { statusCode: 404, code: 'RECIPE_NOT_FOUND' });
@@ -35,11 +38,25 @@ async function ensureUsableRecipe(recipeId) {
 async function recordCompletion(userId, { recipeId, servings }) {
   const recipe = await ensureUsableRecipe(recipeId);
 
+  const recent = await cookHistoryRepository.findRecentForRecipe(
+    userId, recipe._id, new Date(Date.now() - DUPLICATE_WINDOW_MS)
+  );
+  if (recent) return { entry: recent, recipe };
+
   const doc = { userId, recipeId: recipe._id };
   if (servings !== undefined) doc.servings = servings;
 
   const entry = await cookHistoryRepository.create(doc);
   return { entry, recipe };
+}
+
+// Lets a person remove a mistaken entry. Scoped to the caller: someone else's
+// id reads as not found, exactly like a nonexistent one.
+async function deleteEntry(userId, entryId) {
+  const removed = await cookHistoryRepository.deleteOwned(userId, entryId);
+  if (!removed) {
+    throw new AppError('Cook history entry not found.', { statusCode: 404, code: 'COOK_HISTORY_NOT_FOUND' });
+  }
 }
 
 // Paginated history for the authenticated user only — the filter is always
@@ -97,6 +114,8 @@ async function getRecipeStatus(userId, recipeId) {
 }
 
 module.exports = {
+  DUPLICATE_WINDOW_MS,
+  deleteEntry,
   recordCompletion,
   listHistory,
   getStats,
