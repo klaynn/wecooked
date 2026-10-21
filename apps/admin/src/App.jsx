@@ -9,6 +9,7 @@ import {
 import { useCallback, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { useBackendAuth } from './backendAuth.js';
+import IdleSessionGuard from './IdleSessionGuard.jsx';
 import { listRecipes } from './recipeApi.js';
 import { loadAnalyticsOverview, validOverview, selectedDailyBuckets } from './AnalyticsOverview.jsx';
 import OverviewAnalytics from './OverviewAnalytics.jsx';
@@ -507,6 +508,15 @@ function WeCookedAdminApp() {
 
   async function forgotStaffPassword(email) {
     await requestBackendPasswordReset(email);
+  }
+
+  // The server ends staff sessions after 30 idle minutes; sign this tab out first, with a reason.
+  async function signOutIdle() {
+    await backend.logout();
+    setProfileMenuOpen(false);
+    setApplicationNotice('');
+    setStaffState({ status: 'idle', data: null, error: '' });
+    setAuthNotice('You were signed out after 30 minutes of inactivity. Sign in again to continue.');
   }
 
   async function signOut() {
@@ -1367,6 +1377,7 @@ function WeCookedAdminApp() {
               onClose={() => setDisplayOpen(false)}
             />
           )}
+          <IdleSessionGuard onTimeout={signOutIdle} onKeepAlive={() => { backend.refreshUser().catch(() => {}); }} />
           {confirmLogout && (
             <LogoutConfirmModal
               onCancel={() => setConfirmLogout(false)}
