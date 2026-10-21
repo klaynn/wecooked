@@ -257,3 +257,21 @@ it('rejects malformed authoritative create/delete counts and delete confirmation
   await expect(deleteCommunityComment('c1')).rejects.toThrow('Invalid Community comment response.');
   await expect(deleteCommunityComment('c1')).rejects.toThrow('Invalid Community comment response.');
 });
+
+it('reports an encoded post or comment id with only the chosen reason', async () => {
+  const { reportCommunityPost, reportCommunityComment } = require('../src/api/communityService');
+  api.post.mockResolvedValue({ reported: true });
+  await expect(reportCommunityPost('post/id', 'spam')).resolves.toBe(true);
+  expect(api.post).toHaveBeenCalledWith('/community/posts/post%2Fid/report', { body: { reason: 'spam' } });
+  await expect(reportCommunityComment('c1', 'harassment')).resolves.toBe(true);
+  expect(api.post).toHaveBeenLastCalledWith('/community/comments/c1/report', { body: { reason: 'harassment' } });
+});
+
+it('rejects a malformed report response and propagates failures', async () => {
+  const { reportCommunityPost } = require('../src/api/communityService');
+  api.post.mockResolvedValue({ reported: false });
+  await expect(reportCommunityPost('p1', 'spam')).rejects.toThrow();
+  const failure = new Error('offline');
+  api.post.mockRejectedValue(failure);
+  await expect(reportCommunityPost('p1', 'spam')).rejects.toBe(failure);
+});

@@ -13,6 +13,8 @@ export function getCommunityErrorMessage(err, fallback = FALLBACK) {
       return 'This comment is no longer available.';
     case 'COMMUNITY_FOLLOW_TARGET_NOT_FOUND':
       return 'This cook is no longer available.';
+    case 'COMMUNITY_SELF_REPORT_NOT_ALLOWED':
+      return 'You cannot report your own content.';
     case 'COMMUNITY_SELF_FOLLOW_NOT_ALLOWED':
       return 'You cannot follow yourself.';
     case 'RECIPE_NOT_FOUND':

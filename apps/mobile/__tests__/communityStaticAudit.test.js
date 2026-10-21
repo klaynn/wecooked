@@ -313,7 +313,7 @@ describe('Community M10A real integration', () => {
     expect(SCREEN).toMatch(/pendingLikesRef\.current\.clear\(\)/);
     expect(SCREEN).toMatch(/pendingDeletesRef\.current\.clear\(\)/);
     expect(SCREEN).toMatch(/generation !== feedGenerationRef\.current[\s\S]*ownerRef\.current !== ownerId/);
-    expect(SCREEN).not.toMatch(/ImagePicker|launchCamera|base64|Firebase|Report|Share\.share|share-social/);
+    expect(SCREEN).not.toMatch(/ImagePicker|launchCamera|base64|Firebase|Share\.share|share-social/);
     expect(SCREEN).not.toMatch(/FavoritesContext|CollectionsContext|ReviewsContext|CookHistoryContext|MealPlanContext|ShoppingListContext/);
   });
 

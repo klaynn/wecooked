@@ -249,6 +249,23 @@ export function createCommunityComment(postId, body) {
     });
 }
 
+// Reporting is idempotent: a repeat report from the same user also succeeds.
+function reportCommunityContent(path, reason, note) {
+  const body = typeof note === 'string' && note.trim() ? { reason, note: note.trim() } : { reason };
+  return api.post(path, { body }).then((data) => {
+    if (!hasExactKeys(data, ['reported']) || data.reported !== true) throw new Error(INVALID_FEED_RESPONSE);
+    return true;
+  });
+}
+
+export function reportCommunityPost(postId, reason, note) {
+  return reportCommunityContent(`/community/posts/${encodeURIComponent(postId)}/report`, reason, note);
+}
+
+export function reportCommunityComment(commentId, reason, note) {
+  return reportCommunityContent(`/community/comments/${encodeURIComponent(commentId)}/report`, reason, note);
+}
+
 export function deleteCommunityComment(commentId) {
   return api.del(`/community/comments/${encodeURIComponent(commentId)}`).then((data) => {
     if (!hasExactKeys(data, ['deleted', 'commentCount'])

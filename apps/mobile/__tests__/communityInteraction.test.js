@@ -52,12 +52,19 @@ let mockAuth = { user: { id: 'user-a', name: 'User A' } };
 jest.mock('../src/context/AuthContext', () => ({ useAuth: () => mockAuth }));
 jest.mock('../src/components/TopBar', () => 'TopBar');
 jest.mock('../src/components/RecipeImage', () => 'RecipeImage');
+let mockReportModalProps = null;
+jest.mock('../src/components/ReportReasonModal', () => ({
+  __esModule: true,
+  default: (props) => { mockReportModalProps = props; return null; },
+}));
 jest.mock('../src/api/recipeService', () => ({ listRecipes: jest.fn() }));
 jest.mock('../src/api/communityService', () => ({
   createCommunityComment: jest.fn(),
   createCommunityPost: jest.fn(),
   deleteCommunityComment: jest.fn(),
   deleteCommunityPost: jest.fn(),
+  reportCommunityComment: jest.fn(),
+  reportCommunityPost: jest.fn(),
   listCommunityComments: jest.fn(),
   listFollowingCommunityPosts: jest.fn(),
   listForYouCommunityPosts: jest.fn(),
@@ -1262,4 +1269,34 @@ it.each([
     mockStateUpdateObserver = null;
     mapDeleteSpy.mockRestore();
   }
+});
+
+it('lets a reader report someone else\'s post and comment, but not their own', async () => {
+  communityService.listCommunityPosts.mockResolvedValue(feed([
+    post('mine', 1, { isOwner: true }),
+    post('theirs', 1, { isOwner: false }),
+  ], 1, 1));
+  communityService.listCommunityComments.mockResolvedValue({
+    comments: [comment('c-own', 'Mine', { isOwner: true }), comment('c-other', 'Theirs', { isOwner: false })],
+    commentCount: 2,
+    pagination: { page: 1, limit: 20, total: 2, totalPages: 1 },
+  });
+  communityService.reportCommunityPost.mockResolvedValue(true);
+  communityService.reportCommunityComment.mockResolvedValue(true);
+  const view = render(<CommunityScreen />);
+  await waitFor(() => expect(view.getByText('Post theirs')).toBeOnTheScreen());
+
+  // Only the post by someone else has a Report control.
+  expect(view.getAllByLabelText('Report post')).toHaveLength(1);
+  expect(mockReportModalProps.visible).toBe(false);
+  fireEvent.press(view.getByLabelText('Report post'));
+  await waitFor(() => expect(mockReportModalProps.visible).toBe(true));
+  await act(async () => { await mockReportModalProps.onSelect('spam'); });
+  expect(communityService.reportCommunityPost).toHaveBeenCalledWith('theirs', 'spam');
+  expect(notify).toHaveBeenCalledWith('Thanks for letting us know', expect.any(String));
+  expect(mockReportModalProps.visible).toBe(false);
+
+  fireEvent.press(view.getAllByLabelText(/comment/i).find((node) => /1 comment/.test(node.props.accessibilityLabel)));
+  await waitFor(() => expect(view.getByText('Theirs')).toBeOnTheScreen());
+  expect(view.queryByLabelText('Report comment by User A')).not.toBeNull();
 });

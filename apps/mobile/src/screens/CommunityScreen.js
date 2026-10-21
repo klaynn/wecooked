@@ -18,12 +18,15 @@ import { useTheme } from '../theme/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import TopBar from '../components/TopBar';
 import RecipeImage from '../components/RecipeImage';
+import ReportReasonModal from '../components/ReportReasonModal';
 import { listRecipes } from '../api/recipeService';
 import {
   createCommunityPost,
   createCommunityComment,
   deleteCommunityComment,
   deleteCommunityPost,
+  reportCommunityComment,
+  reportCommunityPost,
   listCommunityComments,
   listFollowingCommunityPosts,
   listCommunityPosts,
@@ -40,6 +43,8 @@ import { notify } from '../utils/alert';
 
 const PAGE_SIZE = 20;
 const RECIPE_PAGE_SIZE = 20;
+import { getComposerHint } from '../utils/textValidation';
+
 const MAX_CAPTION_LENGTH = 2000;
 const MAX_COMMENT_LENGTH = 1000;
 const FEED_ALL = 'all';
@@ -96,6 +101,9 @@ export default function CommunityScreen({ navigation }) {
   const ownerId = user?.id || null;
 
   const [caption, setCaption] = useState('');
+  // { type: 'post' | 'comment', id } while the reason picker is open.
+  const [reportTarget, setReportTarget] = useState(null);
+  const [reportBusy, setReportBusy] = useState(false);
   const [feedMode, setFeedMode] = useState(FEED_ALL);
   const [selectedRecipe, setSelectedRecipe] = useState(null);
   const [posting, setPosting] = useState(false);
@@ -712,6 +720,23 @@ export default function CommunityScreen({ navigation }) {
     }
   };
 
+  const submitReport = async (reason, note) => {
+    if (!reportTarget || reportBusy) return;
+    const target = reportTarget;
+    setReportBusy(true);
+    try {
+      const extra = typeof note === 'string' ? [note] : [];
+      await (target.type === 'post' ? reportCommunityPost(target.id, reason, ...extra) : reportCommunityComment(target.id, reason, ...extra));
+      setReportTarget(null);
+      notify('Thanks for letting us know', 'An admin will review this. We will hide it if it breaks the community rules.');
+    } catch (error) {
+      setReportTarget(null);
+      notify('Couldn’t send report', getCommunityErrorMessage(error));
+    } finally {
+      setReportBusy(false);
+    }
+  };
+
   const removeComment = async (postId, commentId) => {
     if (!ownerId || activePostRef.current !== postId
       || pendingCommentDeletesRef.current.has(commentId)) return;
@@ -756,6 +781,8 @@ export default function CommunityScreen({ navigation }) {
   };
 
   const canPost = !!caption.trim() && !posting;
+  const captionHint = getComposerHint(caption, { max: MAX_CAPTION_LENGTH, label: 'Post' });
+  const commentHint = getComposerHint(commentDraft, { max: MAX_COMMENT_LENGTH, label: 'Comment' });
 
   return (
     <View style={styles.root}>
@@ -798,6 +825,7 @@ export default function CommunityScreen({ navigation }) {
             />
           </View>
 
+          {captionHint ? <Text style={styles.commentError} accessibilityRole="alert">{captionHint}</Text> : null}
           <View style={styles.composeLabelRow}>
             <Text style={styles.composeLabel}>Tag a recipe (optional)</Text>
             <Text style={styles.characterCount}>{caption.length}/{MAX_CAPTION_LENGTH}</Text>
@@ -907,6 +935,11 @@ export default function CommunityScreen({ navigation }) {
                       : <Text style={styles.followText}>{post.isFollowingAuthor ? 'Following' : 'Follow'}</Text>}
                   </Pressable>
                 )}
+                {!post.isOwner && (
+                  <Pressable onPress={() => setReportTarget({ type: 'post', id: post.id })} hitSlop={8} accessibilityLabel="Report post">
+                    <Ionicons name="flag-outline" size={16} color={colors.inkFaint} />
+                  </Pressable>
+                )}
                 {post.isOwner && (
                   <Pressable onPress={() => removePost(post.id)} hitSlop={8} disabled={deletePending} accessibilityLabel="Delete post">
                     {deletePending ? <ActivityIndicator size="small" color={colors.inkFaint} /> : <Ionicons name="trash-outline" size={17} color={colors.inkFaint} />}
@@ -1014,6 +1047,15 @@ export default function CommunityScreen({ navigation }) {
                             <View style={styles.commentHeader}>
                               <Text style={styles.commentAuthor}>{commentAuthor}</Text>
                               <Text style={styles.commentTime}>{formatCommunityTime(comment.createdAt)}</Text>
+                              {!comment.isOwner && (
+                                <Pressable
+                                  onPress={() => setReportTarget({ type: 'comment', id: comment.id })}
+                                  hitSlop={8}
+                                  accessibilityLabel={`Report comment by ${commentAuthor}`}
+                                >
+                                  <Ionicons name="flag-outline" size={14} color={colors.inkFaint} />
+                                </Pressable>
+                              )}
                               {comment.isOwner && (
                                 <Pressable
                                   onPress={() => removeComment(post.id, comment.id)}
@@ -1057,6 +1099,7 @@ export default function CommunityScreen({ navigation }) {
                         editable={!commentSubmitting}
                         accessibilityLabel="Comment"
                       />
+                      {commentHint ? <Text style={styles.commentError} accessibilityRole="alert">{commentHint}</Text> : null}
                       <View style={styles.commentComposerFooter}>
                         <Text style={styles.commentCount}>{commentDraft.length}/{MAX_COMMENT_LENGTH}</Text>
                         <Pressable
@@ -1085,6 +1128,13 @@ export default function CommunityScreen({ navigation }) {
           </Pressable>
         )}
       </ScrollView>
+      <ReportReasonModal
+        visible={reportTarget !== null}
+        title={reportTarget?.type === 'comment' ? 'Report this comment' : 'Report this post'}
+        busy={reportBusy}
+        onSelect={submitReport}
+        onCancel={() => setReportTarget(null)}
+      />
     </View>
   );
 }
