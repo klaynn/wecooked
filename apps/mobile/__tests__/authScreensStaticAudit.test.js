@@ -229,11 +229,16 @@ describe('MOBILE-M27 Login presentation adoption', () => {
     expect(googleControl).toMatch(/<ActivityIndicator\b/);
   });
 
-  it('adds no guest, demo, Facebook, or other unsupported provider path', () => {
-    expect(code.Login).not.toMatch(/\b(?:guest|demo)\b/i);
+  it('adds no demo, Facebook, or other unsupported provider path, and only read-only guest browsing', () => {
+    // GUEST-BROWSE1 (owner-approved exception to the MOBILE-M27 ban): Login may
+    // offer read-only guest browsing through GuestContext. It still must not
+    // add any way to appear signed in.
+    expect(code.Login).not.toMatch(/demo/i);
     expect(code.Login).not.toMatch(
       /continueAsGuest|browseAsGuest|loginAsGuest|guestLogin|guestMode|guestSession|demoLogin|demoMode|demoSession|markLoggedIn|fakeLogin/i
     );
+    expect(code.Login).toMatch(/useGuest()/);
+    expect(code.Login).not.toMatch(/setIsGuest|isGuest|AsyncStorage|SecureStore|tokenStore/);
     expect(code.Login).not.toMatch(
       /Facebook|signInWith(?:Apple|Facebook|GitHub|Microsoft|Twitter)|continueWith(?:Apple|Facebook|GitHub|Microsoft|Twitter)/i
     );
@@ -242,7 +247,7 @@ describe('MOBILE-M27 Login presentation adoption', () => {
       .map((match) => match[1].trim())
       .sort();
     expect(actions).toEqual(
-      ['goRegister', 'login', 'requestPasswordReset', 'resendVerification', 'signInWithGoogle'].sort()
+      ['enterGuestBrowsing', 'goRegister', 'login', 'requestPasswordReset', 'resendVerification', 'signInWithGoogle'].sort()
     );
   });
 });

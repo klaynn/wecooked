@@ -63,7 +63,6 @@ function toPublicSubstitutionEntry(substitution) {
     id: full.id,
     sourceIngredient: full.sourceIngredient,
     substituteIngredient: full.substituteIngredient,
-    ratio: full.ratio,
     contexts: full.contexts,
     notes: full.notes,
   };

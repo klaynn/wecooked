@@ -204,7 +204,7 @@ test('a malformed recipe id is rejected before any lookup', async (t) => {
   assert.equal(res.status, 400);
 });
 
-test('guest substitutions return ratio and guidance only', async (t) => {
+test('guest substitutions return the swap and its note only', async (t) => {
   let filter;
   t.mock.method(substitutionRepository, 'findMany', async (args) => {
     filter = args.filter;
@@ -219,7 +219,7 @@ test('guest substitutions return ratio and guidance only', async (t) => {
   assert.equal(String(filter.sourceIngredientId), CHICKEN_ID);
   const [entry] = res.body.data.substitutions;
   assert.deepEqual(entry.substituteIngredient, { id: SOY_ID, name: 'Tofu' });
-  assert.deepEqual(entry.ratio, { sourceAmount: 1, substituteAmount: 1 });
+  assert.equal('ratio' in entry, false, 'the app deliberately never shows ratios');
   assertNoPrivateKeys(res.body);
 });
 

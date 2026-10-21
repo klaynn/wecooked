@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { typography, spacing, radius } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
+import { useGuest } from '../context/GuestContext';
 
 // Onboarding carousel — visual/UX port of the WECOOKEDD reference
 // OnboardingScreen, which is the authority for this screen's look and motion.
@@ -124,6 +125,7 @@ export default function LandingScreen({ navigation }) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { isDark } = useTheme();
+  const { enterGuestBrowsing } = useGuest();
   const k = isDark ? DARK : LIGHT;
 
   const scrollRef = useRef(null);
@@ -420,6 +422,18 @@ export default function LandingScreen({ navigation }) {
           >
             <Text style={[styles.loginLinkPlain, { color: body }]}>
               I already have an account · <Text style={[styles.loginLinkText, { color: ink }]}>Log in</Text>
+            </Text>
+          </Pressable>
+          <Pressable
+            style={styles.loginLink}
+            hitSlop={8}
+            onPress={enterGuestBrowsing}
+            accessibilityRole="button"
+            accessibilityLabel="Continue as guest"
+            accessibilityHint="Browse recipes and ingredient swaps without an account. Saving and planning need an account."
+          >
+            <Text style={[styles.loginLinkPlain, { color: body }]}>
+              <Text style={[styles.loginLinkText, { color: ink }]}>Continue as guest</Text> · browse only
             </Text>
           </Pressable>
         </Animated.View>

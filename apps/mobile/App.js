@@ -29,6 +29,7 @@ import { CollectionsProvider } from './src/context/CollectionsContext';
 import { ShoppingListProvider } from './src/context/ShoppingListContext';
 import { CookHistoryProvider } from './src/context/CookHistoryContext';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
+import { GuestProvider } from './src/context/GuestContext';
 import { SearchHistoryProvider } from './src/context/SearchHistoryContext';
 import { NotificationsProvider } from './src/context/NotificationsContext';
 import { NativePushProvider } from './src/context/NativePushContext';
@@ -76,6 +77,7 @@ export default function App() {
     <SafeAreaProvider>
       <ThemeProvider>
         <AuthProvider>
+          <GuestProvider>
           <NotificationsProvider>
             <MealReminderProvider>
             <NativePushProvider>
@@ -93,6 +95,7 @@ export default function App() {
             </NativePushProvider>
             </MealReminderProvider>
           </NotificationsProvider>
+          </GuestProvider>
         </AuthProvider>
       </ThemeProvider>
     </SafeAreaProvider>

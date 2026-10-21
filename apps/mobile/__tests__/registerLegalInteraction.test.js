@@ -343,10 +343,12 @@ it('keeps registration mounted behind its policy sheet and removes it on auth tr
     'SecurityScreen', 'NotificationsScreen', 'HelpCenterScreen', 'AboutScreen',
     'LicensesScreen', 'ResetPasswordScreen', 'VerifyEmailScreen',
     'VerifyEmailChangeScreen',
+    'guest/GuestRecipeDetailScreen', 'guest/GuestSwapsScreen',
   ]) {
     const path = name === 'MainTabs' ? '../src/navigation/MainTabs' : `../src/screens/${name}`;
     jest.doMock(path, () => ({ __esModule: true, default: function UnusedRoute() { return null; } }));
   }
+  jest.doMock('../src/navigation/GuestTabs', () => ({ __esModule: true, default: function UnusedRoute() { return null; } }));
   const RootNavigator = require('../src/navigation/RootNavigator').default;
   const { navigationRef } = require('../src/navigation/navigationRef');
   const view = render(<RootNavigator />);
