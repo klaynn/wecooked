@@ -22,7 +22,7 @@ const { STYLE: BASE_STYLE } = require('./verify-email-page');
 const EXTRA_STYLE = `
 form{text-align:left}
 label{display:block;margin:0 0 6px;font-weight:600}
-input[type=password],input[type=text]{width:100%;margin:0 0 12px;padding:12px 14px;border:1px solid var(--muted);border-radius:8px;background:transparent;color:var(--ink);font:inherit}
+input[type=password],input[type=text]{width:100%;margin:0 0 12px;padding:12px 14px;border:1px solid var(--hairline);border-radius:12px;background:var(--cream);color:var(--ink);font:inherit}
 input:focus-visible,button:focus-visible,a.action:focus-visible{outline:3px solid var(--sage);outline-offset:2px}
 ul#rules{margin:0 0 16px;padding:0;list-style:none;color:var(--muted);font-size:.9rem}
 ul#rules li{padding:2px 0 2px 24px;position:relative}
@@ -52,6 +52,12 @@ const SCRIPT_TEMPLATE = `
   var raw = (location.hash || '').replace(/^#/, '') || (location.search || '').replace(/^\\?/, '');
   var token = new URLSearchParams(raw).get('token') || '';
   if (location.hash || location.search) history.replaceState(null, '', location.pathname);
+
+  var hint = $('hint');
+  openApp.addEventListener('click', function () {
+    hint.hidden = true;
+    setTimeout(function () { if (!document.hidden) hint.hidden = false; }, 1500);
+  });
 
   function say(kind, message) { status.className = kind; status.textContent = message; }
 
@@ -180,7 +186,8 @@ const HTML = `<!doctype html>
 <button id="submit" type="submit" disabled>Update password</button>
 </form>
 <div id="status" role="status" aria-live="polite"></div>
-<a id="open" class="action" href="wecooked://" hidden>Open WeCooked</a>
+<a id="open" class="action" href="wecooked://login" hidden>Open WeCooked</a>
+<p id="hint" hidden>If the app did not open, switch to WeCooked on this phone and log in. The link only works on a device with the app installed.</p>
 <noscript><p>This page needs JavaScript to reset your password.</p></noscript>
 </main>
 <script>${SCRIPT}</script>

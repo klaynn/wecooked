@@ -20,7 +20,19 @@ function formatExpiryDuration(expiresInMinutes) {
 }
 
 function buildEmailHtml({ heading, purpose, actionLabel, actionUrl, fallbackCopy, expiryText, ignoreCopy }) {
-  const safeUrl = escapeHtml(actionUrl);
+  const safeUrl = actionUrl ? escapeHtml(actionUrl) : '';
+  const actionBlock = actionUrl
+    ? [
+      '<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 24px;"><tr><td bgcolor="#4A5D4E" style="border-radius:6px;background-color:#4A5D4E;">',
+      `<a href="${safeUrl}" style="display:inline-block;padding:14px 24px;color:#FFFFFF;text-decoration:none;font-size:16px;font-weight:700;line-height:1.2;">${actionLabel}</a>`,
+      '</td></tr></table>',
+      `<p style="margin:0 0 8px;font-size:14px;line-height:1.6;color:#5C665F;">${fallbackCopy}</p>`,
+      `<p style="margin:0 0 24px;font-size:14px;line-height:1.6;word-break:break-all;"><a href="${safeUrl}" style="color:${PRIMARY_COLOR};text-decoration:underline;word-break:break-all;">${safeUrl}</a></p>`,
+    ].join('')
+    : '';
+  const expiryBlock = expiryText
+    ? `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#5C665F;">This link expires in ${expiryText}.</p>`
+    : '';
 
   return [
     '<!doctype html>',
@@ -34,12 +46,8 @@ function buildEmailHtml({ heading, purpose, actionLabel, actionUrl, fallbackCopy
     '<tr><td style="padding:8px 32px 32px;">',
     `<h1 style="margin:0 0 16px;font-size:28px;line-height:1.25;color:#243028;">${heading}</h1>`,
     `<p style="margin:0 0 24px;font-size:16px;line-height:1.6;color:#465049;">${purpose}</p>`,
-    '<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 24px;"><tr><td bgcolor="#4A5D4E" style="border-radius:6px;background-color:#4A5D4E;">',
-    `<a href="${safeUrl}" style="display:inline-block;padding:14px 24px;color:#FFFFFF;text-decoration:none;font-size:16px;font-weight:700;line-height:1.2;">${actionLabel}</a>`,
-    '</td></tr></table>',
-    `<p style="margin:0 0 8px;font-size:14px;line-height:1.6;color:#5C665F;">${fallbackCopy}</p>`,
-    `<p style="margin:0 0 24px;font-size:14px;line-height:1.6;word-break:break-all;"><a href="${safeUrl}" style="color:${PRIMARY_COLOR};text-decoration:underline;word-break:break-all;">${safeUrl}</a></p>`,
-    `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#5C665F;">This link expires in ${expiryText}.</p>`,
+    actionBlock,
+    expiryBlock,
     `<p style="margin:0;font-size:14px;line-height:1.6;color:#5C665F;">${ignoreCopy}</p>`,
     '</td></tr>',
     '<tr><td style="padding:20px 32px;border-top:1px solid #E4E0D8;font-size:12px;line-height:1.5;color:#707872;">WeCooked &mdash; thoughtful meals, made together.</td></tr>',
@@ -129,7 +137,7 @@ function buildEmailChangeNotice({ pendingEmail }) {
   return {
     subject: 'A change to your WeCooked email was requested',
     text: `A request was made to change your WeCooked email to ${pendingEmail}. Your current email remains active until the new address is confirmed.`,
-    html: `<p>A request was made to change your WeCooked email to <strong>${safeEmail}</strong>.</p><p>Your current email remains active until the new address is confirmed.</p>`,
+    html: buildEmailHtml({ heading: 'Email change requested', purpose: `A request was made to change your WeCooked email to <strong>${safeEmail}</strong>. Your current email remains active until the new address is confirmed.`, ignoreCopy: 'If this was not you, change your password and contact support.' }),
   };
 }
 
@@ -138,7 +146,7 @@ function buildEmailChangeCompletedEmail({ email }) {
   return {
     subject: 'Your WeCooked email was changed',
     text: `Your WeCooked email was changed to ${email}. If you did not make this change, contact support.`,
-    html: `<p>Your WeCooked email was changed to <strong>${safeEmail}</strong>.</p><p>If you did not make this change, contact support.</p>`,
+    html: buildEmailHtml({ heading: 'Your email was changed', purpose: `Your WeCooked email was changed to <strong>${safeEmail}</strong>.`, ignoreCopy: 'If you did not make this change, contact support.' }),
   };
 }
 

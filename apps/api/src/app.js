@@ -12,6 +12,7 @@ const { errorMiddleware } = require('./middleware/error.middleware');
 const { deliveryPump, responseSignals } = require('./modules/notifications/notification-delivery.pump');
 const { verifyEmailPage } = require('./modules/auth/verify-email-page');
 const { resetPasswordPage } = require('./modules/auth/reset-password-page');
+const { verifyEmailChangePage } = require('./modules/auth/verify-email-change-page');
 
 // Render can route a request through more than one edge/load-balancer hop and
 // guarantees that the first X-Forwarded-For entry is the real client address.
@@ -93,6 +94,8 @@ function createApp({ pump = deliveryPump } = {}) {
   app.get('/verify-email', verifyEmailPage);
   // Web page for the emailed password-reset link, for the same reason.
   app.get('/reset-password', resetPasswordPage);
+  // Web page for the emailed email-change confirmation link.
+  app.get('/verify-email-change', verifyEmailChangePage);
   app.use('/api/v1', v1Routes);
 
   app.use(notFoundMiddleware);

@@ -18,16 +18,18 @@ const crypto = require('node:crypto');
  */
 
 const STYLE = `
-:root{color-scheme:light dark;--sage:#4a5d4e;--cream:#faf9f6;--ink:#1f2a22;--muted:#5b675e;--error:#a3261a;--ok:#2f6b3f}
-@media (prefers-color-scheme:dark){:root{--cream:#121a16;--ink:#eef2ee;--muted:#a9b5ac;--sage:#8fb097;--error:#ff9c91;--ok:#8fd3a0}}
+:root{color-scheme:light dark;--sage:#4a5d4e;--sage-deeper:#3c4b3f;--on-sage:#faf9f6;--cream:#faf9f6;--paper:#fff;--hairline:#dad3c4;--ink:#2a2f28;--muted:#5c665f;--error:#a3261a;--ok:#2f6b3f;--serif:"Playfair Display",Georgia,"Times New Roman",serif}
+@media (prefers-color-scheme:dark){:root{--cream:#1e211d;--paper:#2f342b;--hairline:#3a392f;--ink:#f2efe6;--muted:#b4bbb2;--error:#ff9c91;--ok:#8fd3a0}}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--cream);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{width:100%;max-width:420px;text-align:center}
-.brand{margin:0 0 24px;color:var(--sage);font-size:1.25rem;font-weight:800;letter-spacing:.02em}
-h1{margin:0 0 8px;font-size:1.5rem}
-p{margin:0 0 20px;color:var(--muted)}
-button,a.action{display:inline-block;min-width:200px;padding:14px 24px;border:0;border-radius:8px;background:var(--sage);color:#fff;font:inherit;font-weight:700;text-decoration:none;cursor:pointer}
-@media (prefers-color-scheme:dark){button,a.action{color:#10170f}}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--cream);color:var(--ink);font:16px/1.5 "Work Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{width:100%;max-width:440px;padding:36px 28px;background:var(--paper);border:1px solid var(--hairline);border-radius:20px;box-shadow:0 8px 28px rgba(42,47,40,.08);text-align:center}
+.brand{margin:0 0 20px;color:var(--sage);font:700 1.6rem/1.2 var(--serif);letter-spacing:.01em}
+@media (prefers-color-scheme:dark){.brand{color:#a9c4b0}}
+h1{margin:0 0 10px;font:600 1.75rem/1.25 var(--serif)}
+p{margin:0 0 22px;color:var(--muted)}
+button,a.action{display:inline-block;width:100%;padding:15px 24px;border:0;border-radius:14px;background:var(--sage);color:var(--on-sage);font:inherit;font-weight:600;text-align:center;text-decoration:none;cursor:pointer}
+button:hover,a.action:hover{background:var(--sage-deeper)}
+#hint{margin:16px 0 0;font-size:.9rem}
 button:disabled{opacity:.6;cursor:default}
 #status{min-height:1.5em;margin:0 0 20px;font-weight:600}
 #status.error{color:var(--error)}
@@ -53,6 +55,12 @@ const SCRIPT = `
     return;
   }
   button.hidden = false;
+
+  var hint = document.getElementById('hint');
+  openApp.addEventListener('click', function () {
+    hint.hidden = true;
+    setTimeout(function () { if (!document.hidden) hint.hidden = false; }, 1500);
+  });
 
   button.addEventListener('click', function () {
     button.disabled = true;
@@ -115,7 +123,8 @@ const HTML = `<!doctype html>
 <p id="intro">Confirm your email address to finish setting up your account.</p>
 <div id="status" role="status" aria-live="polite"></div>
 <button id="verify" type="button" hidden>Verify my email</button>
-<a id="open" class="action" href="wecooked://" hidden>Open WeCooked</a>
+<a id="open" class="action" href="wecooked://login" hidden>Open WeCooked</a>
+<p id="hint" hidden>If the app did not open, switch to WeCooked on this phone and log in. The link only works on a device with the app installed.</p>
 <noscript><p>This page needs JavaScript to verify your email.</p></noscript>
 </main>
 <script>${SCRIPT}</script>

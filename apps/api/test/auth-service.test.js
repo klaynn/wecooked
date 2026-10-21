@@ -12,6 +12,7 @@ process.env.JWT_ACCESS_SECRET = 'test-suite-access-secret-at-least-32-chars-long
 // email-service.test.js.
 process.env.PASSWORD_RESET_URL = 'http://localhost:5173/reset-password';
 process.env.EMAIL_VERIFICATION_URL = 'http://localhost:5173/verify-email';
+process.env.EMAIL_CHANGE_VERIFICATION_URL = 'wecooked://verify-email-change';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
