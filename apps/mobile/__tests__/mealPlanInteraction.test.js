@@ -154,16 +154,16 @@ function entry(overrides = {}) {
 
 it('shows the server reminder time in the pinned chip and opens its existing sheet', async () => {
   const { view } = await renderLoaded([entry({ reminder: { localTime: '18:30', timeZone: 'Asia/Manila' } })]);
-  expect(view.getByText('Cook at 18:30')).toBeOnTheScreen();
+  expect(view.getByText('Cook at 6:30 PM')).toBeOnTheScreen();
   fireEvent.press(view.getByLabelText('Reminder for Chicken Adobo'));
-  expect(view.getByText('Meal reminder')).toBeOnTheScreen();
+  expect(view.getByText('Cook reminder')).toBeOnTheScreen();
 });
 
 it('presents the reference reminder chip and opens the real reminder sheet for the selected meal', async () => {
   const { view } = await renderLoaded([entry()]);
   expect(view.getByText('Set a Cook Reminder')).toBeOnTheScreen();
   fireEvent.press(view.getByLabelText('Reminder for Chicken Adobo'));
-  expect(view.getByText('Meal reminder')).toBeOnTheScreen();
+  expect(view.getByText('Cook reminder')).toBeOnTheScreen();
   expect(view.getByText('Chicken Adobo')).toBeOnTheScreen();
 });
 
@@ -171,8 +171,9 @@ it('places Move beside the day plus and preserves the existing reminder action',
   const { view } = await renderLoaded([entry()]);
   const reminder = view.getByLabelText('Reminder for Chicken Adobo');
   fireEvent.press(reminder);
-  expect(view.getByText('Meal reminder')).toBeOnTheScreen();
-  fireEvent.press(view.getByText('Close'));
+  expect(view.getByText('Cook reminder')).toBeOnTheScreen();
+  // The backdrop sits outside the modal sheet, so assistive tech hides it; tapping it still closes.
+  fireEvent.press(view.getByLabelText('Close cook reminder', { includeHiddenElements: true }));
   const moveButton = view.getByLabelText('Move meals planned for Monday');
   const addButton = view.getByLabelText('Add recipe to Monday');
   const actionRow = view.getByTestId(`meal-plan-day-actions-${currentWeek()[0].dateKey}`);

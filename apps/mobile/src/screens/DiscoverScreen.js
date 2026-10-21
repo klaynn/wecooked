@@ -32,6 +32,7 @@ import {
 import { recipeTimeLabel } from '../utils/recipe';
 import { recipeCollectionPhaseAfterFailure } from '../utils/recipeFreshnessState';
 import {
+  DEFAULT_DISCOVER_SORT,
   activeFilterCount,
   discoverFilterQuery,
   normalizeDiscoverFilters,
@@ -361,7 +362,7 @@ export default function DiscoverScreen({ navigation, route }) {
     setRankingNotice(null);
     setSearch('');
     setDebouncedSearch('');
-    setAppliedFilters((current) => presetFilters('all', current.sort));
+    setAppliedFilters((current) => presetFilters('all', current.sort === 'relevance' ? DEFAULT_DISCOVER_SORT : current.sort));
   };
 
   const applyPreset = (key) => {
@@ -398,6 +399,10 @@ export default function DiscoverScreen({ navigation, route }) {
 
     invalidateForReplacement();
     setSearch(value);
+    if (!nextSemanticQuery) {
+      setAppliedFilters((current) => (current.sort === 'relevance'
+        ? { ...current, sort: DEFAULT_DISCOVER_SORT } : current));
+    }
     // Returning to the already-debounced query cannot rely on a state change
     // to schedule its replacement request. The nonce starts exactly one new
     // request after the incompatible visible-query owner was invalidated.
@@ -415,6 +420,10 @@ export default function DiscoverScreen({ navigation, route }) {
       return;
     }
     if (value !== currentSemanticQuery) invalidateForReplacement();
+    if (!value) {
+      setAppliedFilters((current) => (current.sort === 'relevance'
+        ? { ...current, sort: DEFAULT_DISCOVER_SORT } : current));
+    }
     setSearch(value);
     if (value === debouncedSearch) {
       setSearchRequestNonce((nonce) => nonce + 1);
@@ -670,6 +679,7 @@ export default function DiscoverScreen({ navigation, route }) {
         <DiscoverFiltersSheet
           visible={filtersOpen}
           appliedFilters={appliedFilters}
+          hasSearch={!!search.trim()}
           onCancel={() => setFiltersOpen(false)}
           onApply={applyAdvancedFilters}
         />

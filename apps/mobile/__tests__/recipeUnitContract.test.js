@@ -1,6 +1,7 @@
 import { RECIPE_UNITS, unitLabel } from '../src/api/recipeOptions';
 import {
   cookModeIngredientChecklist,
+  formatFriendlyQuantity,
   formatQuantity,
   ingredientPrimaryLine,
   scaleQuantity,
@@ -22,6 +23,7 @@ function sourceRegion(source, start, end) {
 
 const recipeDetailSource = readScreen('RecipeDetailScreen.js');
 const shoppingListSource = readScreen('ShoppingListScreen.js');
+const recipeUtilSource = fs.readFileSync(path.join(__dirname, '../src/utils/recipe.js'), 'utf8');
 
 describe('canonical Recipe unit contract', () => {
   const expected = ['g', 'kg', 'lb', 'oz', 'ml', 'l', 'tsp', 'tbsp', 'cup', 'piece', 'clove', 'slice', 'can', 'pack', 'bunch', 'pinch', 'toTaste'];
@@ -66,10 +68,10 @@ describe('canonical Recipe unit contract', () => {
     );
 
     expect(formatter).toMatch(/scaleQuantity\(entry\.quantity, opts\.selectedServings, opts\.baseServings\)/);
-    expect(formatter).toMatch(/const qty = formatRecipeDetailQuantity\(quantity\)/);
+    expect(formatter).toMatch(/const qty = formatFriendlyQuantity\(quantity\)/);
     const fractionWrapper = sourceRegion(
-      formatter,
-      'function formatRecipeDetailQuantity(value) {',
+      recipeUtilSource,
+      'export function formatFriendlyQuantity(value) {',
       '\n}'
     );
     expect(fractionWrapper).toMatch(/const formatted = formatQuantity\(value\)/);
@@ -97,14 +99,14 @@ describe('canonical Recipe unit contract', () => {
         'function ingredientDisplayRow(entry, opts) {', 'function ApiRecipeDetail(');
       // Evaluate the actual screen-local pure helpers with the real canonical
       // primitives; do not duplicate or mock their fraction/scaling arithmetic.
-      const displayRow = new Function('formatQuantity', 'scaleQuantity', 'unitLabel',
-        `${formatter}\nreturn ingredientDisplayRow;`)(formatQuantity, scaleQuantity, unitLabel);
+      const displayRow = new Function('formatFriendlyQuantity', 'scaleQuantity', 'unitLabel',
+        `${formatter}\nreturn ingredientDisplayRow;`)(formatFriendlyQuantity, scaleQuantity, unitLabel);
       const entry = { ingredient: { id: 'ingredient', name: 'Ingredient' }, quantity, unit };
       const before = JSON.stringify(entry);
       expect(displayRow(entry, { baseServings, selectedServings }).qtyText).toBe(shown);
       expect(formatQuantity(scaleQuantity(quantity, selectedServings, baseServings))).toBe(canonical);
       expect(cookModeIngredientChecklist({ servings: baseServings, ingredients: [entry] }, selectedServings))
-        .toEqual([{ name: 'Ingredient', qty: `${canonical} ${unit}` }]);
+        .toEqual([{ name: 'Ingredient', qty: shown }]);
       expect(JSON.stringify(entry)).toBe(before);
     });
 
@@ -120,7 +122,7 @@ describe('canonical Recipe unit contract', () => {
       'export default function ShoppingListScreen('
     );
 
-    expect(formatter).toMatch(/const quantity = formatQuantity\(item\.quantity\)/);
+    expect(formatter).toMatch(/const quantity = formatFriendlyQuantity\(item\.quantity\)/);
     expect(formatter).toMatch(/const unit = item\.unit \? unitLabel\(item\.unit\) : ''/);
     expect(formatter).toMatch(/return \[quantity, unit\]\.filter\(Boolean\)\.join\(' '\) \|\| null/);
     expect(formatter).not.toMatch(/item\.unit\s*===\s*['"](?:lb|oz)['"]/);
@@ -128,9 +130,9 @@ describe('canonical Recipe unit contract', () => {
     expect(rowPath).toMatch(/\{amount \? <Text style=\{styles\.qty\}>\{amount\}<\/Text> : null\}/);
   });
 
-  it.each([['lb', 0.75], ['oz', 8]])('renders %s unchanged in Cook Mode without conversion', (unit, quantity) => {
+  it.each([['lb', 0.75, '3/4 lb'], ['oz', 8, '8 oz']])('renders %s in Cook Mode with the same friendly fractions and no conversion', (unit, quantity, shown) => {
     const recipe = { servings: 4, ingredients: [{ ingredient: { name: 'Ingredient' }, quantity, unit }] };
-    expect(cookModeIngredientChecklist(recipe, 4)).toEqual([{ name: 'Ingredient', qty: `${quantity} ${unit}` }]);
+    expect(cookModeIngredientChecklist(recipe, 4)).toEqual([{ name: 'Ingredient', qty: shown }]);
   });
 
   it('keeps lb/oz available to the shared manual Shopping List picker mirror', () => {

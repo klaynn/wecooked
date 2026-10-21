@@ -6,6 +6,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { BowlMark } from '../theme/brandKit';
 import Input, { PasswordRequirements } from '../components/Input';
 import Button from '../components/Button';
+import StatusBanner from '../components/StatusBanner';
 import { useAuth } from '../context/AuthContext';
 import * as authService from '../api/authService';
 import {
@@ -204,11 +205,7 @@ export default function ResetPasswordScreen({ navigation, route }) {
                 style={{ marginBottom: spacing.sm }}
               />
 
-              {error ? (
-                <Text style={styles.statusError} accessibilityLiveRegion="polite">
-                  {error}
-                </Text>
-              ) : null}
+              <StatusBanner tone="error" message={error} />
 
               <Button
                 title="Reset Password"

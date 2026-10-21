@@ -20,6 +20,8 @@ import { getIngredientErrorMessage } from '../api/ingredientErrors';
 import { getSubstitutesFor } from '../api/substitutionService';
 import { getSubstitutionErrorMessage } from '../api/substitutionErrors';
 import { useAuth } from '../context/AuthContext';
+import { useShoppingList } from '../context/ShoppingListContext';
+import IngredientPickerModal from '../components/IngredientPickerModal';
 
 const SEARCH_DELAY_MS = 300;
 const SEARCH_LIMIT = 20;
@@ -62,6 +64,9 @@ export default function IngredientStudioScreen({ navigation, route }) {
   const { colors, shadow } = useTheme();
   const insets = useSafeAreaInsets();
   const { status: authStatus, user } = useAuth();
+  const { addItem } = useShoppingList();
+  const [addTarget, setAddTarget] = useState(null);
+  const [addedIds, setAddedIds] = useState(() => new Set());
   const styles = makeStyles(colors, shadow);
   const asTab = route?.name === 'Swaps';
   const routeContext = asTab ? null : route?.params?.recipeContext;
@@ -433,6 +438,22 @@ export default function IngredientStudioScreen({ navigation, route }) {
           {expanded ? (
             <View style={styles.expandedSwapDetails}>
               <Text style={styles.expandedSwapContext}>Catalog context: {primaryContext}</Text>
+              {addedIds.has(substitution.substitute.id) ? (
+                <View style={[styles.addToListButton, styles.addToListButtonDone]} accessibilityRole="text">
+                  <Ionicons name="checkmark" size={14} color={colors.sageDeep} />
+                  <Text style={[styles.addToListText, styles.addToListTextDone]}>Added to list</Text>
+                </View>
+              ) : (
+                <Pressable
+                  style={styles.addToListButton}
+                  onPress={() => setAddTarget({ id: substitution.substitute.id, name: substitution.substitute.name })}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Add ${substitution.substitute.name} to grocery list`}
+                >
+                  <Ionicons name="cart-outline" size={14} color={colors.onAccent} />
+                  <Text style={styles.addToListText}>Add {substitution.substitute.name.toLowerCase()} to list</Text>
+                </Pressable>
+              )}
               <Pressable
                 style={styles.swapDetailAction}
                 onPress={() => navigation.navigate('SwapDetail', { sourceIngredient: selected, substitution })}
@@ -515,7 +536,43 @@ export default function IngredientStudioScreen({ navigation, route }) {
           </Pressable>
         ) : (
           <>
-            <Text style={styles.pickerLabel}>INGREDIENT CATALOG</Text>
+            <View style={styles.labelRow}>
+              <Text style={styles.pickerLabel}>
+                INGREDIENT CATALOG{pagination ? ` · ${pagination.total} ingredients` : ''}
+              </Text>
+              {pagination ? (
+                <View style={styles.pager}>
+                  <Pressable
+                    style={[styles.pagerButton, (pagination.page <= 1 || pageLoading) && styles.pageButtonDisabled]}
+                    onPress={() => loadPage(pagination.page - 1)}
+                    disabled={pagination.page <= 1 || pageLoading}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel="Previous ingredient page"
+                    accessibilityState={{ disabled: pagination.page <= 1 || pageLoading }}
+                  >
+                    <Ionicons name="chevron-back" size={14} color={colors.sageDeep} />
+                  </Pressable>
+                  <View style={styles.pageStatus} accessibilityLiveRegion="polite">
+                    {pageLoading ? <ActivityIndicator size="small" color={colors.sageDeep} accessibilityLabel="Loading ingredient page" /> : null}
+                    <Text style={styles.pagerText} accessibilityLabel={`Page ${pagination.page} of ${pagination.totalPages}`}>
+                      Page {pagination.page} of {pagination.totalPages}
+                    </Text>
+                  </View>
+                  <Pressable
+                    style={[styles.pagerButton, (pagination.page >= pagination.totalPages || pageLoading) && styles.pageButtonDisabled]}
+                    onPress={() => loadPage(pagination.page + 1)}
+                    disabled={pagination.page >= pagination.totalPages || pageLoading}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel="Next ingredient page"
+                    accessibilityState={{ disabled: pagination.page >= pagination.totalPages || pageLoading }}
+                  >
+                    <Ionicons name="chevron-forward" size={14} color={colors.sageDeep} />
+                  </Pressable>
+                </View>
+              ) : null}
+            </View>
             <ScrollView
               horizontal
               keyboardShouldPersistTaps="handled"
@@ -560,28 +617,6 @@ export default function IngredientStudioScreen({ navigation, route }) {
             </ScrollView>
           </>
         )}
-        {pagination ? (
-          <View style={styles.pagination}>
-            <Pressable style={[styles.pageButton, (pagination.page <= 1 || pageLoading) && styles.pageButtonDisabled]}
-              onPress={() => loadPage(pagination.page - 1)} disabled={pagination.page <= 1 || pageLoading}
-              accessibilityRole="button" accessibilityLabel="Previous ingredient page"
-              accessibilityState={{ disabled: pagination.page <= 1 || pageLoading }}>
-              <Text style={styles.pageButtonText}>Previous</Text>
-            </Pressable>
-            <View style={styles.pageStatus} accessibilityLiveRegion="polite">
-              {pageLoading ? <ActivityIndicator size="small" color={colors.sageDeep} accessibilityLabel="Loading ingredient page" /> : null}
-              <Text style={styles.searchStatusText} accessibilityLabel={`Page ${pagination.page} of ${pagination.totalPages}`}>
-                Page {pagination.page} of {pagination.totalPages} · {pagination.total} ingredients
-              </Text>
-            </View>
-            <Pressable style={[styles.pageButton, (pagination.page >= pagination.totalPages || pageLoading) && styles.pageButtonDisabled]}
-              onPress={() => loadPage(pagination.page + 1)} disabled={pagination.page >= pagination.totalPages || pageLoading}
-              accessibilityRole="button" accessibilityLabel="Next ingredient page"
-              accessibilityState={{ disabled: pagination.page >= pagination.totalPages || pageLoading }}>
-              <Text style={styles.pageButtonText}>Next</Text>
-            </Pressable>
-          </View>
-        ) : null}
         {pageError ? <Pressable onPress={() => loadPage(pageErrorPage ?? pagination.page)} accessibilityRole="button" accessibilityLabel="Retry ingredient page" style={styles.pageRetry}><Text style={styles.searchErrorText}>{pageError} Tap to retry.</Text></Pressable> : null}
         </>
         ) : null}
@@ -639,6 +674,15 @@ export default function IngredientStudioScreen({ navigation, route }) {
           </View>
         )}
       </ScrollView>
+      <IngredientPickerModal
+        visible={!!addTarget}
+        lockedIngredient={addTarget}
+        onClose={() => setAddTarget(null)}
+        onAdd={addItem}
+        onAdded={() => {
+          if (addTarget) setAddedIds((current) => new Set(current).add(addTarget.id));
+        }}
+      />
     </View>
   );
 }
@@ -700,6 +744,7 @@ function makeStyles(colors, shadow) {
       color: colors.inkFaint,
       marginTop: spacing.md,
       marginBottom: spacing.sm,
+      flexShrink: 1,
     },
     chipRow: { gap: spacing.sm, paddingRight: spacing.lg, paddingBottom: spacing.xs },
     chip: {
@@ -730,12 +775,13 @@ function makeStyles(colors, shadow) {
       fontSize: typography.sizes.sm,
       color: colors.inkSoft,
     },
-    pagination: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, paddingVertical: spacing.xs },
-    pageStatus: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs },
-    pageButton: { minHeight: 36, minWidth: 72, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.paper },
-    pageButtonDisabled: { opacity: 0.45 },
-    pageButtonText: { fontFamily: typography.body.medium, fontSize: typography.sizes.xs, color: colors.sageDeep },
-    pageRetry: { paddingVertical: spacing.xs },
+    labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+    pager: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.md, marginBottom: spacing.sm },
+    pagerButton: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.paper },
+    pagerText: { fontFamily: typography.body.medium, fontSize: typography.sizes.xs, color: colors.inkSoft },
+    pageStatus: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    pageButtonDisabled: { opacity: 0.35 },
+    pageRetry: { paddingVertical: spacing.sm, alignItems: 'center' },
     searchErrorText: {
       fontFamily: typography.body.medium,
       fontSize: typography.sizes.sm,
@@ -861,6 +907,10 @@ function makeStyles(colors, shadow) {
     },
     expandedSwapDetails: { marginTop: spacing.sm, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.hairline, gap: spacing.sm },
     expandedSwapContext: { fontFamily: typography.body.fontFamily, fontSize: typography.sizes.xs, color: colors.inkSoft },
+    addToListButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 40, marginTop: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.sageDeep },
+    addToListButtonDone: { backgroundColor: colors.sagePale },
+    addToListText: { fontFamily: typography.body.semibold, fontSize: typography.sizes.sm, color: colors.onAccent },
+    addToListTextDone: { color: colors.sageDeep },
     swapDetailAction: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.sm, borderRadius: radius.md, backgroundColor: colors.sagePale },
     swapDetailActionText: { fontFamily: typography.body.semibold, fontSize: typography.sizes.sm, color: colors.sageDeep },
     guidancePill: {

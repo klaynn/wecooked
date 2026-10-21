@@ -152,9 +152,14 @@ describe('Two-factor authentication is a real enrollment flow, never a fake togg
     expect(code).not.toMatch(/Coming soon/);
   });
 
-  it('never logs, copies or shares the setup key', () => {
+  it('never logs the setup key; it leaves the screen only through the user\'s own copy / share / open-authenticator actions', () => {
     expect(code).not.toMatch(/console[.]/);
-    expect(code).not.toMatch(/Clipboard|Share[.]/);
+    // Product decision (owner): the key must be copyable so it can be entered in an authenticator app.
+    // The only outlets are the explicit buttons, never a silent clipboard write or a log.
+    expect(code).not.toMatch(/Clipboard/);
+    expect([...code.matchAll(/Share[.]share\(/g)]).toHaveLength(1);
+    expect(code).toMatch(/Share[.]share\(\{ message: mfaEnrollment[.]setupKey \}\)/);
+    expect([...code.matchAll(/Linking[.]openURL\(mfaEnrollment[.]provisioningUri\)/g)]).toHaveLength(1);
   });
 });
 

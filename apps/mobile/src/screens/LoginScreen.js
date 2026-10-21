@@ -16,6 +16,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { BowlMark, GoogleGlyph } from '../theme/brandKit';
 import Input from '../components/Input';
 import Button from '../components/Button';
+import StatusBanner from '../components/StatusBanner';
 import useGoogleSignIn from '../hooks/useGoogleSignIn';
 import { useAuth, AUTH_NOTICES } from '../context/AuthContext';
 import * as authService from '../api/authService';
@@ -25,11 +26,6 @@ import {
   getEmailValidationError,
   getLegacyPasswordValidationError,
 } from '../api/errorMessages';
-
-// Identical wording whether or not the address has an account — the screen must
-// never become an account-existence oracle.
-const RESET_REQUESTED =
-  'If an account exists for that email, password reset instructions have been sent.';
 
 export default function LoginScreen({ navigation }) {
   const { colors, isDark } = useTheme();
@@ -56,7 +52,6 @@ export default function LoginScreen({ navigation }) {
   }, [authNotice, consumeAuthNotice, navigation]);
 
   const submitting = activeAction === 'login';
-  const resetting = activeAction === 'reset';
   const googleSubmitting = activeAction === 'google' || google.loading;
   const busy = activeAction !== null || google.loading;
 
@@ -132,35 +127,12 @@ export default function LoginScreen({ navigation }) {
     }
   };
 
-  // Request step only. Goes straight to authService because it carries no
-  // session authority — no tokens are issued, and AuthContext (the auth
-  // boundary) has nothing to reconcile. The reset itself is completed off-device
-  // through the emailed link, so there is no route to navigate to here.
-  const requestPasswordReset = async () => {
+  // The reset request has its own screen (ForgotPasswordScreen); the email typed
+  // here is carried over so the cook does not have to type it twice.
+  const goForgotPassword = () => {
     if (inFlightRef.current) return;
     google.cancel();
-    setNotice(null);
-    setError(null);
-    const trimmedEmail = email.trim();
-    const emailError = getEmailValidationError(email);
-    if (emailError) {
-      setFieldErrors((current) => ({ ...current, email: emailError }));
-      return;
-    }
-    setFieldErrors((current) => ({ ...current, email: null }));
-    inFlightRef.current = true;
-    setActiveAction('reset');
-    try {
-      await authService.forgotPassword(trimmedEmail);
-      setNotice(RESET_REQUESTED);
-    } catch (err) {
-      const apiFieldErrors = getAuthFieldErrors(err, ['email']);
-      setFieldErrors((current) => ({ ...current, ...apiFieldErrors }));
-      if (Object.keys(apiFieldErrors).length === 0) setError(getAuthErrorMessage(err));
-    } finally {
-      inFlightRef.current = false;
-      setActiveAction(null);
-    }
+    navigation.navigate('ForgotPassword', { email: email.trim() });
   };
 
   const signInWithGoogle = async () => {
@@ -179,12 +151,10 @@ export default function LoginScreen({ navigation }) {
 
   // One polite live region for everything the form has to say back, so the
   // spinner-only states still announce what is happening.
+  // Progress text only; errors and notices are banners so they never collide with links.
   let status = null;
-  if (error) status = { text: error, tone: styles.statusError };
-  else if (notice) status = { text: notice, tone: styles.statusNotice };
-  else if (submitting) status = { text: 'Logging in…', tone: styles.statusMuted };
-  else if (resetting) status = { text: 'Sending reset instructions…', tone: styles.statusMuted };
-  else if (activeAction === 'resend') status = { text: 'Sending verification email…', tone: styles.statusMuted };
+  if (!error && !notice && submitting) status = { text: 'Logging in…', tone: styles.statusMuted };
+  else if (!error && !notice && activeAction === 'resend') status = { text: 'Sending verification email…', tone: styles.statusMuted };
 
   return (
     <View style={styles.root}>
@@ -252,34 +222,34 @@ export default function LoginScreen({ navigation }) {
 
           <Pressable
             hitSlop={8}
-            onPress={requestPasswordReset}
+            onPress={goForgotPassword}
             disabled={busy}
             style={({ pressed }) => [styles.forgotWrap, (pressed || busy) && styles.dim]}
             accessibilityRole="button"
             accessibilityLabel="Forgot password"
-            accessibilityHint="Emails reset instructions to the address entered above"
-            accessibilityState={{ disabled: busy, busy: resetting }}
+            accessibilityHint="Opens a screen where you can request a password reset email"
+            accessibilityState={{ disabled: busy }}
           >
             <Text style={styles.forgot}>Forgot password?</Text>
           </Pressable>
 
+          {needsVerification ? (
+            <StatusBanner
+              tone="warning"
+              message={error || "Your email isn't verified yet. Open the link we sent you, or get a new one."}
+              actionLabel="Resend verification email"
+              onAction={resendVerification}
+              actionBusy={activeAction === 'resend'}
+              actionDisabled={busy}
+            />
+          ) : (
+            <StatusBanner tone="error" message={error} />
+          )}
+          <StatusBanner tone="notice" message={notice} />
           {status && (
             <Text style={[styles.status, status.tone]} accessibilityLiveRegion="polite">
               {status.text}
             </Text>
-          )}
-
-          {needsVerification && (
-            <Pressable
-              hitSlop={8}
-              onPress={resendVerification}
-              disabled={busy}
-              style={({ pressed }) => [styles.forgotWrap, (pressed || busy) && styles.dim]}
-              accessibilityRole="button"
-              accessibilityLabel="Resend verification email"
-            >
-              <Text style={styles.forgot}>Resend verification email</Text>
-            </Pressable>
           )}
 
           <Button
@@ -376,7 +346,7 @@ function makeStyles(colors, isDark) {
       marginBottom: spacing.xxl,
     },
 
-    forgotWrap: { alignSelf: 'flex-end', marginTop: -spacing.xs },
+    forgotWrap: { alignSelf: 'flex-end', minHeight: 32, justifyContent: 'center' },
     forgot: {
       fontFamily: typography.body.bold,
       fontSize: 13,

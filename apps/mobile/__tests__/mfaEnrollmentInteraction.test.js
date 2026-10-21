@@ -11,6 +11,8 @@ jest.mock('react-native', () => {
     Platform: { OS: 'ios', select: (value) => value.ios ?? value.default },
     AppState: { addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
     BackHandler: { addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
+    Share: { share: jest.fn(async () => ({ action: 'sharedAction' })) },
+    Linking: { openURL: jest.fn(async () => true) },
   };
 });
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
@@ -99,13 +101,52 @@ test('starting enrollment posts an empty body to the authenticated endpoint and 
   expect(currentAuth.isLoggedIn).toBe(true);
 });
 
-test('the setup key is never persisted, selectable or sent anywhere except by the provider response', async () => {
+test('the setup key is never persisted or sent anywhere except by the provider response and an explicit share', async () => {
   const view = await openSecurity();
   await begin(view);
-  expect(view.getByText(SECRET).props.selectable).toBe(false);
+  expect(view.getByText(SECRET).props.selectable).toBe(true);
   expect(store.setRefreshToken).toHaveBeenCalledTimes(1); // only the sign-in earlier in this test
   expect(JSON.stringify(store.setRefreshToken.mock.calls)).not.toContain(SECRET);
   expect(JSON.stringify(store.setAccessToken.mock.calls)).not.toContain(SECRET);
+});
+
+test('the setup key can be copied or shared, and opened straight in an authenticator app', async () => {
+  const { Share, Linking } = require('react-native');
+  const view = await openSecurity();
+  await begin(view);
+  expect(view.getByText('Press and hold the key to copy it, or use the buttons below.')).toBeTruthy();
+  await press(view, 'Copy or share setup key');
+  expect(Share.share).toHaveBeenCalledWith({ message: SECRET });
+  await press(view, 'Open in authenticator app');
+  expect(Linking.openURL).toHaveBeenCalledWith('otpauth://totp/WeCooked:x?secret=' + SECRET);
+  expect(api.post).toHaveBeenCalledTimes(1); // nothing is sent to the server by copying
+});
+
+test('offers store links for the common authenticator apps without claiming which app will open', async () => {
+  const { Linking, Platform } = require('react-native');
+  const view = await openSecurity();
+  await begin(view);
+  expect(view.getByText('Using more than one authenticator? Copy the key and paste it into the one you want.')).toBeTruthy();
+  await press(view, 'Get Google Authenticator');
+  expect(Linking.openURL).toHaveBeenLastCalledWith('https://apps.apple.com/app/google-authenticator/id388497605');
+  await press(view, 'Get Microsoft Authenticator');
+  expect(Linking.openURL).toHaveBeenLastCalledWith('https://apps.apple.com/app/microsoft-authenticator/id983156458');
+  Platform.OS = 'android';
+  await press(view, 'Get Authy');
+  expect(Linking.openURL).toHaveBeenLastCalledWith('market://details?id=com.authy.authy');
+  Platform.OS = 'ios';
+});
+
+test('copy and open failures explain what to do instead of failing silently', async () => {
+  const { Share, Linking } = require('react-native');
+  Share.share.mockRejectedValueOnce(new Error('no share'));
+  Linking.openURL.mockRejectedValueOnce(new Error('no app'));
+  const view = await openSecurity();
+  await begin(view);
+  await press(view, 'Copy or share setup key');
+  expect(view.getByText("Couldn't open the share sheet. Press and hold the key to copy it instead.")).toBeTruthy();
+  await press(view, 'Open in authenticator app');
+  expect(view.getByText('No authenticator app was found on this phone. Copy the key and add it by hand.')).toBeTruthy();
 });
 
 test.each([['', 'empty'], ['12345', 'short'], ['1234567', 'long'], ['12 456', 'inner space'], ['abcdef', 'letters']])(

@@ -7,7 +7,7 @@ import TopBar from '../components/TopBar';
 import { getRecipe } from '../api/recipeService';
 import { getRecipeErrorMessage } from '../api/recipeErrors';
 import { unitLabel } from '../api/recipeOptions';
-import { formatQuantity } from '../utils/recipe';
+import { formatFriendlyQuantity } from '../utils/recipe';
 import useRecipeScreenRefresh from '../hooks/useRecipeScreenRefresh';
 
 const RECIPE_ID = /^[a-f\d]{24}$/i;
@@ -16,7 +16,7 @@ function ingredientRow(entry) {
   const name = typeof entry?.ingredient?.name === 'string' ? entry.ingredient.name.trim() : '';
   if (!name) return null;
   const quantity = entry.unit === 'toTaste' ? 'To taste' : [
-    formatQuantity(entry.quantity),
+    formatFriendlyQuantity(entry.quantity),
     entry.unit ? unitLabel(entry.unit) : '',
   ].filter(Boolean).join(' ');
   return { name, quantity, note: entry.note, optional: entry.optional };

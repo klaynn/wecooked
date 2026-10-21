@@ -5,6 +5,17 @@ import {
 
 export const UNAVAILABLE_CATEGORY_LABEL = 'Category unavailable';
 
+// Categories bought by feel, not by weight: the list shows just the name.
+// Display-only — the stored quantity and unit are untouched.
+export const AMOUNT_HIDDEN_CATEGORIES = Object.freeze([
+  'spice', 'herb', 'condiment', 'pantry', 'beverage',
+]);
+
+export function showsShoppingAmount(item) {
+  if (item?.type === 'custom') return false;
+  return !AMOUNT_HIDDEN_CATEGORIES.includes(item?.category);
+}
+
 export function groupShoppingListItems(items) {
   if (!Array.isArray(items) || items.length === 0) return [];
 

@@ -26,7 +26,9 @@ import { ApiError } from '../api/client';
 import * as authService from '../api/authService';
 import Input, { PasswordRequirements } from '../components/Input';
 import Button from '../components/Button';
+import StatusBanner from '../components/StatusBanner';
 import useGoogleSignIn from '../hooks/useGoogleSignIn';
+import { collapseWhitespace, getNameError } from '../utils/textValidation';
 import { useAuth, AUTH_NOTICES } from '../context/AuthContext';
 import {
   getAuthErrorMessage,
@@ -98,10 +100,10 @@ export function getRegistrationPasswordAutofillProps(platform) {
 }
 
 export function prepareRegistrationSubmission({ name, email, password }) {
-  const trimmedName = name.trim();
+  const trimmedName = collapseWhitespace(name);
   const trimmedEmail = email.trim();
   const fieldErrors = {
-    name: trimmedName ? null : 'Name is required.',
+    name: getNameError(name),
     email: getEmailValidationError(email),
     password: registrationPasswordError(password),
   };
@@ -269,12 +271,8 @@ export default function RegisterScreen({ navigation }) {
           <Text style={styles.subtitle}>
             We sent a verification link to {sentTo}. Open it, then log in to start cooking.
           </Text>
-          {resendNote ? (
-            <Text style={[styles.status, styles.statusMuted]} accessibilityLiveRegion="polite">
-              {resendNote}
-            </Text>
-          ) : null}
-          <Button title="Go to log in" onPress={goLogin} />
+          <StatusBanner tone="success" message={resendNote} />
+          <Button title="Go to log in" onPress={goLogin} style={{ marginTop: spacing.md }} />
           <Button
             title="Resend verification email"
             variant="ghost"
@@ -287,8 +285,7 @@ export default function RegisterScreen({ navigation }) {
   }
 
   let status = null;
-  if (error) status = { text: error, tone: styles.statusError };
-  else if (submitting) status = { text: 'Creating your account…', tone: styles.statusMuted };
+  if (!error && submitting) status = { text: 'Creating your account…', tone: styles.statusMuted };
 
   return (
     <View style={styles.root}>
@@ -418,6 +415,7 @@ export default function RegisterScreen({ navigation }) {
             )}
           </View>
 
+          <StatusBanner tone="error" message={error} />
           {status && (
             <Text style={[styles.status, status.tone]} accessibilityLiveRegion="polite">
               {status.text}

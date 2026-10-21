@@ -1,9 +1,9 @@
 // Substitution feature service for the mobile app — a READ-ONLY "what can I use
-// instead of this ingredient?" lookup, consumed only by the API Recipe Detail
-// ingredient rows:
+// instead of this ingredient?" lookup, consumed by the Cook Mode swap screen
+// ("Gather your ingredients" -> Substitute):
 //
-//   ApiRecipeDetail ingredient row
-//     -> SubstitutionsSheet
+//   CookMode ingredient row
+//     -> CookSwapScreen
 //     -> substitutionService.getSubstitutesFor(sourceIngredientId)
 //     -> api (src/api/client.js — shared, UNCHANGED)
 //     -> Express REST API (GET /api/v1/substitutions)

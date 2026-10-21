@@ -18,10 +18,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { typography, spacing, radius } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
 import RecipeImage from '../components/RecipeImage';
-import SubstitutionsSheet from '../components/SubstitutionsSheet';
+import { unitLabel } from '../api/recipeOptions';
+import { isValidSwapAmount } from '../utils/swapAmount';
 import { isCanonicalIngredientId } from '../api/substitutionService';
 import { getRecipeTimeEstimate } from '../api/recipeService';
 import { notify } from '../utils/alert';
+import {
+  cancelAllCookTimerNotifications,
+  cancelCookTimerNotification,
+  scheduleCookTimerNotification,
+} from '../notifications/cookTimerNotifications';
 import { useCookHistory } from '../context/CookHistoryContext';
 import { useAuth } from '../context/AuthContext';
 import { getCookHistoryErrorMessage } from '../api/cookHistoryErrors';
@@ -152,6 +158,7 @@ function CookModeSession({ navigation, route }) {
 
   const clearAllTimers = useCallback(() => {
     timersRef.current = {};
+    void cancelAllCookTimerNotifications();
     if (mountedRef.current) setTimers({});
   }, []);
 
@@ -180,8 +187,11 @@ function CookModeSession({ navigation, route }) {
 
   useEffect(() => {
     mountedRef.current = true;
+    // Drop alerts left over from an earlier session (e.g. the app was killed).
+    void cancelAllCookTimerNotifications();
     return () => {
       mountedRef.current = false;
+      void cancelAllCookTimerNotifications();
       timerGenerationRef.current += 1;
       promptGenerationRef.current += 1;
       activePromptRef.current = null;
@@ -285,6 +295,7 @@ function CookModeSession({ navigation, route }) {
     }
     setTimerError('');
     commitTimer(key, { status: COOK_TIMER_STATES.RUNNING, durationMs, remainingMs: durationMs, endAtMs });
+    void scheduleCookTimerNotification({ key, endAtMs, recipeTitle: recipe.title });
   };
 
   const startTimer = () => {
@@ -312,6 +323,7 @@ function CookModeSession({ navigation, route }) {
       return;
     }
     commitTimer(key, { ...current, status: COOK_TIMER_STATES.PAUSED, remainingMs, endAtMs: null });
+    void cancelCookTimerNotification(key);
   };
 
   const resumeTimer = () => {
@@ -321,6 +333,7 @@ function CookModeSession({ navigation, route }) {
     const endAtMs = createCookTimerEndAt(Date.now(), current.remainingMs);
     if (endAtMs === null) return;
     commitTimer(key, { ...current, status: COOK_TIMER_STATES.RUNNING, endAtMs });
+    void scheduleCookTimerNotification({ key, endAtMs, recipeTitle: recipe.title });
   };
 
   const resetTimer = () => {
@@ -328,6 +341,7 @@ function CookModeSession({ navigation, route }) {
     activePromptRef.current = null;
     invalidLengthFieldsRef.current.clear();
     commitTimer(focusKeyRef.current, IDLE_TIMER);
+    void cancelCookTimerNotification(focusKeyRef.current);
     setTimerInput({ hours: '', minutes: '', seconds: '' });
     setTimerError('');
   };
@@ -356,10 +370,13 @@ function CookModeSession({ navigation, route }) {
   const [checked, setChecked] = useState({});
   const [stepIndex, setStepIndex] = useState(0);
   const [substitutions, setSubstitutions] = useState({});
+  // Feedback for the gather step: the "not ready yet" warning (shown after a first
+  // Start tap) and a short confirmation after a swap is applied.
+  const [gatherNotice, setGatherNotice] = useState(false);
+  const [swapNotice, setSwapNotice] = useState(null);
   const defaultTimeComposition = selectedIngredients === recipe.ingredients
     && cookSpiceLevel === (recipe.cooking?.defaultSpiceLevel ?? null) && Object.keys(substitutions).length === 0;
   const timeEstimate = useServingTimeEstimate(recipe, cookServings, isApiRecipe && defaultTimeComposition);
-  const [substitutionRequest, setSubstitutionRequest] = useState(null);
   const activeSubstitutionRef = useRef(null);
   const substitutionSequenceRef = useRef(0);
   const spicePromptRef = useRef(null);
@@ -394,17 +411,19 @@ function CookModeSession({ navigation, route }) {
   const closeSubstitutionFinder = (request = activeSubstitutionRef.current) => {
     if (activeSubstitutionRef.current !== request) return;
     activeSubstitutionRef.current = null;
-    if (mountedRef.current) setSubstitutionRequest(null);
   };
 
   const openSubstitutionFinder = (ingredient, index) => {
     const current = gatherRef.current;
     if (!mountedRef.current || !canSelectSubstitutes || spicePromptRef.current || current.phase !== 'prep' || current.checked[index]
       || current.checklist[index]?.usageKey !== ingredient.usageKey || !isCanonicalIngredientId(ingredient.ingredientId)) return;
-    if (activeSubstitutionRef.current?.usageKey === ingredient.usageKey) return;
     const request = { usageKey: ingredient.usageKey, index, ingredient, sequence: ++substitutionSequenceRef.current };
     activeSubstitutionRef.current = request;
-    setSubstitutionRequest(request);
+    navigation.navigate('CookSwap', {
+      requestToken: request.sequence,
+      usageKey: ingredient.usageKey,
+      ingredient: { ingredientId: ingredient.ingredientId, name: ingredient.name, qty: ingredient.qty },
+    });
   };
 
   const confirmSubstitution = (request, selection) => {
@@ -416,8 +435,34 @@ function CookModeSession({ navigation, route }) {
     const next = { ...current.substitutions, [request.usageKey]: selection };
     gatherRef.current.substitutions = next;
     setSubstitutions(next);
+    const swapMessage = `Swapped ${request.ingredient.name} for ${selection.substitution.substitute.name}.`;
+    setSwapNotice(swapMessage);
     closeSubstitutionFinder(request);
   };
+
+  // The swap screen returns its choice as plain route params. It applies only
+  // while the request that issued the token is still the active one (same
+  // usage, spice level, recipe revision and gather phase), and is validated
+  // again here because it crossed a screen boundary.
+  const swapResult = route.params?.swapResult;
+  useEffect(() => {
+    if (!swapResult) return;
+    navigation.setParams?.({ swapResult: undefined });
+    const request = activeSubstitutionRef.current;
+    const selection = swapResult.selection;
+    const substitution = selection?.substitution;
+    if (!request || swapResult.requestToken !== request.sequence || swapResult.usageKey !== request.usageKey
+      || typeof substitution?.source?.id !== 'string' || typeof substitution?.substitute?.id !== 'string') return;
+    const confirmed = selection.quantityConfirmed === true;
+    if (confirmed ? !isValidSwapAmount(selection.quantity, selection.unit)
+      : (selection.quantity !== null || selection.unit !== null)) return;
+    confirmSubstitution(request, {
+      substitution,
+      quantity: confirmed ? selection.quantity.trim() : null,
+      unit: confirmed ? selection.unit : null,
+      quantityConfirmed: confirmed,
+    });
+  }, [swapResult]);
 
   const revertSubstitution = (usageKey, replacement) => {
     if (!mountedRef.current || gatherRef.current.substitutions[usageKey] !== replacement) return;
@@ -426,6 +471,7 @@ function CookModeSession({ navigation, route }) {
     delete next[usageKey];
     gatherRef.current.substitutions = next;
     setSubstitutions(next);
+    setSwapNotice(null);
   };
 
   const updateChecked = (next) => {
@@ -473,6 +519,27 @@ function CookModeSession({ navigation, route }) {
   const isLast = steps.length > 0 && safeStepIndex === steps.length - 1;
   const gathered = checklist.reduce((count, _, index) => count + (checked[index] ? 1 : 0), 0);
   const allChecked = checklist.length > 0 && gathered === checklist.length;
+  // Ready = checked off, or swapped for something else. Optional items never block.
+  const unresolved = checklist
+    .map((usage, index) => ({ usage, index }))
+    .filter(({ usage, index }) => !checked[index] && !substitutions[usage.usageKey] && !usage.optional);
+  const showGatherNotice = gatherNotice && unresolved.length > 0;
+  const gatherNoticeText = (() => {
+    const names = unresolved.slice(0, 3).map(({ usage }) => usage.name.replace(/ · optional$/, ''));
+    const extra = unresolved.length - names.length;
+    const list = names.join(', ') + (extra > 0 ? ` and ${extra} more` : '');
+    return `${unresolved.length} ingredient${unresolved.length === 1 ? ' is' : 's are'} not ready yet: ${list}. Check ${unresolved.length === 1 ? 'it' : 'them'} off, or tap Substitute if you don't have ${unresolved.length === 1 ? 'it' : 'them'}.`;
+  })();
+
+  useEffect(() => {
+    if (unresolved.length === 0 && gatherNotice) setGatherNotice(false);
+  }, [unresolved.length, gatherNotice]);
+
+  useEffect(() => {
+    if (!swapNotice) return undefined;
+    const timer = setTimeout(() => setSwapNotice(null), 5000);
+    return () => clearTimeout(timer);
+  }, [swapNotice]);
 
   const toggleAll = () => {
     updateChecked(allChecked ? {} : Object.fromEntries(checklist.map((_, index) => [index, true])));
@@ -493,6 +560,14 @@ function CookModeSession({ navigation, route }) {
 
   const startCooking = () => {
     if (steps.length === 0) return;
+    // First tap with items still open explains what is missing; tapping again
+    // ("Start anyway") goes ahead, so a missing swap can never trap the cook.
+    if (unresolved.length > 0 && !gatherNotice) {
+      setGatherNotice(true);
+      return;
+    }
+    setGatherNotice(false);
+    setSwapNotice(null);
     closeSubstitutionFinder();
     spicePromptRef.current = null;
     setStepIndex(0);
@@ -716,7 +791,7 @@ function CookModeSession({ navigation, route }) {
               const replacement = substitutions[ingredient.usageKey];
               const displayName = replacement ? replacement.substitution.substitute.name : ingredient.name;
               const displayQty = replacement
-                ? (replacement.quantityConfirmed ? `${replacement.quantity} ${replacement.unit}` : 'Quantity not confirmed')
+                ? (replacement.quantityConfirmed ? `${replacement.quantity} ${unitLabel(replacement.unit)}` : 'Quantity not confirmed')
                 : ingredient.qty;
               return (
                 <View key={ingredient.usageKey} style={styles.checkUsage}>
@@ -751,9 +826,9 @@ function CookModeSession({ navigation, route }) {
                     </View>
                   )}
                   {!isChecked && canSelectSubstitutes && isCanonicalIngredientId(ingredient.ingredientId) && (
-                    <Pressable style={styles.substitutionAction} onPress={() => openSubstitutionFinder(ingredient, index)} accessibilityRole="button" accessibilityLabel={`Find substitute for ${ingredient.name}, ingredient ${index + 1}`}>
-                      <Ionicons name="swap-horizontal" size={16} color={colors.sageDeep} />
-                      <Text style={styles.substitutionActionText}>Find substitute</Text>
+                    <Pressable style={styles.substituteLink} hitSlop={{ top: 6, bottom: 6, right: 12 }} onPress={() => openSubstitutionFinder(ingredient, index)} accessibilityRole="button" accessibilityLabel={`Find substitute for ${ingredient.name}, ingredient ${index + 1}`}>
+                      <Ionicons name="swap-horizontal" size={15} color={colors.sageDeep} />
+                      <Text style={styles.substituteLinkText}>Substitute</Text>
                     </Pressable>
                   )}
                 </View>
@@ -768,6 +843,19 @@ function CookModeSession({ navigation, route }) {
             )}
           </View>
         </ScrollView>
+
+        {swapNotice ? (
+          <View style={styles.swapNotice} accessibilityRole="alert" accessibilityLiveRegion="polite">
+            <Ionicons name="checkmark-circle" size={16} color={colors.sageDeep} />
+            <Text style={styles.swapNoticeText}>{swapNotice}</Text>
+          </View>
+        ) : null}
+        {showGatherNotice ? (
+          <View style={styles.gatherNotice} accessibilityRole="alert" accessibilityLiveRegion="polite">
+            <Ionicons name="alert-circle" size={18} color={colors.stone} />
+            <Text style={styles.gatherNoticeText}>{gatherNoticeText}</Text>
+          </View>
+        ) : null}
 
         <View style={[styles.prepFooter, { paddingBottom: insets.bottom + spacing.lg }]}>
           {checklist.length > 0 && (
@@ -786,20 +874,9 @@ function CookModeSession({ navigation, route }) {
             disabled={steps.length === 0}
           >
             <Ionicons name="play" size={15} color={colors.onAccent} />
-            <Text style={styles.startText}>Start cooking</Text>
+            <Text style={styles.startText}>{showGatherNotice ? 'Start anyway' : 'Start cooking'}</Text>
           </Pressable>
         </View>
-        {substitutionRequest && (
-          <SubstitutionsSheet
-            key={substitutionRequest.sequence}
-            visible
-            selectionKey={substitutionRequest.usageKey}
-            ingredient={{ id: substitutionRequest.ingredient.ingredientId, name: substitutionRequest.ingredient.name }}
-            originalUsage={substitutionRequest.ingredient}
-            onClose={() => closeSubstitutionFinder(substitutionRequest)}
-            onConfirmSelection={(selection) => confirmSubstitution(substitutionRequest, selection)}
-          />
-        )}
       </View>
     );
   }
@@ -1232,7 +1309,13 @@ function makeStyles(colors) {
       gap: 12,
       paddingVertical: 13,
     },
-    checkUsage: { borderBottomWidth: 1, borderBottomColor: colors.hairline },
+    checkUsage: { borderBottomWidth: 1, borderBottomColor: colors.hairline, paddingBottom: 6 },
+    substituteLink: { alignSelf: 'flex-start', marginLeft: 34, minHeight: 28, flexDirection: 'row', alignItems: 'center', gap: 6 },
+    substituteLinkText: { fontFamily: typography.body.medium, fontSize: 12.5, color: colors.sageDeep },
+    gatherNotice: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, marginHorizontal: spacing.xl, marginBottom: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.stoneLight, borderWidth: 1, borderColor: colors.stone },
+    gatherNoticeText: { flex: 1, fontFamily: typography.body.medium, fontSize: 12.5, lineHeight: 18, color: colors.ink },
+    swapNotice: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginHorizontal: spacing.xl, marginBottom: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.sagePale },
+    swapNoticeText: { flex: 1, fontFamily: typography.body.medium, fontSize: 12.5, color: colors.sageDeep },
     substitutionDetails: { paddingLeft: 34 },
     substitutedLabel: { fontFamily: typography.body.semibold, fontSize: 12, color: colors.inkSoft },
     originalUsage: { fontFamily: typography.body.fontFamily, fontSize: 12, lineHeight: 18, color: colors.inkSoft, marginTop: spacing.xs },

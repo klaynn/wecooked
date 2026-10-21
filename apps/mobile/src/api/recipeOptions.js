@@ -44,6 +44,15 @@ export const RECIPE_UNITS = [
   'toTaste',
 ];
 
+// Display-only grouping of RECIPE_UNITS for unit pickers. 'toTaste' is a
+// quantity-less unit, so quantity pickers (swap amounts) leave it out.
+export const RECIPE_UNIT_GROUPS = [
+  { label: 'Weight', units: ['g', 'kg', 'lb', 'oz'] },
+  { label: 'Volume', units: ['ml', 'l', 'tsp', 'tbsp', 'cup'] },
+  { label: 'Count', units: ['piece', 'clove', 'slice', 'can', 'pack', 'bunch', 'pinch'] },
+  { label: 'Other', units: ['toTaste'] },
+];
+
 export const RECIPE_SORTS = [
   'titleAsc', 'titleDesc', 'newest', 'oldest', 'prepTimeAsc',
   'prepTimeDesc', 'relevance', 'topRated',

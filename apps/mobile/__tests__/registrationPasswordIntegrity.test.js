@@ -10,6 +10,7 @@ jest.mock('react-native', () => ({
   View: 'View',
 }));
 
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));

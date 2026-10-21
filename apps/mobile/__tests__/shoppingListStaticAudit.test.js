@@ -124,8 +124,8 @@ describe('Canonical picker add authority chain', () => {
     );
     expect(submit).toMatch(/if \(!selected\)/);
     expect(submit).toMatch(/if \(!unit\)/);
-    expect(submit).toMatch(/const parsed = parseQuantity\(qty\)/);
-    expect(submit).toMatch(/quantity = parsed/);
+    expect(submit).toMatch(/const checked = validateQuantity\(qty, unit\)/);
+    expect(submit).toMatch(/quantity = checked\.value/);
     expect(submit).toMatch(/result = await onAdd\(\{ ingredientId: selected\.id, unit, quantity \}\)/);
     expect(submit).not.toMatch(/ingredientId:\s*(query|name)|setItems|shoppingListService/);
   });
@@ -160,7 +160,7 @@ describe('Ingredient picker accessibility follows real UI state', () => {
   });
 
   it('ties unit labels and selected state to the rendered unit and active predicate', () => {
-    const units = uniqueRegion(pickerCode, '{RECIPE_UNITS.map((u) => {', '})}');
+    const units = uniqueRegion(pickerCode, '{units.map((u) => {', '})}');
     expect(units).toMatch(/const active = unit === u/);
     expect(units).toMatch(/onPress=\{\(\) => pickUnit\(u\)\}/);
     expect(units).toMatch(/accessibilityRole="button"/);
@@ -183,7 +183,7 @@ describe('Ingredient picker accessibility follows real UI state', () => {
   });
 
   it('ties submit semantics to the same submit, canSubmit, and submitting values as Button', () => {
-    const footer = uniqueRegion(pickerCode, '<View style={styles.footer}>', '</KeyboardAvoidingView>');
+    const footer = uniqueRegion(pickerCode, '<View style={styles.footer}>', '</Modal>');
     expect(footer).toMatch(/accessible[\s\S]*?accessibilityRole="button"/);
     expect(footer).toMatch(/accessibilityLabel="Add item to shopping list"/);
     expect(footer).toMatch(/accessibilityState=\{\{ disabled: !canSubmit, busy: submitting \}\}/);
@@ -216,7 +216,7 @@ describe('Shopping List identity, states, and navigation', () => {
     expect(code).toMatch(/status === 'error' && items\.length === 0/);
     expect(code).toMatch(/error && items\.length > 0/);
     expect(code).toMatch(/Your shopping list is empty/);
-    expect(code).toMatch(/import \{ groupShoppingListItems \} from '\.\.\/utils\/shoppingListGrouping'/);
+    expect(code).toMatch(/import \{ groupShoppingListItems, showsShoppingAmount \} from '\.\.\/utils\/shoppingListGrouping'/);
     expect(code).toMatch(/const sections = groupShoppingListItems\(items\)/);
     const groups = region('sections.map(({ category, label, rows }) => (', '          ))');
     expect(groups).toMatch(/key=\{category \?\? 'category-unavailable'\}/);
@@ -243,7 +243,7 @@ describe('Shopping List identity, states, and navigation', () => {
 describe('SHOP3 bounded edit wiring and invariants', () => {
   it('opens only available rows by embedded item id and keeps checkbox/remove controls separate', () => {
     const row = region('function ItemRow', 'export default function ShoppingListScreen');
-    const editControl = uniqueRegion(row, "{!editing && available && item.type === 'ingredient' ? (", ') : null}');
+    const editControl = uniqueRegion(row, "{!editing && available && item.type === 'ingredient' && showsShoppingAmount(item) ? (",') : null}');
     expect(editControl).toMatch(/onPress=\{onEdit\}/);
     expect(editControl).toMatch(/Edit quantity and unit for \$\{primary\}/);
     expect(row).toMatch(/onPress=\{editing \? onRemove : onToggle\}/);
@@ -261,10 +261,11 @@ describe('SHOP3 bounded edit wiring and invariants', () => {
   });
 
   it('uses only canonical units and sends only quantity/unit for the captured item id', () => {
-    expect(editModalRaw).toMatch(/RECIPE_UNITS, unitLabel.*recipeOptions/);
+    expect(editModalRaw).toMatch(/RECIPE_UNITS, RECIPE_UNIT_GROUPS, unitLabel.*recipeOptions/);
     const submit = uniqueRegion(editModalCode, 'const submit = useCallback(async () => {', '}, [item, unit, quantity, onSave, onClose]);');
     expect(submit).toMatch(/onSave\(item\.id, \{ quantity: parsedQuantity, unit \}\)/);
-    expect(editModalCode).toMatch(/Number\.isFinite\(parsed\) && parsed > 0/);
+    expect(editModalCode).toMatch(/validateQuantity\(quantity, unit\)/);
+    expect(editModalCode).toMatch(/sanitizeQuantityInput\(value\)/);
     expect(submit).toMatch(/unit !== TO_TASTE/);
     expect(submit).not.toMatch(/ingredientId|ingredient:|category|isChecked|setItems|splice|merge|convert/);
   });

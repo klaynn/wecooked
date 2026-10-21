@@ -129,7 +129,7 @@ describe('Community M10A real integration', () => {
   it('keeps the teammate shell and unchanged tab navigation contract', () => {
     expect(SCREEN).toMatch(/<TopBar mode="title" title="Community"/);
     expect(SCREEN).not.toMatch(/See what other home cooks are making/);
-    expect(SCREEN).toMatch(/modePill: \{ minHeight: 42/);
+    expect(SCREEN).toMatch(/modePill: \{ minWidth: 44, minHeight: 44/);
     expect(SCREEN).toMatch(/styles\.composeCard/);
     expect(SCREEN).toMatch(/placeholder="Share what you're cooking\.\.\."/);
     expect(SCREEN).toMatch(/Tag a recipe \(optional\)/);
@@ -336,7 +336,7 @@ describe('Community M10A real integration', () => {
 
   it('preserves all Community modes and adds server-ranked Trending and For You', () => {
     expect(SCREEN).toMatch(/const FEED_TABS = \[[\s\S]*mode: FEED_ALL, label: 'All'[\s\S]*mode: FEED_FOR_YOU, label: 'For You'[\s\S]*mode: FEED_FOLLOWING, label: 'Following'[\s\S]*mode: FEED_TRENDING, label: 'Trending'[\s\S]*mode: FEED_SAVED, label: 'Saved'[\s\S]*\];/);
-    expect(SCREEN).toMatch(/FEED_TABS\.map\(\(\{ mode, label, icon \}\) =>/);
+    expect(SCREEN).toMatch(/FEED_TABS\.map\(\(\{ mode, label \}\) =>/);
     expect(SCREEN).toMatch(/listTrendingCommunityPosts/);
     expect(SCREEN).toMatch(/listForYouCommunityPosts/);
     expect(SCREEN).toMatch(/function isRankedFeed\(/);

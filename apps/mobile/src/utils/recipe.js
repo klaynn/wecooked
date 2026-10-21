@@ -64,6 +64,34 @@ export function formatQuantity(value) {
   return String(Math.round(value * 1000) / 1000);
 }
 
+// Render familiar fractions when the value is within 0.005 of one (so rounded
+// API values like 0.33/0.67 read as 1/3, 2/3). Otherwise keep the shared
+// formatter's decimal display. Presentation-only: stored and scaled numbers
+// stay numeric.
+export function formatFriendlyQuantity(value) {
+  const formatted = formatQuantity(value);
+  if (!formatted) return formatted;
+  const whole = Math.floor(value);
+  const fraction = value - whole;
+  const tolerance = 0.005;
+  if (fraction <= tolerance || 1 - fraction <= tolerance) return formatted;
+
+  const supportedDenominators = [2, 3, 4, 5, 6, 8];
+  let closest = null;
+  for (const denominator of supportedDenominators) {
+    for (let numerator = 1; numerator < denominator; numerator += 1) {
+      const difference = Math.abs(fraction - numerator / denominator);
+      if (!closest || difference < closest.difference) {
+        closest = { numerator, denominator, difference };
+      }
+    }
+  }
+
+  if (!closest || closest.difference > tolerance) return formatted;
+  const fractionText = `${closest.numerator}/${closest.denominator}`;
+  return whole > 0 ? `${whole} ${fractionText}` : fractionText;
+}
+
 // The primary display line for one structured ingredient usage entry:
 //   unit "toTaste"  -> "Black Pepper — to taste"   (quantity is always null)
 //   measurable      -> "1 kg Chicken"
@@ -162,7 +190,7 @@ export function cookModeIngredientUsages(recipe, selectedServings, fallbackLines
         qty = 'To taste';
       } else {
         const quantity = scaleQuantity(entry.quantity, displayServings, baseServings);
-        qty = [formatQuantity(quantity), entry.unit ? unitLabel(entry.unit) : '']
+        qty = [formatFriendlyQuantity(quantity), entry.unit ? unitLabel(entry.unit) : '']
           .filter(Boolean)
           .join(' ');
       }
@@ -171,6 +199,7 @@ export function cookModeIngredientUsages(recipe, selectedServings, fallbackLines
         name,
         qty,
         ingredientId: typeof entry.ingredient.id === 'string' ? entry.ingredient.id.trim() : null,
+        optional: entry.optional === true,
         usageKey: JSON.stringify([recipe?.id ?? null, recipe?.updatedAt ?? null, spiceLevel, usageIndex]),
       };
     })

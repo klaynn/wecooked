@@ -3,6 +3,7 @@ import { Pressable, ActivityIndicator, StyleSheet, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme/ThemeContext';
 import { useFavorites } from '../context/FavoritesContext';
+import { useToast } from '../context/ToastContext';
 
 // Shared favorite (heart) control for API-backed recipe surfaces
 // (Dashboard / Discover / API Recipe Detail / Saved).
@@ -30,6 +31,7 @@ export default function FavoriteHeart({
   const { colors } = useTheme();
   const { isFavorite, isPending, isInitializing, status, toggleFavorite, reload } = useFavorites();
   const [busy, setBusy] = useState(false);
+  const toast = useToast();
 
   const recipeId = recipe && recipe.id;
   const saved = isFavorite(recipeId);
@@ -49,6 +51,9 @@ export default function FavoriteHeart({
       const res = await toggleFavorite(recipe);
       if (res && res.ok === false && res.error && !res.pendingIgnored && !res.noop) {
         Alert.alert('', res.error);
+      } else if (res && res.ok !== false && !res.pendingIgnored && !res.noop) {
+        // `saved` is the state before the tap, so the new state is its opposite.
+        toast.show(saved ? 'Removed from favorites' : 'Saved to favorites', { icon: saved ? 'heart-dislike' : 'heart' });
       }
     } finally {
       setBusy(false);

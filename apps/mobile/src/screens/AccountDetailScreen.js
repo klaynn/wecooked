@@ -21,6 +21,8 @@ import {
   togglePreset,
 } from '../account/accountPreferences';
 
+import { collapseWhitespace, getBioError, getNameError } from '../utils/textValidation';
+
 const MAX_NAME_LENGTH = 100;
 const MAX_BIO_LENGTH = 500;
 const MAX_ENTRY_LENGTH = 50;
@@ -112,8 +114,10 @@ export default function AccountDetailsScreen({ navigation }) {
   };
   const isCurrent = (operation) => operationRef.current === operation && generationRef.current === operation.generation && ownerRef.current === operation.ownerId;
   const finishOperation = (operation) => { if (isCurrent(operation)) { operationRef.current = null; setPendingKind(null); } };
-  const trimmedName = name.trim();
-  const nameInvalid = trimmedName.length === 0;
+  const trimmedName = collapseWhitespace(name);
+  const nameError = getNameError(name);
+  const nameInvalid = nameError !== null;
+  const bioError = getBioError(bio);
   const initial = (trimmedName || user?.name || 'A').charAt(0).toUpperCase();
   const cookingLevelLabel = COOKING_LEVELS.find(([value]) => value === user?.cookingLevel)?.[1];
   const busy = pendingKind !== null;
@@ -138,12 +142,12 @@ export default function AccountDetailsScreen({ navigation }) {
   const makeRemove = (list, setList, setError) => (item) => { if (!busy) { setList(list.filter((entry) => entry !== item)); setError(null); } };
 
   const handleSave = async () => {
-    setFormError(null); if (nameInvalid) return;
+    setFormError(null); if (nameInvalid || bioError) return;
     const operation = beginOperation('save'); if (!operation) return;
     try {
       const updated = await updateProfile({
         name: trimmedName,
-        bio,
+        bio: bio.trim(),
         cookingLevel,
         preferences: {
           dietaryPreferences: normalizePreferenceValues(dietary),
@@ -214,15 +218,15 @@ export default function AccountDetailsScreen({ navigation }) {
         {avatarError ? <Text style={styles.formError}>{avatarError}</Text> : null}
       </View>
       <Input label="Name" icon="person-outline" value={name} onChangeText={setName} maxLength={MAX_NAME_LENGTH} editable={!busy} />
-      {nameInvalid ? <Text style={styles.fieldError}>Name is required.</Text> : null}
+      {nameInvalid ? <Text style={styles.fieldError} accessibilityRole="alert">{nameError}</Text> : null}
       <Text style={styles.label}>Email</Text><View style={styles.readonlyRow}><Ionicons name="mail-outline" size={17} color={colors.inkFaint} /><Text style={styles.readonlyValue}>{user?.email}</Text></View><Pressable onPress={() => navigation.navigate('Security')} accessibilityRole="button"><Text style={styles.caption}>Manage email changes in Security.</Text></Pressable>
-      <Text style={styles.label}>Bio</Text><TextInput style={styles.bioInput} value={bio} onChangeText={setBio} maxLength={MAX_BIO_LENGTH} multiline editable={!busy} accessibilityLabel="Bio" /><Text style={styles.count}>{bio.length}/{MAX_BIO_LENGTH}</Text>
+      <Text style={styles.label}>Bio</Text><TextInput style={styles.bioInput} value={bio} onChangeText={setBio} maxLength={MAX_BIO_LENGTH} multiline editable={!busy} accessibilityLabel="Bio" /><Text style={styles.count}>{bio.length}/{MAX_BIO_LENGTH}</Text>{bioError ? <Text style={styles.fieldError} accessibilityRole="alert">{bioError}</Text> : null}
       <Text style={styles.label}>Cooking level</Text><View style={styles.levelRow} accessibilityRole="radiogroup">{COOKING_LEVELS.map(([value, label]) => <Pressable key={value} style={[styles.levelButton, cookingLevel === value && styles.levelButtonSelected]} onPress={() => setCookingLevel(value)} disabled={busy} accessibilityRole="radio" accessibilityState={{ checked: cookingLevel === value }} accessibilityLabel={label}><Text style={[styles.levelText, cookingLevel === value && styles.levelTextSelected]}>{label}</Text></Pressable>)}</View>
       <Input label="Password" icon="lock-closed-outline" value="••••••••••" secureTextEntry editable={false} rightAction="Change Password" onRightActionPress={() => navigation.navigate('Security')} />
       <PreferenceSection title="Dietary Preferences" placeholder="Add a dietary preference" presets={DIETARY_PRESETS} items={dietary} error={dietaryError} onAdd={makeAdd(dietary, setDietary, setDietaryError)} onEdit={makeEdit(dietary, setDietary, setDietaryError)} onRemove={makeRemove(dietary, setDietary, setDietaryError)} onTogglePreset={makeToggle(dietary, setDietary, setDietaryError)} colors={colors} styles={styles} disabled={busy} />
       <PreferenceSection title="Allergies & Ingredients to Avoid" placeholder="Add an allergy or ingredient" presets={ALLERGY_PRESETS} items={allergies} error={allergyError} onAdd={makeAdd(allergies, setAllergies, setAllergyError)} onEdit={makeEdit(allergies, setAllergies, setAllergyError)} onRemove={makeRemove(allergies, setAllergies, setAllergyError)} onTogglePreset={makeToggle(allergies, setAllergies, setAllergyError)} colors={colors} styles={styles} disabled={busy} />
       {formError ? <Text style={styles.formError}>{formError}</Text> : null}
-      <Button title="Save Changes" variant="primary" onPress={handleSave} loading={pendingKind === 'save'} disabled={busy || nameInvalid} style={{ marginTop: spacing.lg }} />
+      <Button title="Save Changes" variant="primary" onPress={handleSave} loading={pendingKind === 'save'} disabled={busy || nameInvalid || !!bioError} style={{ marginTop: spacing.lg }} />
     </ScrollView>
   </View>;
 }

@@ -27,7 +27,7 @@ describe('MealPlan real backend integration', () => {
     expect(screen).not.toMatch(/dayDateBadge/);
     expect(screen).toMatch(/<Text style=\{styles\.title\}>Meal Plan<\/Text>/);
     expect(screen).toMatch(/style=\{\[styles\.reminderChip, entry\.reminder && styles\.reminderChipOn\]\}/);
-    expect(screen).toMatch(/entry\.reminder\?\.localTime \? `Cook at \$\{entry\.reminder\.localTime\}` : 'Set a Cook Reminder'/);
+    expect(screen).toMatch(/entry\.reminder\?\.localTime \? `Cook at \$\{fmtClock\(entry\.reminder\.localTime\)\}` : 'Set a Cook Reminder'/);
     expect(screen).toMatch(/hitSlop=\{\{ top: 9, bottom: 9 \}\}/);
     expect(screen).toMatch(/notifications-outline'\} size=\{12\}/);
     expect(screen).toMatch(/reminderChip:\s*\{[^\n]*paddingHorizontal:\s*10, paddingVertical:\s*5/);
@@ -205,5 +205,14 @@ describe('MOBILE-MEAL3 frozen drag contract', () => {
     expect(screen).toMatch(/openDayMove\(day\)/);
     expect(moveSheet).toMatch(/shiftWeek\(date, -1\)/);
     expect(moveSheet).toMatch(/shiftWeek\(date, 1\)/);
+  });
+});
+
+describe('meal plan drag handle', () => {
+  it('is a plain View carrying the pan handlers, because a Pressable overrides them and the drag never starts', () => {
+    const handle = screen.slice(screen.indexOf('function MealPlanDragHandle'), screen.indexOf('export default function MealPlanScreen'));
+    expect(handle).toMatch(/<View\s+\{\.\.\.responder\.panHandlers\}/);
+    expect(handle).not.toMatch(/<Pressable\s+\{\.\.\.responder\.panHandlers\}/);
+    expect(handle).toMatch(/collapsable=\{false\}/);
   });
 });

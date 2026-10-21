@@ -181,10 +181,12 @@ describe('RecipeDetail (API mode) keeps selection and controls in their approved
     expect(raw).toMatch(/ddShoppingButton: \{[\s\S]*?borderRadius: radius\.pill/);
     expect(apiCode).toMatch(/style=\{styles\.ddShoppingButton\}\s+hitSlop=\{2\}/);
     expect(raw).toMatch(/ddStepperBtn: \{[\s\S]*?borderRadius: radius\.pill/);
-    expect(raw).toMatch(/function formatRecipeDetailQuantity\(value\)/);
-    expect(raw).toMatch(/const tolerance = 0\.005/);
-    expect(raw).toMatch(/const supportedDenominators = \[2, 3, 4, 5, 6, 8\]/);
-    expect(raw).toMatch(/closest\.difference > tolerance/);
+    const util = fs.readFileSync(path.join(__dirname, '../src/utils/recipe.js'), 'utf8');
+    expect(raw).toMatch(/formatFriendlyQuantity\(quantity\)/);
+    expect(util).toMatch(/export function formatFriendlyQuantity\(value\)/);
+    expect(util).toMatch(/const tolerance = 0\.005/);
+    expect(util).toMatch(/const supportedDenominators = \[2, 3, 4, 5, 6, 8\]/);
+    expect(util).toMatch(/closest\.difference > tolerance/);
   });
 });
 

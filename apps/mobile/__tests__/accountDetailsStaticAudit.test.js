@@ -88,7 +88,7 @@ describe('MOBILE-PROFILE2 Account Details source contract', () => {
   it('sends only owned profile fields during save', () => {
     const call = raw.match(/updateProfile\(\{([^;]+?)\}\);/s);
     expect(call).not.toBeNull();
-    expect(call[1]).toMatch(/name: trimmedName,\s*bio,\s*cookingLevel/);
+    expect(call[1]).toMatch(/name: trimmedName,\s*bio: bio\.trim\(\),\s*cookingLevel/);
     expect(call[1]).toMatch(/dietaryPreferences: normalizePreferenceValues\(dietary\)/);
     expect(call[1]).toMatch(/allergies: normalizePreferenceValues\(allergies\)/);
     expect(call[1]).not.toMatch(/avatarUrl|assetId|role|status|email|userId/);

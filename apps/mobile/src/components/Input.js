@@ -236,7 +236,7 @@ function makeStyles(colors) {
       marginTop: spacing.xs,
     },
     errorText: { color: colors.error },
-    requirements: { marginTop: -spacing.sm, marginBottom: spacing.md },
+    requirements: { marginTop: spacing.xs, marginBottom: spacing.md },
     requirementsTitle: {
       fontFamily: typography.body.semibold,
       fontSize: typography.sizes.sm,

@@ -33,7 +33,7 @@ import { classifyRecipeDetailFailure } from '../utils/recipeFreshnessState';
 import { authoredSpiceLevels, selectedCookingIngredients } from '../utils/cookingSelection';
 import {
   formatMinutes,
-  formatQuantity,
+  formatFriendlyQuantity,
   hasRecipeDetailData,
   ingredientDisplayText,
   recipeBadges,
@@ -298,40 +298,12 @@ function ingredientDisplayRow(entry, opts) {
     qtyText = 'To taste';
   } else {
     const quantity = scaleQuantity(entry.quantity, opts.selectedServings, opts.baseServings);
-    const qty = formatRecipeDetailQuantity(quantity);
+    const qty = formatFriendlyQuantity(quantity);
     const unit = entry.unit ? unitLabel(entry.unit) : '';
     qtyText = [qty, unit].filter(Boolean).join(' ') || null;
   }
 
   return { id, name, note: entry.note || null, optional: !!entry.optional, qtyText };
-}
-
-// Render familiar fractions when the scaled value is within 0.005 of one (so
-// rounded API values like 0.33/0.67 read as 1/3, 2/3). Otherwise keep the
-// shared formatter's decimal display.
-// This is presentation-only: scaling and shopping payloads keep numeric values.
-function formatRecipeDetailQuantity(value) {
-  const formatted = formatQuantity(value);
-  if (!formatted) return formatted;
-  const whole = Math.floor(value);
-  const fraction = value - whole;
-  const tolerance = 0.005;
-  if (fraction <= tolerance || 1 - fraction <= tolerance) return formatted;
-
-  const supportedDenominators = [2, 3, 4, 5, 6, 8];
-  let closest = null;
-  for (const denominator of supportedDenominators) {
-    for (let numerator = 1; numerator < denominator; numerator += 1) {
-      const difference = Math.abs(fraction - numerator / denominator);
-      if (!closest || difference < closest.difference) {
-        closest = { numerator, denominator, difference };
-      }
-    }
-  }
-
-  if (!closest || closest.difference > tolerance) return formatted;
-  const fractionText = `${closest.numerator}/${closest.denominator}`;
-  return whole > 0 ? `${whole} ${fractionText}` : fractionText;
 }
 
 function useServingTimeEstimate(recipe, servings, enabled) {
@@ -936,6 +908,7 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
                       key={value}
                       style={[styles.ddNutritionOption, nutritionView === value && styles.ddNutritionOptionSelected]}
                       onPress={() => setNutritionView(value)}
+                      hitSlop={{ top: 5, bottom: 5 }}
                       accessibilityRole="radio"
                       accessibilityLabel={`Nutrition view: ${label}`}
                       accessibilityState={{ checked: nutritionView === value }}
@@ -1300,8 +1273,8 @@ function makeStyles(colors) {
     ddNutritionTitle: { fontFamily: typography.display.fontFamily, fontSize: 16, color: colors.ink },
     ddNutritionToggle: { fontFamily: typography.body.bold, fontSize: 12.5, color: colors.sageDeep },
     ddNutritionBody: { marginTop: spacing.md },
-    ddNutritionSelector: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, padding: spacing.xs, marginBottom: spacing.md, borderRadius: radius.md, backgroundColor: colors.creamDeep },
-    ddNutritionOption: { flexGrow: 1, flexBasis: 110, minHeight: 48, paddingHorizontal: spacing.sm, justifyContent: 'center', alignItems: 'center', borderRadius: radius.sm },
+    ddNutritionSelector: { flexDirection: 'row', alignSelf: 'stretch', gap: 3, padding: 3, marginBottom: spacing.md, borderRadius: radius.md, backgroundColor: colors.creamDeep },
+    ddNutritionOption: { flex: 1, minHeight: 38, paddingHorizontal: spacing.sm, justifyContent: 'center', alignItems: 'center', borderRadius: radius.sm },
     ddNutritionOptionSelected: { backgroundColor: colors.paper },
     ddNutritionOptionText: { fontFamily: typography.body.medium, fontSize: 12.5, color: colors.inkSoft },
     ddNutritionOptionTextSelected: { fontFamily: typography.body.semibold, color: colors.ink },

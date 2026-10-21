@@ -83,7 +83,7 @@ function MultiChoiceGroup({ label, options, values, onChange, styles }) {
   );
 }
 
-export default function DiscoverFiltersSheet({ visible, appliedFilters, onCancel, onApply }) {
+export default function DiscoverFiltersSheet({ visible, appliedFilters, onCancel, onApply, hasSearch = true }) {
   const { colors } = useTheme();
   const styles = makeStyles(colors);
   const [draft, setDraft] = useState(() => draftFromFilters(appliedFilters));
@@ -218,7 +218,11 @@ export default function DiscoverFiltersSheet({ visible, appliedFilters, onCancel
     onCancel();
   };
 
+  // Relevance ranks text-search matches, so it needs a search term.
+  const relevanceBlocked = draft.sort === 'relevance' && !hasSearch;
+
   const apply = () => {
+    if (relevanceBlocked) return;
     const result = validateDiscoverFilterDraft(draft);
     setPrepError(result.prepError);
     if (!result.filters) return;
@@ -471,6 +475,11 @@ export default function DiscoverFiltersSheet({ visible, appliedFilters, onCancel
                 onChange={(sort) => setDraft((current) => ({ ...current, sort }))}
                 styles={styles}
               />
+              {relevanceBlocked ? (
+                <Text style={styles.errorText} accessibilityRole="alert">
+                  Enter a search term to sort by Relevance.
+                </Text>
+              ) : null}
 
             </View>
 
@@ -484,10 +493,12 @@ export default function DiscoverFiltersSheet({ visible, appliedFilters, onCancel
                 <Text style={styles.resetText}>Reset</Text>
               </Pressable>
               <Pressable
-                style={styles.applyButton}
+                style={[styles.applyButton, relevanceBlocked && styles.applyButtonDisabled]}
                 onPress={apply}
+                disabled={relevanceBlocked}
                 accessibilityRole="button"
                 accessibilityLabel="Apply recipe filters"
+                accessibilityState={{ disabled: relevanceBlocked }}
               >
                 <Text style={styles.applyText}>Show recipes</Text>
               </Pressable>
@@ -688,6 +699,7 @@ function makeStyles(colors) {
       borderRadius: radius.md,
       backgroundColor: colors.sageDeep,
     },
+    applyButtonDisabled: { opacity: 0.45 },
     applyText: {
       fontFamily: typography.body.semibold,
       fontSize: typography.sizes.base,

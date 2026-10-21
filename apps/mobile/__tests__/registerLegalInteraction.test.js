@@ -27,6 +27,7 @@ jest.mock('react-native', () => {
     },
   };
 });
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
   SafeAreaProvider: ({ children }) => children,
@@ -338,7 +339,7 @@ it('keeps registration mounted behind its policy sheet and removes it on auth tr
     'LandingScreen', 'LoginScreen', 'MainTabs', 'DiscoverScreen', 'TrendingScreen', 'SavedScreen',
     'CollectionDetailScreen', 'AssistantScreen', 'MealPlanScreen',
     'IngredientStudioScreen', 'SwapDetailScreen', 'RecipeDetailScreen',
-    'RecipeReviewsScreen', 'CookingHistoryScreen', 'CookModeScreen',
+    'RecipeReviewsScreen', 'CookingHistoryScreen', 'CookModeScreen', 'CookSwapScreen',
     'ShoppingListScreen', 'AccountDetailScreen', 'SettingsScreen',
     'SecurityScreen', 'NotificationsScreen', 'HelpCenterScreen', 'AboutScreen',
     'LicensesScreen', 'ResetPasswordScreen', 'VerifyEmailScreen',

@@ -186,6 +186,7 @@ describe('RootNavigator — non-tab destinations stay registered & reachable', (
       'RecipeReviews',
       'CookingHistory',
       'CookMode',
+      'CookSwap',
       'List',
       'AccountDetails',
       'Settings',
@@ -203,6 +204,7 @@ describe('RootNavigator — non-tab destinations stay registered & reachable', (
       'Landing',
       'Login',
       'Register',
+      'ForgotPassword',
       'Terms',
       'Privacy',
       'ResetPassword',
@@ -222,7 +224,7 @@ describe('RootNavigator — non-tab destinations stay registered & reachable', (
     expect(rootNav).not.toMatch(/name="(?:Guest|GuestBrowse|PublicRecipes)"/);
   });
 
-  it.each(['MainTabs', 'Discover', 'Trending', 'Saved', 'Assistant', 'MealPlan', 'List', 'IngredientStudio', 'SwapDetail', 'RecipeDetail', 'RecipeIngredients', 'RecipeReviews', 'CookingHistory', 'CookMode', 'AccountDetails', 'Settings'])(
+  it.each(['MainTabs', 'Discover', 'Trending', 'Saved', 'Assistant', 'MealPlan', 'List', 'IngredientStudio', 'SwapDetail', 'RecipeDetail', 'RecipeIngredients', 'RecipeReviews', 'CookingHistory', 'CookMode', 'CookSwap', 'AccountDetails', 'Settings'])(
     'registers the "%s" stack route',
     (name) => {
       expect(stack).toContain(name);

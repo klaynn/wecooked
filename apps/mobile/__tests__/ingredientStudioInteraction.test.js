@@ -44,6 +44,9 @@ jest.mock('../src/api/substitutionErrors', () => ({
 }));
 let mockAuth = { status: 'authenticated', user: { id: 'user-a' } };
 jest.mock('../src/context/AuthContext', () => ({ useAuth: () => mockAuth }));
+const mockAddItem = jest.fn();
+jest.mock('../src/context/ShoppingListContext', () => ({ useShoppingList: () => ({ addItem: mockAddItem }) }));
+jest.mock('../src/components/IngredientPickerModal', () => 'IngredientPickerModal');
 
 const { act, cleanup, fireEvent, render, waitFor } = require('@testing-library/react-native');
 const { searchIngredientsStrict } = require('../src/api/ingredientService');
@@ -148,6 +151,33 @@ it('opens the selected ingredient substitution with its paired catalog context',
     sourceIngredient: A,
     substitution,
   });
+});
+
+it('adds an expanded substitute to the grocery list through the locked ingredient picker', async () => {
+  const substitution = {
+    id: 'cccccccccccccccccccccccc',
+    source: A,
+    substitute: { id: 'dddddddddddddddddddddddd', name: 'Rice Vinegar' },
+    contexts: ['cooking'],
+    notes: 'A milder option for dressings.',
+  };
+  getSubstitutesFor.mockResolvedValue({ substitutes: [substitution] });
+  const view = renderRecipeStudio([A]);
+
+  fireEvent.press(view.getByLabelText('Apple'));
+  fireEvent.press(await view.findByLabelText('Show Rice Vinegar substitution details. Context: cooking'));
+  expect(view.UNSAFE_getByType('IngredientPickerModal').props.visible).toBe(false);
+
+  fireEvent.press(view.getByLabelText('Add Rice Vinegar to grocery list'));
+  const picker = view.UNSAFE_getByType('IngredientPickerModal');
+  expect(picker.props.visible).toBe(true);
+  expect(picker.props.lockedIngredient).toEqual({ id: 'dddddddddddddddddddddddd', name: 'Rice Vinegar' });
+  expect(picker.props.onAdd).toBe(mockAddItem);
+
+  act(() => { picker.props.onAdded(); picker.props.onClose(); });
+  expect(view.UNSAFE_getByType('IngredientPickerModal').props.visible).toBe(false);
+  expect(view.getByText('Added to list')).toBeOnTheScreen();
+  expect(view.queryByLabelText('Add Rice Vinegar to grocery list')).toBeNull();
 });
 
 it('keeps an empty or invalid recipe context isolated until Browse All', async () => {

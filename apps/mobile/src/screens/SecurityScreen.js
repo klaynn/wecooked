@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, Alert, ActivityIndicator, Share, Linking, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { typography, spacing, radius } from '../theme/theme';
@@ -17,6 +17,15 @@ import {
   getLegacyPasswordValidationError,
   getNewPasswordValidationError,
 } from '../api/errorMessages';
+
+// Where to get an authenticator if none is installed yet. The phone's own link handler picks the app
+// for "Open in authenticator" (Android shows a chooser; iOS opens whichever app claims the link), so
+// these are plain store pages and make no claim about which installed app will open.
+const AUTHENTICATOR_STORES = [
+  { key: 'google', name: 'Google Authenticator', ios: 'https://apps.apple.com/app/google-authenticator/id388497605', android: 'market://details?id=com.google.android.apps.authenticator2' },
+  { key: 'microsoft', name: 'Microsoft Authenticator', ios: 'https://apps.apple.com/app/microsoft-authenticator/id983156458', android: 'market://details?id=com.azure.authenticator' },
+  { key: 'authy', name: 'Authy', ios: 'https://apps.apple.com/app/twilio-authy/id494168017', android: 'market://details?id=com.authy.authy' },
+];
 
 export default function SecurityScreen({ navigation }) {
   const { colors, isDark } = useTheme();
@@ -58,7 +67,11 @@ export default function SecurityScreen({ navigation }) {
   const [emailChangeError, setEmailChangeError] = useState(null);
   const [emailChangeBusy, setEmailChangeBusy] = useState(false);
   const handleEmailChange = async () => {
-    const emailError = getEmailValidationError(newEmail);
+    const emailError = getEmailValidationError(newEmail)
+      || (newEmail.trim().toLowerCase() === (user?.email || '').trim().toLowerCase()
+        ? 'That is already your current email.' : null)
+      || (newEmail.trim().toLowerCase() === (user?.pendingEmailChange?.email || '').trim().toLowerCase()
+        ? 'A verification link was already sent to that address.' : null);
     const passwordError = getLegacyPasswordValidationError(emailPassword, 'Current password');
     if (emailError || passwordError) {
       setEmailChangeError(emailError || passwordError);
@@ -69,7 +82,7 @@ export default function SecurityScreen({ navigation }) {
     setEmailChangeBusy(true);
     setEmailChangeError(null);
     try {
-      await authService.requestEmailChange({ newEmail, currentPassword: emailPassword });
+      await authService.requestEmailChange({ newEmail: newEmail.trim(), currentPassword: emailPassword });
       if (!ownsAccountOperation(operation)) return;
       await refreshUser();
       if (ownsAccountOperation(operation)) {
@@ -207,6 +220,33 @@ export default function SecurityScreen({ navigation }) {
   const [mfaError, setMfaError] = useState(null);
   const mfaBusyRef = useRef(false);
 
+  // The setup key may be copied (press and hold) or sent to the share sheet, and the
+  // provisioning link can open an installed authenticator app directly.
+  const shareSetupKey = async () => {
+    if (!mfaEnrollment?.setupKey) return;
+    try {
+      await Share.share({ message: mfaEnrollment.setupKey });
+    } catch (_err) {
+      setMfaError("Couldn't open the share sheet. Press and hold the key to copy it instead.");
+    }
+  };
+  const openAuthenticatorApp = async () => {
+    if (!mfaEnrollment?.provisioningUri) return;
+    try {
+      await Linking.openURL(mfaEnrollment.provisioningUri);
+    } catch (_err) {
+      setMfaError('No authenticator app was found on this phone. Copy the key and add it by hand.');
+    }
+  };
+
+  const openAuthenticatorStore = async (store) => {
+    try {
+      await Linking.openURL(Platform.OS === 'android' ? store.android : store.ios);
+    } catch (_err) {
+      setMfaError(`Couldn't open the store page for ${store.name}.`);
+    }
+  };
+
   const mfaSetupMessage = (err, fallback) => {
     if (err?.code === 'MFA_RECENT_AUTH_REQUIRED') return 'For your security, sign out and sign in again, then set up two-factor within five minutes.';
     if (err?.code === 'MFA_ALREADY_ENABLED') return 'Two-factor sign-in is already on for this account.';
@@ -327,7 +367,7 @@ export default function SecurityScreen({ navigation }) {
             ) : null}
           </View>
         </View>
-        <Input label="New Email" icon="mail-outline" value={newEmail} onChangeText={setNewEmail} autoCapitalize="none" keyboardType="email-address" editable={!emailChangeBusy} />
+        <Input label="New Email" icon="mail-outline" value={newEmail} onChangeText={(value) => { setNewEmail(value); setEmailChangeError(null); }} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" editable={!emailChangeBusy} />
         <Input label="Current Password" icon="lock-closed-outline" value={emailPassword} onChangeText={setEmailPassword} secureTextEntry editable={!emailChangeBusy} />
         {emailChangeError ? <Text style={styles.fieldError}>{emailChangeError}</Text> : null}
         <Button title="Send verification link" onPress={handleEmailChange} loading={emailChangeBusy} disabled={emailChangeBusy} />
@@ -474,7 +514,34 @@ export default function SecurityScreen({ navigation }) {
                   Add this key to your authenticator app, then enter the 6-digit code it shows. After you confirm,
                   your 10 recovery codes appear once and cannot be shown again.
                 </Text>
-                <Text selectable={false} accessibilityLabel={`Setup key: ${mfaEnrollment?.setupKey}`} style={styles.rowLabel}>{mfaEnrollment?.setupKey}</Text>
+                <View style={styles.setupKeyBox}>
+                  <Text style={styles.setupKeyLabel}>SETUP KEY</Text>
+                  <Text selectable accessibilityLabel={`Setup key: ${mfaEnrollment?.setupKey}`} style={styles.setupKey}>{mfaEnrollment?.setupKey}</Text>
+                  <Text style={styles.rowSub}>Press and hold the key to copy it, or use the buttons below.</Text>
+                  <View style={styles.setupKeyActions}>
+                    <Pressable style={styles.setupKeyButton} onPress={shareSetupKey} accessibilityRole="button" accessibilityLabel="Copy or share setup key">
+                      <Ionicons name="copy-outline" size={15} color={colors.sageDeep} />
+                      <Text style={styles.setupKeyButtonText}>Copy / share key</Text>
+                    </Pressable>
+                    {mfaEnrollment?.provisioningUri ? (
+                      <Pressable style={styles.setupKeyButton} onPress={openAuthenticatorApp} accessibilityRole="button" accessibilityLabel="Open in authenticator app">
+                        <Ionicons name="open-outline" size={15} color={colors.sageDeep} />
+                        <Text style={styles.setupKeyButtonText}>Open in authenticator</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                  <Text style={styles.rowSub}>
+                    Using more than one authenticator? Copy the key and paste it into the one you want.
+                  </Text>
+                  <Text style={styles.setupKeyLabel}>NEED AN AUTHENTICATOR?</Text>
+                  <View style={styles.setupKeyActions}>
+                    {AUTHENTICATOR_STORES.map((store) => (
+                      <Pressable key={store.key} style={styles.storeLink} onPress={() => openAuthenticatorStore(store)} accessibilityRole="link" accessibilityLabel={`Get ${store.name}`}>
+                        <Text style={styles.storeLinkText}>{store.name}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
                 <Input
                   label="Authenticator code"
                   value={mfaCode}
@@ -538,6 +605,14 @@ function makeStyles(colors, isDark) {
       borderColor: colors.hairline,
       overflow: 'hidden',
     },
+    setupKeyBox: { padding: spacing.md, gap: spacing.xs, borderRadius: radius.md, backgroundColor: colors.sagePale },
+    setupKeyLabel: { fontFamily: typography.body.bold, fontSize: 10.5, letterSpacing: 1, color: colors.inkFaint },
+    setupKey: { fontFamily: typography.body.semibold, fontSize: typography.sizes.md, letterSpacing: 1.5, color: colors.ink },
+    setupKeyActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
+    setupKeyButton: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.sageDeep, backgroundColor: colors.paper },
+    storeLink: { minHeight: 36, paddingHorizontal: spacing.md, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: colors.paper },
+    storeLinkText: { fontFamily: typography.body.medium, fontSize: 12.5, color: colors.sageDeep },
+    setupKeyButtonText: { fontFamily: typography.body.semibold, fontSize: 13, color: colors.sageDeep },
     emailSummary: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, alignItems: 'stretch' },
     emailSummaryContent: { alignSelf: 'stretch' },
     emailSummaryLabel: { fontFamily: typography.body.medium, fontSize: typography.sizes.xs, color: colors.inkFaint },

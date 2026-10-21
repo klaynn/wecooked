@@ -9,6 +9,7 @@ import LandingScreen from '../screens/LandingScreen';
 import LoginScreen from '../screens/LoginScreen';
 import { MfaScreenLayout } from '../screens/MfaChallengeScreen';
 import RegisterScreen from '../screens/RegisterScreen';
+import ForgotPasswordScreen from '../screens/ForgotPasswordScreen';
 import MainTabs from './MainTabs';
 import DiscoverScreen from '../screens/DiscoverScreen';
 import TrendingScreen from '../screens/TrendingScreen';
@@ -23,6 +24,7 @@ import RecipeIngredientsScreen from '../screens/RecipeIngredientsScreen';
 import RecipeReviewsScreen from '../screens/RecipeReviewsScreen';
 import CookingHistoryScreen from '../screens/CookingHistoryScreen';
 import CookModeScreen from '../screens/CookModeScreen';
+import CookSwapScreen from '../screens/CookSwapScreen';
 import ShoppingListScreen from '../screens/ShoppingListScreen';
 import AccountDetailsScreen from '../screens/AccountDetailScreen';
 import SettingsScreen from '../screens/SettingsScreen';
@@ -50,6 +52,8 @@ const linking = {
   prefixes: ['wecooked://'],
   config: {
     screens: {
+      // Where the "Open WeCooked" button on the reset / verification web pages lands.
+      Login: 'login',
       ResetPassword: 'reset-password',
       VerifyEmail: 'verify-email',
       VerifyEmailChange: 'verify-email-change',
@@ -150,6 +154,7 @@ export default function RootNavigator() {
               component={CookModeScreen}
               options={{ animation: 'slide_from_bottom' }}
             />
+            <Stack.Screen name="CookSwap" component={CookSwapScreen} />
             <Stack.Screen name="List" component={ShoppingListScreen} />
             {/*
               Profile is a MainTabs route only — no root-stack registration.
@@ -210,6 +215,7 @@ export default function RootNavigator() {
             <Stack.Screen name="Landing" component={LandingScreen} />
             <Stack.Screen name="Login" component={LoginScreen} />
             <Stack.Screen name="Register" component={RegisterScreen} />
+            <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
             {/* Keep Register mounted while either legal document is pushed.
                 Distinct keys discard the legal route when auth state changes. */}
             <Stack.Screen name="Terms" component={TermsScreen} navigationKey="terms-guest" />

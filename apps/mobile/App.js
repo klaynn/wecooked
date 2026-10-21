@@ -33,6 +33,7 @@ import { SearchHistoryProvider } from './src/context/SearchHistoryContext';
 import { NotificationsProvider } from './src/context/NotificationsContext';
 import { NativePushProvider } from './src/context/NativePushContext';
 import { MealReminderProvider } from './src/context/MealReminderContext';
+import { ToastProvider } from './src/context/ToastContext';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -84,7 +85,9 @@ export default function App() {
                 <CollectionsProvider>
                   <ShoppingListProvider>
                     <CookHistoryProvider>
-                      <AppGate fontsLoaded={fontsLoaded} />
+                      <ToastProvider>
+                        <AppGate fontsLoaded={fontsLoaded} />
+                      </ToastProvider>
                     </CookHistoryProvider>
                   </ShoppingListProvider>
                 </CollectionsProvider>

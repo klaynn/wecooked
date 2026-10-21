@@ -259,7 +259,7 @@ describe('Ingredient Studio real catalog integration', () => {
     expect(code).toMatch(/setPageErrorPage\(requestedPage\)/);
     expect(code).toMatch(/loadPage\(pageErrorPage \?\? pagination\.page\)/);
     expect(code).toMatch(/accessibilityState=\{\{ disabled: pagination\.page <= 1 \|\| pageLoading \}\}/);
-    expect(code).toMatch(/Page \{pagination\.page\} of \{pagination\.totalPages\} · \{pagination\.total\} ingredients/);
+    expect(code).toMatch(/\$\{pagination\.total\} ingredients[\s\S]*Page \{pagination\.page\} of \{pagination\.totalPages\}/);
     expect(code).not.toMatch(/Load more ingredients/);
   });
   it('places the compact pinned Browse all banner directly below the header', () => {

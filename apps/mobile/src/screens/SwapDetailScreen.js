@@ -6,6 +6,7 @@ import { typography, spacing, radius } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
 import Badge from '../components/Badge';
 import Button from '../components/Button';
+import TopBar from '../components/TopBar';
 import IngredientPickerModal from '../components/IngredientPickerModal';
 import { useShoppingList } from '../context/ShoppingListContext';
 import { isCanonicalIngredientId } from '../api/substitutionService';
@@ -41,26 +42,13 @@ export default function SwapDetailScreen({ navigation, route }) {
 
   return (
     <View style={styles.root}>
-      <View style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
-        <Pressable
-          onPress={() => navigation.goBack()}
-          style={styles.backRow}
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel="Return to Ingredient Swaps"
-        >
-          <Ionicons name="arrow-back" size={18} color={colors.sageDeep} />
-          <Text style={styles.backText}>Ingredient Swaps</Text>
-        </Pressable>
-      </View>
+      <TopBar mode="back" title="Substitution guidance" onBack={() => navigation.goBack()} />
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <Text style={styles.eyebrow}>SUBSTITUTION DETAILS</Text>
-        <Text style={styles.pageTitle}>A swap for your recipe</Text>
         <View style={styles.matchPill}>
           <Ionicons
             name={hasCatalogResult ? 'checkmark-circle-outline' : 'information-circle-outline'}
-            size={16}
+            size={15}
             color={colors.sageDeep}
           />
           <Text style={styles.matchText}>
@@ -69,41 +57,41 @@ export default function SwapDetailScreen({ navigation, route }) {
         </View>
 
         <View style={styles.pairCard}>
-          <View style={styles.ingredientBlock}>
-            <Text style={styles.blockLabel}>ORIGINAL INGREDIENT</Text>
-            <View style={styles.ingredientRow}>
-              <View style={styles.ingredientIcon}>
-                <Ionicons name="nutrition-outline" size={26} color={colors.sageDeep} />
-              </View>
-              <Text style={styles.itemName}>{sourceName || 'No ingredient selected'}</Text>
+          <View style={styles.ingredientRow}>
+            <View style={styles.ingredientIcon}>
+              <Ionicons name="nutrition-outline" size={22} color={colors.sageDeep} />
+            </View>
+            <View style={styles.ingredientText}>
+              <Text style={styles.blockLabel}>ORIGINAL INGREDIENT</Text>
+              <Text style={styles.itemName} numberOfLines={2}>{sourceName || 'No ingredient selected'}</Text>
             </View>
           </View>
 
           <View style={styles.swapDivider}>
             <View style={styles.dividerLine} />
             <View style={styles.swapMark}>
-              <Ionicons name="swap-vertical" size={18} color={colors.sageDeep} />
+              <Ionicons name="swap-vertical" size={16} color={colors.sageDeep} />
             </View>
             <View style={styles.dividerLine} />
           </View>
 
-          <View style={styles.ingredientBlock}>
-            <Text style={styles.blockLabel}>CATALOG SUBSTITUTE</Text>
-            <View style={styles.ingredientRow}>
-              <View style={[styles.ingredientIcon, styles.substituteIcon]}>
-                <Ionicons name="nutrition-outline" size={26} color={colors.sageDeep} />
-              </View>
-              <Text style={styles.itemName}>{substituteName || 'No substitute selected'}</Text>
+          <View style={styles.ingredientRow}>
+            <View style={[styles.ingredientIcon, styles.substituteIcon]}>
+              <Ionicons name="nutrition-outline" size={22} color={colors.sageDeep} />
+            </View>
+            <View style={styles.ingredientText}>
+              <Text style={styles.blockLabel}>CATALOG SUBSTITUTE</Text>
+              <Text style={styles.itemName} numberOfLines={2}>{substituteName || 'No substitute selected'}</Text>
             </View>
           </View>
         </View>
 
         {substitution?.contexts?.length ? (
-          <View style={styles.contextSection}>
+          <View style={styles.section}>
             <Text style={styles.sectionTitle}>Suggested context</Text>
             <View style={styles.contextRow}>
               {substitution.contexts.map((context) => (
-                <Badge key={context} label={context} tone="sage" style={styles.contextBadge} />
+                <Badge key={context} label={context} tone="sage" />
               ))}
             </View>
           </View>
@@ -111,35 +99,35 @@ export default function SwapDetailScreen({ navigation, route }) {
 
         <View style={styles.guidanceCard}>
           <View style={styles.guidanceHeader}>
-            <View style={styles.guidanceIcon}>
-              <Ionicons name="chatbubble-ellipses-outline" size={18} color={colors.sageDeep} />
-            </View>
+            <Ionicons name="chatbubble-ellipses-outline" size={16} color={colors.sageDeep} />
             <Text style={styles.sectionTitle}>Catalog guidance</Text>
           </View>
           <Text style={styles.notesText}>
             {substitution?.notes || 'No additional notes are available for this catalog substitution.'}
           </Text>
           <View style={styles.disclosureRow}>
-            <Ionicons name="information-circle-outline" size={16} color={colors.inkFaint} />
+            <Ionicons name="information-circle-outline" size={15} color={colors.inkFaint} />
             <Text style={styles.disclosure}>
               No replacement ratio, confidence score, or automatic recipe conversion is assumed.
             </Text>
           </View>
         </View>
 
-        <Button
-          title={added ? 'Added to Shopping List' : 'Add Substitute to Shopping'}
-          variant="primary"
-          onPress={() => setPickerVisible(true)}
-          disabled={!hasCatalogResult || isMutating || added}
-          style={styles.shoppingButton}
-        />
         {!hasCatalogResult ? (
           <Text style={styles.unavailableText} accessibilityRole="alert">
             This substitute is no longer available. Return to Ingredient Swaps and refresh the catalog.
           </Text>
         ) : null}
       </ScrollView>
+
+      <View style={[styles.footer, { paddingBottom: insets.bottom + spacing.lg }]}>
+        <Button
+          title={added ? 'Added to Shopping List' : 'Add Substitute to Shopping'}
+          variant="primary"
+          onPress={() => setPickerVisible(true)}
+          disabled={!hasCatalogResult || isMutating || added}
+        />
+      </View>
 
       <IngredientPickerModal
         visible={pickerVisible}
@@ -155,28 +143,7 @@ export default function SwapDetailScreen({ navigation, route }) {
 function makeStyles(colors) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.cream },
-    header: { paddingHorizontal: spacing.lg, paddingBottom: spacing.md },
-    backRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 40 },
-    backText: {
-      fontFamily: typography.body.medium,
-      fontSize: typography.sizes.sm,
-      color: colors.sageDeep,
-    },
-    scroll: { padding: spacing.lg, paddingBottom: spacing.xxxl },
-    eyebrow: {
-      fontFamily: typography.body.semibold,
-      fontSize: typography.sizes.xs,
-      color: colors.inkFaint,
-      letterSpacing: 1,
-      marginBottom: spacing.xs,
-    },
-    pageTitle: {
-      fontFamily: typography.display.fontFamily,
-      fontSize: 20,
-      lineHeight: 26,
-      color: colors.ink,
-      marginBottom: spacing.md,
-    },
+    scroll: { padding: spacing.lg, paddingBottom: spacing.xl, gap: spacing.md },
     matchPill: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -185,8 +152,7 @@ function makeStyles(colors) {
       backgroundColor: colors.sagePale,
       borderRadius: radius.pill,
       paddingHorizontal: spacing.md,
-      paddingVertical: 7,
-      marginBottom: spacing.lg,
+      paddingVertical: 6,
     },
     matchText: {
       fontFamily: typography.body.semibold,
@@ -200,88 +166,81 @@ function makeStyles(colors) {
       borderWidth: 1,
       borderColor: colors.hairline,
       padding: spacing.md,
-      marginBottom: spacing.sm,
-    },
-    ingredientBlock: { gap: spacing.sm },
-    blockLabel: {
-      fontFamily: typography.body.semibold,
-      fontSize: typography.sizes.xs,
-      color: colors.inkFaint,
-      letterSpacing: 0.8,
     },
     ingredientRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
     ingredientIcon: {
       width: 46,
       height: 46,
-      flexShrink: 0,
       borderRadius: radius.md,
       backgroundColor: colors.creamDeep,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    substituteIcon: { backgroundColor: colors.creamDeep },
-    itemName: {
-      flex: 1,
+    substituteIcon: { backgroundColor: colors.sagePale },
+    ingredientText: { flex: 1, gap: 2 },
+    blockLabel: {
       fontFamily: typography.body.semibold,
-      fontSize: 15,
-      lineHeight: 20,
-      color: colors.ink,
+      fontSize: 10,
+      letterSpacing: 0.8,
+      color: colors.inkFaint,
     },
-    swapDivider: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginVertical: spacing.md },
-    dividerLine: { flex: 1, height: 1, backgroundColor: colors.hairline },
-    swapMark: {
-      width: 32,
-      height: 32,
-      borderRadius: radius.pill,
-      backgroundColor: colors.sagePale,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    contextSection: { marginBottom: spacing.lg },
-    sectionTitle: {
+    itemName: {
       fontFamily: typography.body.semibold,
       fontSize: typography.sizes.md,
       color: colors.ink,
     },
-    contextRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
-    contextBadge: { paddingHorizontal: spacing.md },
+    swapDivider: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginVertical: spacing.sm },
+    dividerLine: { flex: 1, height: 1, backgroundColor: colors.hairline },
+    swapMark: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: colors.sagePale,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    section: { gap: spacing.sm },
+    sectionTitle: {
+      fontFamily: typography.body.semibold,
+      fontSize: typography.sizes.sm,
+      color: colors.ink,
+    },
+    contextRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
     guidanceCard: {
       backgroundColor: colors.paper,
       borderRadius: radius.lg,
       borderWidth: 1,
       borderColor: colors.hairline,
-      padding: spacing.lg,
+      padding: spacing.md,
+      gap: spacing.sm,
     },
-    guidanceHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
-    guidanceIcon: {
-      width: 34,
-      height: 34,
-      borderRadius: radius.pill,
-      backgroundColor: colors.sagePale,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
+    guidanceHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     notesText: {
       fontFamily: typography.body.fontFamily,
       fontSize: typography.sizes.sm,
       lineHeight: 20,
-      color: colors.ink,
+      color: colors.inkSoft,
     },
-    disclosureRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs, marginTop: spacing.md },
+    disclosureRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs, paddingTop: spacing.xs },
     disclosure: {
       flex: 1,
       fontFamily: typography.body.fontFamily,
       fontSize: typography.sizes.xs,
-      lineHeight: 17,
+      lineHeight: 16,
       color: colors.inkFaint,
     },
-    shoppingButton: { marginTop: spacing.lg },
     unavailableText: {
-      fontFamily: typography.body.fontFamily,
+      fontFamily: typography.body.medium,
       fontSize: typography.sizes.sm,
-      lineHeight: 19,
       color: colors.error,
-      marginTop: spacing.md,
+      textAlign: 'center',
+    },
+    footer: {
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.md,
+      borderTopWidth: 1,
+      borderTopColor: colors.hairline,
+      backgroundColor: colors.cream,
     },
   });
 }

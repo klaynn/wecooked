@@ -19,9 +19,9 @@ import { useShoppingList } from '../context/ShoppingListContext';
 import IngredientPickerModal from '../components/IngredientPickerModal';
 import ShoppingItemEditModal from '../components/ShoppingItemEditModal';
 import SwipeToDelete from '../components/SwipeToDelete';
-import { formatQuantity } from '../utils/recipe';
+import { formatFriendlyQuantity } from '../utils/recipe';
 import { unitLabel } from '../api/recipeOptions';
-import { groupShoppingListItems } from '../utils/shoppingListGrouping';
+import { groupShoppingListItems, showsShoppingAmount } from '../utils/shoppingListGrouping';
 import { normalizeCustomLabel } from '../utils/shoppingCustomLabel';
 
 function itemPrimaryText(item) {
@@ -30,9 +30,9 @@ function itemPrimaryText(item) {
 }
 
 function itemAmountText(item) {
-  if (item.type === 'custom') return null;
+  if (!showsShoppingAmount(item)) return null;
   if (item.unit === 'toTaste') return 'to taste';
-  const quantity = formatQuantity(item.quantity);
+  const quantity = formatFriendlyQuantity(item.quantity);
   const unit = item.unit ? unitLabel(item.unit) : '';
   return [quantity, unit].filter(Boolean).join(' ') || null;
 }
@@ -99,7 +99,7 @@ function ItemRow({ item, editing, disabled, pending, onToggle, onRemove, onEdit 
           ? <Text style={styles.unavailable}>Amount manually adjusted or mixed</Text> : null}
       </View>
       {amount ? <Text style={styles.qty}>{amount}</Text> : null}
-      {!editing && available && item.type === 'ingredient' ? (
+      {!editing && available && item.type === 'ingredient' && showsShoppingAmount(item) ? (
         <Pressable
           style={styles.editItemButton}
           onPress={onEdit}

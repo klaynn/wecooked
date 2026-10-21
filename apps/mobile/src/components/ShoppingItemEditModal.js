@@ -6,7 +6,6 @@ import {
   Modal,
   Pressable,
   TextInput,
-  ScrollView,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
@@ -15,17 +14,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { INGREDIENT_CATEGORY_LABELS } from '@wecooked/contracts';
 import { typography, spacing, radius } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
-import { RECIPE_UNITS, unitLabel } from '../api/recipeOptions';
+import { RECIPE_UNITS, RECIPE_UNIT_GROUPS, unitLabel } from '../api/recipeOptions';
 import Button from './Button';
+import { sanitizeQuantityInput, validateQuantity } from '../utils/quantityValidation';
 
 const TO_TASTE = 'toTaste';
-
-function parseQuantity(raw) {
-  const value = String(raw == null ? '' : raw).trim();
-  if (!value) return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-}
 
 export default function ShoppingItemEditModal({ visible, item, onClose, onSave }) {
   const { colors } = useTheme();
@@ -82,9 +75,10 @@ export default function ShoppingItemEditModal({ visible, item, onClose, onSave }
 
     let parsedQuantity = null;
     if (unit !== TO_TASTE) {
-      parsedQuantity = parseQuantity(quantity);
+      const checked = validateQuantity(quantity, unit);
+      parsedQuantity = checked.value;
       if (parsedQuantity == null) {
-        setFormError('Enter a quantity greater than zero.');
+        setFormError(checked.error || 'Enter a quantity greater than zero.');
         return;
       }
     }
@@ -121,7 +115,8 @@ export default function ShoppingItemEditModal({ visible, item, onClose, onSave }
   if (!item) return null;
 
   const measurable = unit !== TO_TASTE;
-  const quantityValid = !measurable || parseQuantity(quantity) != null;
+  const quantityCheck = validateQuantity(quantity, unit);
+  const quantityValid = !measurable || quantityCheck.value != null;
   const canSubmit = !!unit && quantityValid && !submitting;
   const category = INGREDIENT_CATEGORY_LABELS[item.category] || 'Category unavailable';
 
@@ -161,11 +156,7 @@ export default function ShoppingItemEditModal({ visible, item, onClose, onSave }
               </Pressable>
             </View>
 
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.body}
-            >
+            <View style={styles.body}>
               <View style={styles.identityCard}>
                 <Text style={styles.identityLabel}>Ingredient</Text>
                 <Text style={styles.ingredientName}>{item.ingredient.name}</Text>
@@ -173,31 +164,35 @@ export default function ShoppingItemEditModal({ visible, item, onClose, onSave }
               </View>
 
               <Text style={styles.fieldLabel}>Unit</Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={styles.unitRow}
-              >
-                {RECIPE_UNITS.map((value) => {
-                  const active = unit === value;
-                  return (
-                    <Pressable
-                      key={value}
-                      onPress={() => pickUnit(value)}
-                      disabled={submitting}
-                      style={[styles.unitChip, active && styles.unitChipActive]}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${unitLabel(value)} unit`}
-                      accessibilityState={{ selected: active, disabled: submitting }}
-                    >
-                      <Text style={[styles.unitChipText, active && styles.unitChipTextActive]}>
-                        {unitLabel(value)}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
+              {RECIPE_UNIT_GROUPS.map((group) => {
+                const units = group.units.filter((value) => RECIPE_UNITS.includes(value) && value !== TO_TASTE);
+                if (units.length === 0) return null;
+                return (
+                  <View key={group.label} style={styles.unitGroup}>
+                    <Text style={styles.unitGroupLabel}>{group.label}</Text>
+                    <View style={styles.unitRow}>
+                      {units.map((value) => {
+                        const active = unit === value;
+                        return (
+                          <Pressable
+                            key={value}
+                            onPress={() => pickUnit(value)}
+                            disabled={submitting}
+                            style={[styles.unitChip, active && styles.unitChipActive]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${unitLabel(value)} unit`}
+                            accessibilityState={{ selected: active, disabled: submitting }}
+                          >
+                            <Text style={[styles.unitChipText, active && styles.unitChipTextActive]}>
+                              {unitLabel(value)}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                );
+              })}
 
               {measurable ? (
                 <>
@@ -209,22 +204,26 @@ export default function ShoppingItemEditModal({ visible, item, onClose, onSave }
                     placeholderTextColor={colors.inkFaint}
                     value={quantity}
                     onChangeText={(value) => {
-                      setQuantity(value);
+                      setQuantity(sanitizeQuantityInput(value));
                       setFormError(null);
                       setSubmitError(null);
                     }}
                     editable={!submitting}
                     keyboardType="decimal-pad"
                     returnKeyType="done"
+                    maxLength={9}
                   />
+                  {quantityCheck.error ? (
+                    <Text style={styles.errorText} accessibilityRole="alert">{quantityCheck.error}</Text>
+                  ) : null}
                 </>
               ) : (
-                <Text style={styles.hint}>\u201cTo taste\u201d items do not have a quantity.</Text>
+                <Text style={styles.hint}>{'\u201cTo taste\u201d items do not have a quantity.'}</Text>
               )}
 
               {formError ? <Text style={styles.errorText}>{formError}</Text> : null}
               {submitError ? <Text style={styles.errorText}>{submitError}</Text> : null}
-            </ScrollView>
+            </View>
 
             <View style={styles.footer}>
               <Pressable
@@ -266,7 +265,6 @@ function makeStyles(colors) {
     backdropFill: { ...StyleSheet.absoluteFillObject },
     kav: { width: '100%' },
     sheet: {
-      maxHeight: '82%',
       paddingHorizontal: spacing.lg,
       paddingTop: spacing.lg,
       backgroundColor: colors.cream,
@@ -300,7 +298,9 @@ function makeStyles(colors) {
       fontSize: typography.sizes.sm,
       color: colors.inkSoft,
     },
-    unitRow: { gap: spacing.sm, paddingVertical: spacing.xs, paddingRight: spacing.md },
+    unitGroup: { marginBottom: spacing.xs },
+    unitGroupLabel: { marginBottom: 4, fontFamily: typography.body.medium, fontSize: typography.sizes.xs, color: colors.inkFaint },
+    unitRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     unitChip: {
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,

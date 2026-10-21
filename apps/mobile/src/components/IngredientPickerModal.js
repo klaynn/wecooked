@@ -8,7 +8,8 @@ import {
   TextInput,
   ScrollView,
   ActivityIndicator,
-  KeyboardAvoidingView,
+  Keyboard,
+  Dimensions,
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,7 +19,8 @@ import { useTheme } from '../theme/ThemeContext';
 import Button from './Button';
 import { searchIngredients } from '../api/ingredientService';
 import { getIngredientErrorMessage } from '../api/ingredientErrors';
-import { RECIPE_UNITS, unitLabel } from '../api/recipeOptions';
+import { RECIPE_UNITS, RECIPE_UNIT_GROUPS, unitLabel } from '../api/recipeOptions';
+import { sanitizeQuantityInput, validateQuantity } from '../utils/quantityValidation';
 import { useAuth } from '../context/AuthContext';
 
 // Manual "Add Item" to the Shopping List, using ONLY canonical backend
@@ -31,16 +33,7 @@ import { useAuth } from '../context/AuthContext';
 
 const SEARCH_DEBOUNCE_MS = 300;
 const SEARCH_LIMIT = 20;
-const TO_TASTE = 'toTaste';
 const OBJECT_ID_RE = /^[a-f0-9]{24}$/i;
-
-// Number-with-optional-decimal only. Returns a finite JS number > 0, or null.
-// The backend does NOT coerce strings, so the raw TextInput value must never
-// reach it.
-function parseQuantity(raw) {
-  const n = Number(String(raw == null ? '' : raw).trim().replace(',', '.'));
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
 
 export default function IngredientPickerModal({
   visible,
@@ -54,6 +47,19 @@ export default function IngredientPickerModal({
   const insets = useSafeAreaInsets();
   const { status: authStatus, user } = useAuth();
   const authIdentity = authStatus === 'authenticated' && user?.id ? user.id : null;
+
+  // The keyboard's real height decides how tall the sheet may be, so the search bar and
+  // the hint below it can never be pushed off-screen or clipped.
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  useEffect(() => {
+    const show = Keyboard?.addListener?.(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+      (event) => setKeyboardHeight(event?.endCoordinates?.height || 0));
+    const hide = Keyboard?.addListener?.(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
+      () => setKeyboardHeight(0));
+    return () => { show?.remove?.(); hide?.remove?.(); };
+  }, []);
+  const windowHeight = Dimensions?.get?.('window')?.height || 800;
+  const sheetMaxHeight = Math.max(260, windowHeight - keyboardHeight - insets.top - spacing.lg);
 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
@@ -166,11 +172,11 @@ export default function IngredientPickerModal({
     setUnit(value);
     setFormError(null);
     setSubmitError(null);
-    if (value === TO_TASTE) setQty('');
   }, []);
 
-  const measurable = unit !== null && unit !== TO_TASTE;
-  const quantityOk = unit === TO_TASTE || parseQuantity(qty) != null;
+  const measurable = unit !== null;
+  const quantityCheck = validateQuantity(qty, unit);
+  const quantityOk = quantityCheck.value != null;
   const canSubmit = !!selected && !!unit && quantityOk && !submitting;
 
   const onClose = useCallback(() => {
@@ -189,17 +195,12 @@ export default function IngredientPickerModal({
       return;
     }
 
-    let quantity;
-    if (unit === TO_TASTE) {
-      quantity = undefined;
-    } else {
-      const parsed = parseQuantity(qty);
-      if (parsed == null) {
-        setFormError('Enter a quantity greater than zero.');
-        return;
-      }
-      quantity = parsed;
+    const checked = validateQuantity(qty, unit);
+    if (checked.value == null) {
+      setFormError(checked.error || 'Enter a quantity greater than zero.');
+      return;
     }
+    const quantity = checked.value;
 
     const session = modalSessionRef.current;
     submitLockRef.current = session;
@@ -247,13 +248,15 @@ export default function IngredientPickerModal({
       onRequestClose={onClose}
       statusBarTranslucent
     >
-      <View style={styles.backdrop}>
+      <View style={[styles.backdrop, { paddingBottom: keyboardHeight }]}>
         <Pressable style={styles.backdropFill} onPress={onClose} disabled={submitting} />
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.kav}
-        >
-          <View style={[styles.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
+        <View style={styles.kav}>
+          <View
+            style={[
+              styles.sheet,
+              { maxHeight: sheetMaxHeight, paddingBottom: keyboardHeight > 0 ? spacing.md : insets.bottom + spacing.lg },
+            ]}
+          >
             <View style={styles.header}>
               <Text style={styles.title} accessibilityRole="header">Add Item</Text>
               <Pressable
@@ -269,7 +272,32 @@ export default function IngredientPickerModal({
               </Pressable>
             </View>
 
+            {!selected ? (
+            <View style={[styles.searchBar, { marginBottom: spacing.sm }]}>
+              <Ionicons name="search" size={17} color={colors.inkFaint} />
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Search ingredients..."
+                placeholderTextColor={colors.inkFaint}
+                value={query}
+                onChangeText={setQuery}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="off"
+                returnKeyType="search"
+                autoFocus
+              />
+              {query.length > 0 && (
+                <Pressable onPress={() => setQuery('')} hitSlop={8}>
+                  <Ionicons name="close-circle" size={17} color={colors.inkFaint} />
+                </Pressable>
+              )}
+            </View>
+
+            ) : null}
+
             <ScrollView
+              style={styles.bodyScroll}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.body}
@@ -291,27 +319,6 @@ export default function IngredientPickerModal({
                 </View>
               ) : (
                 <>
-                  <View style={styles.searchBar}>
-                    <Ionicons name="search" size={17} color={colors.inkFaint} />
-                    <TextInput
-                      style={styles.searchInput}
-                      placeholder="Search ingredients..."
-                      placeholderTextColor={colors.inkFaint}
-                      value={query}
-                      onChangeText={setQuery}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      autoComplete="off"
-                      returnKeyType="search"
-                      autoFocus
-                    />
-                    {query.length > 0 && (
-                      <Pressable onPress={() => setQuery('')} hitSlop={8}>
-                        <Ionicons name="close-circle" size={17} color={colors.inkFaint} />
-                      </Pressable>
-                    )}
-                  </View>
-
                   {trimmed === '' ? (
                     <Text style={styles.hint}>
                       Type an ingredient name to search the WeCooked catalog.
@@ -360,31 +367,35 @@ export default function IngredientPickerModal({
               {selected && (
                 <>
                   <Text style={styles.fieldLabel}>Unit</Text>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    keyboardShouldPersistTaps="handled"
-                    contentContainerStyle={styles.unitRow}
-                  >
-                    {RECIPE_UNITS.map((u) => {
-                      const active = unit === u;
-                      return (
-                        <Pressable
-                          key={u}
-                          onPress={() => pickUnit(u)}
-                          disabled={submitting}
-                          style={[styles.unitChip, active && styles.unitChipActive]}
-                          accessibilityRole="button"
-                          accessibilityLabel={`${unitLabel(u)} unit`}
-                          accessibilityState={{ selected: active }}
-                        >
-                          <Text style={[styles.unitChipText, active && styles.unitChipTextActive]}>
-                            {unitLabel(u)}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
+                  {RECIPE_UNIT_GROUPS.map((group) => {
+                    const units = group.units.filter((u) => RECIPE_UNITS.includes(u) && u !== 'toTaste');
+                    if (units.length === 0) return null;
+                    return (
+                      <View key={group.label} style={styles.unitGroup}>
+                        <Text style={styles.unitGroupLabel}>{group.label}</Text>
+                        <View style={styles.unitRow}>
+                          {units.map((u) => {
+                            const active = unit === u;
+                            return (
+                              <Pressable
+                                key={u}
+                                onPress={() => pickUnit(u)}
+                                disabled={submitting}
+                                style={[styles.unitChip, active && styles.unitChipActive]}
+                                accessibilityRole="button"
+                                accessibilityLabel={`${unitLabel(u)} unit`}
+                                accessibilityState={{ selected: active }}
+                              >
+                                <Text style={[styles.unitChipText, active && styles.unitChipTextActive]}>
+                                  {unitLabel(u)}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    );
+                  })}
 
                   {measurable && (
                     <>
@@ -395,7 +406,7 @@ export default function IngredientPickerModal({
                         placeholderTextColor={colors.inkFaint}
                         value={qty}
                         onChangeText={(t) => {
-                          setQty(t);
+                          setQty(sanitizeQuantityInput(t));
                           setFormError(null);
                           setSubmitError(null);
                         }}
@@ -404,13 +415,14 @@ export default function IngredientPickerModal({
                         editable={!submitting}
                         accessibilityLabel="Quantity"
                         accessibilityState={{ disabled: submitting }}
+                        maxLength={9}
                       />
+                      {quantityCheck.error ? (
+                        <Text style={styles.errorText} accessibilityRole="alert">{quantityCheck.error}</Text>
+                      ) : null}
                     </>
                   )}
 
-                  {unit === TO_TASTE && (
-                    <Text style={styles.hint}>“To taste” items are added without a quantity.</Text>
-                  )}
                 </>
               )}
 
@@ -418,6 +430,7 @@ export default function IngredientPickerModal({
               {submitError && <Text style={styles.errorText}>{submitError}</Text>}
             </ScrollView>
 
+            {selected ? (
             <View style={styles.footer}>
               <View
                 accessible
@@ -434,8 +447,9 @@ export default function IngredientPickerModal({
                 />
               </View>
             </View>
+            ) : null}
           </View>
-        </KeyboardAvoidingView>
+        </View>
       </View>
     </Modal>
   );
@@ -450,13 +464,13 @@ function makeStyles(colors) {
     },
     backdropFill: { ...StyleSheet.absoluteFill },
     kav: { width: '100%' },
+    bodyScroll: { flexGrow: 0, flexShrink: 1 },
     sheet: {
       backgroundColor: colors.cream,
       borderTopLeftRadius: radius.xl,
       borderTopRightRadius: radius.xl,
       paddingHorizontal: spacing.lg,
       paddingTop: spacing.lg,
-      maxHeight: '88%',
     },
     header: {
       flexDirection: 'row',
@@ -470,7 +484,7 @@ function makeStyles(colors) {
       color: colors.ink,
     },
     closeBtn: { padding: spacing.xs },
-    body: { paddingBottom: spacing.lg, gap: spacing.sm },
+    body: { paddingBottom: spacing.md, gap: spacing.xs },
     searchBar: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -561,13 +575,16 @@ function makeStyles(colors) {
       fontFamily: typography.body.medium,
       fontSize: typography.sizes.sm,
       color: colors.inkSoft,
-      marginTop: spacing.md,
-      marginBottom: spacing.xs,
+      marginTop: spacing.sm,
+      marginBottom: 2,
     },
-    unitRow: { gap: spacing.sm, paddingVertical: spacing.xs, paddingRight: spacing.md },
+    unitGroup: { marginBottom: 2 },
+    unitGroupLabel: { marginBottom: 2, fontFamily: typography.body.medium, fontSize: typography.sizes.xs, color: colors.inkFaint },
+    unitRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
     unitChip: {
       paddingHorizontal: spacing.md,
-      paddingVertical: spacing.sm,
+      minHeight: 36,
+      justifyContent: 'center',
       borderRadius: radius.pill,
       borderWidth: 1,
       borderColor: colors.hairline,

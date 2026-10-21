@@ -510,7 +510,14 @@ export async function startMfaEnrollment() {
       typeof data.totp?.secret !== 'string' || !data.totp.secret) {
     throw new ApiError('Enrollment response is invalid.', { code: 'MFA_RESPONSE_INVALID' });
   }
-  return { enrollmentId: data.enrollmentId, expiresAt: data.expiresAt, setupKey: data.totp.secret };
+  // The provisioning link lets the phone hand the key to an installed authenticator app.
+  const uri = data.totp.provisioningUri;
+  return {
+    enrollmentId: data.enrollmentId,
+    expiresAt: data.expiresAt,
+    setupKey: data.totp.secret,
+    ...(typeof uri === 'string' && uri.startsWith('otpauth://') ? { provisioningUri: uri } : {}),
+  };
 }
 
 // Outcomes where the server may or may not have committed: the session is ended locally and a fresh

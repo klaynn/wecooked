@@ -1059,3 +1059,35 @@ it('keeps the DISC4 controls mounted and wired to accessible 44-point targets', 
   expect(flattenedStyle(await view.findByLabelText('Select ingredient Onion')).minHeight).toBeGreaterThanOrEqual(44);
   expect(flattenedStyle(view.getByLabelText('Apply recipe filters')).minHeight).toBeGreaterThanOrEqual(44);
 });
+
+it('disables Apply and explains why inside the panel while Relevance has no search term', async () => {
+  listRecipes.mockResolvedValue(page([]));
+  const { view } = renderSearch();
+  await waitFor(() => expect(listRecipes).toHaveBeenCalledTimes(1));
+  openFilterPanel(view);
+  fireEvent.press(view.getByLabelText('Sort: Relevance'));
+  expect(view.getByText('Enter a search term to sort by Relevance.')).toBeOnTheScreen();
+  expect(view.getByLabelText('Apply recipe filters').props.accessibilityState.disabled).toBe(true);
+  fireEvent.press(view.getByLabelText('Apply recipe filters'));
+  expect(listRecipes).toHaveBeenCalledTimes(1);
+  fireEvent.press(view.getByLabelText('Sort: Title: A-Z'));
+  expect(view.queryByText('Enter a search term to sort by Relevance.')).toBeNull();
+  expect(view.getByLabelText('Apply recipe filters').props.accessibilityState.disabled).toBe(false);
+});
+
+it('falls back to the default sort when the search is cleared while Relevance is active', async () => {
+  listRecipes.mockResolvedValue(page([]));
+  const { view } = renderSearch();
+  await waitFor(() => expect(listRecipes).toHaveBeenCalledTimes(1));
+  fireEvent.changeText(view.getByLabelText('Search recipes'), 'adobo');
+  await advance();
+  selectSort(view, 'Relevance');
+  await waitFor(() => expect(listRecipes).toHaveBeenLastCalledWith({
+    search: 'adobo', sort: 'relevance', page: 1, limit: 20,
+  }));
+  fireEvent.changeText(view.getByLabelText('Search recipes'), '');
+  await advance();
+  await waitFor(() => expect(listRecipes).toHaveBeenLastCalledWith({ sort: 'titleAsc', page: 1, limit: 20 }));
+  expect(view.getByLabelText('Sorted by Title: A-Z')).toBeOnTheScreen();
+  expect(view.queryByText('Enter a search term to sort by Relevance.')).toBeNull();
+});

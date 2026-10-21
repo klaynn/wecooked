@@ -40,7 +40,6 @@ const { AccessibilityInfo, Alert, Platform } = require('react-native');
 const { api, ApiError } = require('../src/api/client');
 const { cookModeIngredientUsages, cookModeIngredientChecklist } = require('../src/utils/recipe');
 const CookModeScreen = require('../src/screens/CookModeScreen').default;
-const SubstitutionsSheet = require('../src/components/SubstitutionsSheet').default;
 const { getRecipeTimeEstimate } = require('../src/api/recipeService');
 
 const SOURCE = 'aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -48,11 +47,9 @@ const SUBSTITUTE = 'bbbbbbbbbbbbbbbbbbbbbbbb';
 const RELATION = 'cccccccccccccccccccccccc';
 const SECOND_SOURCE = 'dddddddddddddddddddddddd';
 const BASE_TIME = new Date('2026-10-17T00:00:00Z');
-const relation = (overrides = {}) => ({
-  id: RELATION, sourceIngredient: { id: SOURCE, name: 'Egg' },
-  substituteIngredient: { id: SUBSTITUTE, name: 'Aquafaba' },
-  ratio: { sourceAmount: 1, substituteAmount: 999 },
-  contexts: ['baking'], notes: 'Review texture for your recipe.', isActive: true, ...overrides,
+const substitution = (overrides = {}) => ({
+  id: RELATION, source: { id: SOURCE, name: 'Egg' }, substitute: { id: SUBSTITUTE, name: 'Aquafaba' },
+  contexts: ['baking'], notes: 'Review texture for your recipe.', ...overrides,
 });
 const recipe = () => ({
   id: 'eeeeeeeeeeeeeeeeeeeeeeee', updatedAt: '2026-10-16T10:00:00Z', title: 'Real recipe', servings: 2,
@@ -65,31 +62,47 @@ const recipe = () => ({
     { spiceLevel: 'hot', ingredients: [{ ingredient: { id: SECOND_SOURCE, name: 'Chili' }, quantity: 1, unit: 'piece' }] },
   ], stepTimers: [] },
 });
-const deferred = () => { let resolve; let reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
+
+// Starting with open ingredients first shows the "not ready yet" notice; the
+// button then reads "Start anyway". Most flows under test just want to cook.
+function pressStart(view) {
+  fireEvent.press(view.getAllByText(/^Start (cooking|anyway)$/)[0]);
+  if (view.queryByText('Start anyway')) fireEvent.press(view.getByText('Start anyway'));
+}
+
 const firstAction = 'Find substitute for Egg (whites), ingredient 1';
 const secondAction = 'Find substitute for Egg · optional, ingredient 2';
 function renderCook(params = {}) {
-  const navigation = { goBack: jest.fn(), dispatch: jest.fn() };
+  const navigation = { goBack: jest.fn(), dispatch: jest.fn(), navigate: jest.fn(), setParams: jest.fn() };
   const routeParams = { recipeSource: 'api', recipe: recipe(), servings: 3, ...params };
   return { ...render(<CookModeScreen navigation={navigation} route={{ params: routeParams }} />), navigation, params: routeParams };
 }
-async function open(view, label = firstAction) { await act(async () => fireEvent.press(view.getByLabelText(label))); }
-function choose(view) { fireEvent.press(view.getByLabelText('Select Aquafaba')); }
-function confirm(view, amount = '75', unit = 'ml') {
-  fireEvent.changeText(view.getByLabelText('Substitute quantity'), amount);
-  fireEvent.changeText(view.getByLabelText('Substitute unit'), unit);
-  fireEvent.press(view.getByLabelText('Confirm substitution and amount'));
+// Opening a swap navigates to the full swap screen with a request token.
+function open(view, label = firstAction) {
+  act(() => { fireEvent.press(view.getByLabelText(label)); });
+  const call = view.navigation.navigate.mock.calls.at(-1);
+  expect(call[0]).toBe('CookSwap');
+  return call[1];
 }
-async function apply(view, action = firstAction) { await open(view, action); choose(view); confirm(view); }
+const selectionOf = (overrides = {}) => ({
+  substitution: substitution(), quantity: '75', unit: 'ml', quantityConfirmed: true, ...overrides,
+});
+// The swap screen returns its choice as route params on the same CookMode screen.
+function deliver(view, opened, selection = selectionOf(), tokenOverrides = {}) {
+  const swapResult = { requestToken: opened.requestToken, usageKey: opened.usageKey, selection, ...tokenOverrides };
+  view.params = { ...view.params, swapResult };
+  view.rerender(<CookModeScreen navigation={view.navigation} route={{ params: view.params }} />);
+}
+function apply(view, action = firstAction, selection) { const opened = open(view, action); deliver(view, opened, selection); return opened; }
 
 beforeEach(() => {
   jest.useFakeTimers(); jest.setSystemTime(BASE_TIME); jest.clearAllMocks(); Platform.OS = 'ios';
   mockAuth = { status: 'authenticated', user: { id: 'user-a' }, sessionIdentity: { ownerId: 'user-a', generation: 1, localSessionRevision: 1 } };
-  api.get.mockResolvedValue({ substitutions: [relation()] });
   mockRecordCompletion.mockResolvedValue(undefined);
   getRecipeTimeEstimate.mockRejectedValue(Object.assign(new Error('Disabled'), { code: 'SERVING_TIME_ESTIMATES_DISABLED' }));
 });
 afterEach(() => {
+  expect(api.get).not.toHaveBeenCalled();
   expect(api.post).not.toHaveBeenCalled(); expect(api.patch).not.toHaveBeenCalled(); expect(api.delete).not.toHaveBeenCalled();
   cleanup(); jest.restoreAllMocks(); jest.useRealTimers();
 });
@@ -99,37 +112,49 @@ it('withholds default time after a session substitution and refetches on revert 
     prepTimeMinutes: 15, cookTimeMinutes: 30, capacityCaveat: 'Default recipe only.' });
   const view = renderCook({ recipe: { ...recipe(), prepTimeMinutes: 10, cookTimeMinutes: 30 } });
   await act(async () => {}); expect(view.getByText('45 min')).toBeTruthy();
-  await apply(view); expect(view.queryByText('45 min')).toBeNull(); expect(view.getByText('40 min')).toBeTruthy();
+  apply(view); expect(view.queryByText('45 min')).toBeNull(); expect(view.getByText('40 min')).toBeTruthy();
   expect(view.getAllByRole('checkbox').every((row) => !row.props.accessibilityState.checked)).toBe(true);
   await act(async () => fireEvent.press(view.getByLabelText('Revert to original, ingredient 1')));
   expect(view.getByText('45 min')).toBeTruthy(); expect(getRecipeTimeEstimate).toHaveBeenCalledTimes(2);
 });
 
-it('uses the real service query and requires explicit amount confirmation without copying quantities or ratios', async () => {
+it('opens the full swap screen with the ingredient and a token, and applies only an explicitly confirmed amount', () => {
   const original = recipe(); const before = JSON.stringify(original);
   const view = renderCook({ recipe: original });
-  await open(view); choose(view);
-  expect(api.get).toHaveBeenCalledWith('/substitutions', { query: { sourceIngredientId: SOURCE, limit: 100 } });
-  expect(view.getByLabelText('Substitute quantity').props.value).toBe('');
-  expect(view.getByLabelText('Substitute unit').props.value).toBe('');
-  expect(view.getByText('Original: Egg (whites) · 3 piece')).toBeOnTheScreen();
-  expect(view.queryByText(/999/)).toBeNull();
+  const opened = open(view);
+  expect(opened.ingredient).toEqual({ ingredientId: SOURCE, name: 'Egg (whites)', qty: '3 piece' });
+  expect(typeof opened.requestToken).toBe('number');
+  expect(JSON.parse(opened.usageKey).at(-1)).toBe(0);
   expect(view.queryByText(/Substituted ·/)).toBeNull();
-  confirm(view, '0.25', 'cup');
+  deliver(view, opened, selectionOf({ quantity: '0.25', unit: 'cup' }));
   expect(view.getByText('0.25 cup')).toBeOnTheScreen();
   expect(view.getByText('Substituted · User-confirmed amount (unverified)')).toBeOnTheScreen();
   expect(view.getAllByRole('checkbox').every((r) => !r.props.accessibilityState.checked)).toBe(true);
   expect(JSON.stringify(original)).toBe(before);
+  expect(view.navigation.setParams).toHaveBeenCalledWith({ swapResult: undefined });
 });
 
-it.each([['', 'ml'], ['0', 'ml'], ['-1', 'g'], ['1e3', 'g'], ['NaN', 'g'], ['1', ''], ['1', '\n']])('rejects invalid user quantity/unit %s/%s', async (amount, unit) => {
-  const view = renderCook(); await open(view); choose(view); confirm(view, amount, unit);
-  expect(view.getByText('Enter a positive amount and a unit, or choose guidance only.')).toBeOnTheScreen();
+it.each([
+  ['', 'ml'], ['0', 'ml'], ['-1', 'g'], ['1e3', 'g'], ['NaN', 'g'], ['1', ''], ['1', 'stone'], ['1', 'toTaste'], [75, 'ml'],
+])('ignores a returned swap with invalid quantity/unit %j/%j', (quantity, unit) => {
+  const view = renderCook(); const opened = open(view);
+  deliver(view, opened, selectionOf({ quantity, unit }));
+  expect(view.queryByText(/Substituted ·/)).toBeNull(); expect(view.queryByText('Aquafaba')).toBeNull();
+});
+
+it.each([
+  ['an unconfirmed swap that carries an amount', { quantityConfirmed: false, quantity: '5', unit: 'g' }],
+  ['a swap for a different source ingredient', { substitution: substitution({ source: { id: SECOND_SOURCE, name: 'Chili' } }) }],
+  ['a non-canonical substitute id', { substitution: substitution({ substitute: { id: 's1', name: 'Mock' } }) }],
+  ['a malformed substitution', { substitution: { id: RELATION } }],
+])('ignores %s', (_label, overrides) => {
+  const view = renderCook(); const opened = open(view);
+  deliver(view, opened, selectionOf(overrides));
   expect(view.queryByText(/Substituted ·/)).toBeNull();
 });
 
-it('keeps duplicate usages, availability, original notes and optional amounts independent through apply and revert', async () => {
-  const view = renderCook(); await apply(view);
+it('keeps duplicate usages, availability, original notes and optional amounts independent through apply and revert', () => {
+  const view = renderCook(); apply(view);
   expect(view.getByText('Egg · optional')).toBeOnTheScreen(); expect(view.getByText('To taste')).toBeOnTheScreen();
   fireEvent.press(view.getByLabelText('Aquafaba, ingredient 1'));
   expect(view.queryByLabelText(firstAction)).toBeNull();
@@ -139,37 +164,37 @@ it('keeps duplicate usages, availability, original notes and optional amounts in
   expect(view.getByText('3 piece')).toBeOnTheScreen();
   expect(view.queryByText('Aquafaba')).toBeNull();
   fireEvent.press(view.getByLabelText('Egg (whites), ingredient 1'));
-  await apply(view, secondAction);
+  apply(view, secondAction);
   expect(view.getByLabelText('Aquafaba, ingredient 2')).toBeOnTheScreen();
   expect(view.getByLabelText('Egg (whites), ingredient 1')).toBeOnTheScreen();
 });
 
-it('retains the session overlay through cooking steps and check-all without recording history', async () => {
-  const view = renderCook(); await apply(view);
-  fireEvent.press(view.getByText('Check all')); fireEvent.press(view.getByText('Start cooking'));
+it('retains the session overlay through cooking steps and check-all without recording history', () => {
+  const view = renderCook(); apply(view);
+  fireEvent.press(view.getByText('Check all')); pressStart(view);
   fireEvent.press(view.getByText('Next Step')); fireEvent.press(view.getByText('Back')); fireEvent.press(view.getByText('Back'));
   expect(view.getByLabelText('Aquafaba, ingredient 1').props.accessibilityState.checked).toBe(true);
   expect(view.getByText('75 ml')).toBeOnTheScreen(); expect(mockRecordCompletion).not.toHaveBeenCalled();
 });
 
 it('records only the existing explicit Cook History payload after a substituted session', async () => {
-  const view = renderCook(); await apply(view);
-  fireEvent.press(view.getByText('Start cooking')); fireEvent.press(view.getByText('Next Step'));
+  const view = renderCook(); apply(view);
+  pressStart(view); fireEvent.press(view.getByText('Next Step'));
   await act(async () => fireEvent.press(view.getByText('Finish Cooking')));
   expect(mockRecordCompletion).toHaveBeenCalledTimes(1);
   expect(mockRecordCompletion).toHaveBeenCalledWith({ recipeId: view.params.recipe.id, servings: 3 });
 });
 
-it('can apply explicit guidance without claiming or fabricating an amount', async () => {
-  const view = renderCook(); await open(view); choose(view);
-  fireEvent.press(view.getByLabelText('Use as guidance only, quantity unconfirmed'));
+it('can apply explicit guidance without claiming or fabricating an amount', () => {
+  const view = renderCook();
+  apply(view, firstAction, selectionOf({ quantity: null, unit: null, quantityConfirmed: false }));
   expect(view.getByText('Quantity not confirmed')).toBeOnTheScreen();
   expect(view.getByText('Substituted · Guidance only; quantity unconfirmed')).toBeOnTheScreen();
   expect(view.getByLabelText('Aquafaba, ingredient 1').props.accessibilityState.checked).toBe(false);
 });
 
-it('confirms spice invalidation and ignores a dismissed or replayed confirmation', async () => {
-  const view = renderCook(); await apply(view);
+it('confirms spice invalidation and ignores a dismissed or replayed confirmation', () => {
+  const view = renderCook(); apply(view);
   fireEvent.press(view.getByLabelText('Aquafaba, ingredient 1'));
   fireEvent.press(view.getByLabelText('Spice level hot'));
   const cancelled = Alert.alert.mock.calls.at(-1)[2];
@@ -184,11 +209,8 @@ it('confirms spice invalidation and ignores a dismissed or replayed confirmation
   expect(view.queryByText('Aquafaba')).toBeNull();
 });
 
-it.each(['revision', 'recipe', 'servings', 'account', 'relogin', 'logout'])('drops overlays and captured confirmation after %s changes', async (change) => {
-  const view = renderCook(); await apply(view); await open(view, secondAction); choose(view);
-  fireEvent.changeText(view.getByLabelText('Substitute quantity'), '10');
-  fireEvent.changeText(view.getByLabelText('Substitute unit'), 'g');
-  const lateConfirm = view.getByLabelText('Confirm substitution and amount').props.onPress;
+it.each(['revision', 'recipe', 'servings', 'account', 'relogin', 'logout'])('drops overlays and a swap returned after %s changes', (change) => {
+  const view = renderCook(); apply(view); const opened = open(view, secondAction);
   const params = { ...view.params };
   if (change === 'revision') params.recipe = { ...params.recipe, updatedAt: '2026-10-17T01:00:00Z' };
   if (change === 'recipe') params.recipe = { ...params.recipe, id: 'ffffffffffffffffffffffff' };
@@ -196,97 +218,73 @@ it.each(['revision', 'recipe', 'servings', 'account', 'relogin', 'logout'])('dro
   if (change === 'account') mockAuth = { status: 'authenticated', user: { id: 'user-b' }, sessionIdentity: { ownerId: 'user-b', generation: 2, localSessionRevision: 2 } };
   if (change === 'relogin') mockAuth = { ...mockAuth, sessionIdentity: { ownerId: 'user-a', generation: 2, localSessionRevision: 2 } };
   if (change === 'logout') mockAuth = { status: 'anonymous', user: null, sessionIdentity: null };
+  view.params = params;
   view.rerender(<CookModeScreen navigation={view.navigation} route={{ params }} />);
-  act(() => lateConfirm());
+  deliver(view, opened);
   expect(view.queryByText('Aquafaba')).toBeNull(); expect(view.queryByText(/Substituted ·/)).toBeNull();
 });
 
-it.each(['success', 'error'])('ignores an old lookup %s after close and reopening another usage', async (outcome) => {
-  const old = deferred(); const fresh = deferred(); api.get.mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
-  const view = renderCook(); await open(view);
-  fireEvent.press(view.getByLabelText('Close substitution finder'));
-  await open(view, secondAction);
-  await act(async () => fresh.resolve({ substitutions: [relation()] }));
-  if (outcome === 'success') await act(async () => old.resolve({ substitutions: [relation({ substituteIngredient: { id: SUBSTITUTE, name: 'Old result' } })] }));
-  else await act(async () => old.reject(new Error('Old failure')));
-  expect(view.queryByText('Old result')).toBeNull(); choose(view); confirm(view);
-  expect(view.getByLabelText('Aquafaba, ingredient 2')).toBeOnTheScreen();
-  expect(view.getByLabelText('Egg (whites), ingredient 1')).toBeOnTheScreen();
-});
-
-it('deduplicates rapid opens and drops captured confirmation and close callbacks after switching usages', async () => {
+it('applies only the newest request token and ignores a result from an older one', () => {
   const view = renderCook();
-  act(() => { fireEvent.press(view.getByLabelText(firstAction)); fireEvent.press(view.getByLabelText(firstAction)); });
-  await act(async () => {}); expect(api.get).toHaveBeenCalledTimes(1);
-  choose(view);
-  fireEvent.changeText(view.getByLabelText('Substitute quantity'), '5');
-  fireEvent.changeText(view.getByLabelText('Substitute unit'), 'g');
-  const staleConfirm = view.getByLabelText('Confirm substitution and amount').props.onPress;
-  const staleClose = view.getByLabelText('Close substitution finder').props.onPress;
-  await open(view, secondAction);
-  act(() => { staleConfirm(); staleClose(); });
-  expect(view.getByLabelText('Select Aquafaba')).toBeOnTheScreen();
-  choose(view); confirm(view);
+  const older = open(view);
+  const newer = open(view, secondAction);
+  expect(newer.requestToken).toBeGreaterThan(older.requestToken);
+  deliver(view, older);
+  expect(view.queryByText('Aquafaba')).toBeNull();
+  deliver(view, newer);
   expect(view.getByLabelText('Aquafaba, ingredient 2')).toBeOnTheScreen();
   expect(view.getByLabelText('Egg (whites), ingredient 1')).toBeOnTheScreen();
 });
 
-it('drops pending results on spice change and does not resurrect them on return to the old spice', async () => {
-  const pending = deferred(); api.get.mockReturnValueOnce(pending.promise);
-  const view = renderCook(); await open(view);
+it('ignores a result whose usage does not match the request, and one replayed after it was applied', () => {
+  const view = renderCook(); const opened = open(view);
+  deliver(view, opened, selectionOf(), { usageKey: 'other-usage' });
+  expect(view.queryByText('Aquafaba')).toBeNull();
+  deliver(view, opened);
+  expect(view.getByLabelText('Aquafaba, ingredient 1')).toBeOnTheScreen();
+  fireEvent.press(view.getByLabelText('Revert to original, ingredient 1'));
+  deliver(view, opened);
+  expect(view.queryByText('Aquafaba')).toBeNull();
+});
+
+it('drops a pending request on spice change and does not resurrect it on return to the old spice', () => {
+  const view = renderCook(); const opened = open(view);
   fireEvent.press(view.getByLabelText('Spice level hot'));
-  await act(async () => pending.resolve({ substitutions: [relation()] }));
+  deliver(view, opened);
   expect(view.queryByText('Aquafaba')).toBeNull(); expect(view.getByText('Chili')).toBeOnTheScreen();
   fireEvent.press(view.getByLabelText('Spice level mild'));
   expect(view.queryByText('Aquafaba')).toBeNull();
-  await open(view); expect(api.get).toHaveBeenCalledTimes(2);
+  deliver(view, opened);
+  expect(view.queryByText('Aquafaba')).toBeNull();
 });
 
-it('does not apply captured confirmation after an availability change or component unmount', async () => {
-  const view = renderCook(); await open(view); choose(view);
-  fireEvent.changeText(view.getByLabelText('Substitute quantity'), '5');
-  fireEvent.changeText(view.getByLabelText('Substitute unit'), 'g');
-  const staleConfirm = view.getByLabelText('Confirm substitution and amount').props.onPress;
+it('does not apply a returned swap after an availability change or component unmount', () => {
+  const view = renderCook(); const opened = open(view);
   fireEvent.press(view.getByLabelText('Egg (whites), ingredient 1'));
-  act(() => staleConfirm()); expect(view.queryByText('Aquafaba')).toBeNull();
-  view.unmount(); act(() => staleConfirm()); expect(mockRecordCompletion).not.toHaveBeenCalled();
-});
-
-it('handles empty, error and retry through the real service, including a malformed response', async () => {
-  api.get.mockRejectedValueOnce(new ApiError('Offline', { kind: 'network', isNetworkError: true }));
-  const view = renderCook(); await open(view);
-  expect(view.getByText(/Check your connection/)).toBeOnTheScreen();
-  api.get.mockResolvedValueOnce({ substitutions: [] });
-  await act(async () => fireEvent.press(view.getByLabelText('Retry substitutes')));
-  expect(view.getByText('No substitutions available.')).toBeOnTheScreen();
-  fireEvent.press(view.getByLabelText('Close substitution finder'));
-  api.get.mockResolvedValueOnce({ substitutions: [relation({ sourceIngredient: { id: SECOND_SOURCE, name: 'Wrong source' } })] });
-  await open(view); expect(view.queryByLabelText('Select Aquafaba')).toBeNull();
-  api.get.mockResolvedValueOnce({ substitutions: [relation()] });
-  await act(async () => fireEvent.press(view.getByLabelText('Retry substitutes')));
-  choose(view); confirm(view); expect(view.getByText('75 ml')).toBeOnTheScreen();
+  deliver(view, opened); expect(view.queryByText('Aquafaba')).toBeNull();
+  view.unmount(); expect(mockRecordCompletion).not.toHaveBeenCalled();
 });
 
 it('does not offer a lookup for checked, legacy text, or unresolved ingredient rows', () => {
   const view = renderCook(); fireEvent.press(view.getByLabelText('Egg (whites), ingredient 1'));
-  expect(view.queryByLabelText(firstAction)).toBeNull(); expect(api.get).not.toHaveBeenCalled();
+  expect(view.queryByLabelText(firstAction)).toBeNull(); expect(view.navigation.navigate).not.toHaveBeenCalled();
   view.rerender(<CookModeScreen navigation={view.navigation} route={{ params: { recipeSource: 'legacy', recipe: { ...recipe(), id: 'legacy', ingredients: [] }, ingredients: ['Some eggs'] } }} />);
-  expect(view.queryByText('Find substitute')).toBeNull(); expect(api.get).not.toHaveBeenCalled();
+  expect(view.queryByLabelText(/Find substitute for/)).toBeNull(); expect(view.navigation.navigate).not.toHaveBeenCalled();
 });
 
 it('does not offer session selection without a usable recipe revision', () => {
   const view = renderCook({ recipe: { ...recipe(), updatedAt: undefined } });
-  expect(view.queryByText('Find substitute')).toBeNull(); expect(api.get).not.toHaveBeenCalled();
+  expect(view.queryByLabelText(/Find substitute for/)).toBeNull(); expect(view.navigation.navigate).not.toHaveBeenCalled();
 });
 
-it('preserves timer pause, circular view, elapsed completion and guarded exit while selecting substitutes', async () => {
+it('preserves timer pause, circular view, elapsed completion and guarded exit while selecting substitutes', () => {
   const view = renderCook();
-  fireEvent.press(view.getAllByText('Start cooking')[0]);
+  pressStart(view);
   fireEvent.changeText(view.getByLabelText('Seconds'), '10'); fireEvent.press(view.getByLabelText('Start timer'));
   fireEvent.press(view.getByText('Back')); // back to Gather; the step timer keeps running
-  await apply(view); expect(mockRemoval.enabled).toBe(true);
+  apply(view); expect(mockRemoval.enabled).toBe(true);
   act(() => jest.advanceTimersByTime(2000));
-  fireEvent.press(view.getByText('Start cooking')); fireEvent.press(view.getByLabelText('Pause timer'));
+  pressStart(view); fireEvent.press(view.getByLabelText('Pause timer'));
   fireEvent.press(view.getByLabelText('Expand cook timer'));
   expect(view.getByText('PAUSED')).toBeOnTheScreen(); fireEvent.press(view.getByLabelText('Resume timer'));
   act(() => mockRemoval.callback({ data: { action: { type: 'GO_BACK' } } }));
@@ -294,12 +292,6 @@ it('preserves timer pause, circular view, elapsed completion and guarded exit wh
   jest.clearAllTimers(); act(() => { jest.setSystemTime(new Date(BASE_TIME.getTime() + 20000)); mockAppStateListener('active'); });
   expect(view.getByText('DONE')).toBeOnTheScreen(); expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledTimes(1);
   expect(mockRecordCompletion).not.toHaveBeenCalled();
-});
-
-it('preserves informational sheet mode without exposing selection controls', async () => {
-  const view = render(<SubstitutionsSheet visible ingredient={{ id: SOURCE, name: 'Egg' }} onClose={jest.fn()} />);
-  await act(async () => {});
-  expect(view.getByText('Aquafaba')).toBeOnTheScreen(); expect(view.queryByLabelText('Select Aquafaba')).toBeNull();
 });
 
 it('retains original authored indices and separates revision and spice identities without changing the checklist contract', () => {
@@ -311,4 +303,55 @@ it('retains original authored indices and separates revision and spice identitie
   const spice = cookModeIngredientUsages(original, 3, [], original.ingredients, 'hot');
   expect(revision[0].usageKey).not.toBe(usages[0].usageKey); expect(spice[0].usageKey).not.toBe(usages[0].usageKey);
   expect(cookModeIngredientChecklist(original, 3, [], original.ingredients)).toEqual(usages.map(({ name, qty }) => ({ name, qty })));
+});
+
+describe('gather step feedback', () => {
+  it('explains what is missing on the first Start tap, highlights it, and starts on "Start anyway"', () => {
+    const view = renderCook();
+    fireEvent.press(view.getByText('Start cooking'));
+    expect(view.getByText('Start anyway')).toBeOnTheScreen();
+    expect(view.getByText(/1 ingredient is not ready yet: Egg \(whites\)\. Check it off, or tap Substitute if you don't have it\./)).toBeOnTheScreen();
+    expect(view.queryByText('Next Step')).toBeNull(); // still on the gather step
+    fireEvent.press(view.getByText('Start anyway'));
+    expect(view.getByText('Next Step')).toBeOnTheScreen();
+  });
+
+  it('does not block when every required ingredient is checked, even if an optional one is not', () => {
+    const view = renderCook();
+    fireEvent.press(view.getByLabelText('Egg (whites), ingredient 1'));
+    fireEvent.press(view.getByText('Start cooking'));
+    expect(view.queryByText('Start anyway')).toBeNull();
+    expect(view.getByText('Next Step')).toBeOnTheScreen();
+  });
+
+  it('counts a swapped ingredient as ready even if the swap is not checked off yet', () => {
+    const view = renderCook();
+    apply(view);
+    fireEvent.press(view.getByText('Start cooking'));
+    expect(view.queryByText('Start anyway')).toBeNull();
+    expect(view.getByText('Next Step')).toBeOnTheScreen();
+  });
+
+  it('clears the warning as soon as the last open ingredient is resolved', () => {
+    const view = renderCook();
+    fireEvent.press(view.getByText('Start cooking'));
+    expect(view.getByText(/not ready yet/)).toBeOnTheScreen();
+    fireEvent.press(view.getByLabelText('Egg (whites), ingredient 1'));
+    expect(view.queryByText(/not ready yet/)).toBeNull();
+    expect(view.getByText('Start cooking')).toBeOnTheScreen();
+  });
+
+  it('confirms an applied swap in a banner and removes it on revert', () => {
+    const view = renderCook();
+    apply(view);
+    expect(view.getByText('Swapped Egg (whites) for Aquafaba.')).toBeOnTheScreen();
+    fireEvent.press(view.getByLabelText('Revert to original, ingredient 1'));
+    expect(view.queryByText(/Swapped Egg/)).toBeNull();
+  });
+
+  it('puts the Substitute link under the ingredient name', () => {
+    const view = renderCook();
+    expect(view.getByLabelText(firstAction)).toBeOnTheScreen();
+    expect(view.getAllByText('Substitute').length).toBeGreaterThan(0);
+  });
 });

@@ -25,6 +25,8 @@ import { getReviewErrorMessage } from '../api/reviewErrors';
 import { getRecipeStatus } from '../api/cookHistoryService';
 
 const PAGE_LIMIT = 20;
+import { getComposerHint } from '../utils/textValidation';
+
 const COMMENT_MAX_LENGTH = 1000;
 
 function appendUniqueReviews(previous, incoming) {
@@ -229,6 +231,8 @@ export default function RecipeReviewsScreen({ navigation, route }) {
       ? 'Checking your WeCooked cooking status…'
       : 'We couldn’t confirm your WeCooked cooking status. Return to the recipe and try again.';
 
+  const commentHint = getComposerHint(draftComment, { max: COMMENT_MAX_LENGTH, label: 'Review' });
+
   const submitReview = () => {
     if (draftRating < 1 || draftRating > 5 || mutationBusyRef.current || phase !== 'ready') return;
     const comment = draftComment.trim();
@@ -350,6 +354,10 @@ export default function RecipeReviewsScreen({ navigation, route }) {
             accessibilityLabel="Written review comment, optional"
           />
           <Text style={styles.characterCount}>{draftComment.length}/{COMMENT_MAX_LENGTH}</Text>
+          {commentHint ? <Text style={styles.inlineError} accessibilityRole="alert">{commentHint}</Text> : null}
+          {!editorDisabled && draftRating === 0 ? (
+            <Text style={styles.editorHint}>Choose a star rating to enable submit.</Text>
+          ) : null}
           <View style={styles.editorActions}>
             {currentUserReview ? (
               <Pressable

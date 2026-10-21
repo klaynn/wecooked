@@ -14,6 +14,7 @@ import { permissionState, responseKey, setBeforePushLogout } from '../notificati
 import { actionDestination, isLocalReminderDiscriminator, validNativeNotificationData } from '../navigation/notificationAction';
 import { navigationRef } from '../navigation/navigationRef';
 import { PREFIX as MEAL4_PREFIX } from '../notifications/mealReminderSessionStore';
+import { COOK_TIMER_PREFIX } from '../notifications/cookTimerNotifications';
 
 const NativePushContext = createContext(null);
 const IS_NATIVE = Platform.OS === 'ios' || Platform.OS === 'android';
@@ -278,14 +279,20 @@ export function NativePushProvider({ children }) {
       if (next === 'active') void reconcile();
     });
     Notifications.setNotificationHandler({
-      handleNotification: async (notification) => ({
-        shouldShowBanner: notification?.request?.identifier?.startsWith(MEAL4_PREFIX)
-          ? await mayShowLocal(notification.request.content.data) : !!stateRef.current.ownerId && stateRef.current.pushEnabled,
-        shouldShowList: notification?.request?.identifier?.startsWith(MEAL4_PREFIX)
-          ? await mayShowLocal(notification.request.content.data) : !!stateRef.current.ownerId && stateRef.current.pushEnabled,
-        shouldPlaySound: false,
-        shouldSetBadge: false,
-      }),
+      handleNotification: async (notification) => {
+        // A Cook Mode timer the cook started on this device: show and ring even in the foreground.
+        if (notification?.request?.identifier?.startsWith(COOK_TIMER_PREFIX)) {
+          return { shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false };
+        }
+        return {
+          shouldShowBanner: notification?.request?.identifier?.startsWith(MEAL4_PREFIX)
+            ? await mayShowLocal(notification.request.content.data) : !!stateRef.current.ownerId && stateRef.current.pushEnabled,
+          shouldShowList: notification?.request?.identifier?.startsWith(MEAL4_PREFIX)
+            ? await mayShowLocal(notification.request.content.data) : !!stateRef.current.ownerId && stateRef.current.pushEnabled,
+          shouldPlaySound: false,
+          shouldSetBadge: false,
+        };
+      },
     });
     void Notifications.getLastNotificationResponseAsync().then((response) => {
       if (response) void consumeResponse(response);

@@ -11,6 +11,7 @@ import RecipeImage from '../components/RecipeImage';
 import MealPlanSheet from '../components/MealPlanSheet';
 import MealPlanMoveSheet from '../components/MealPlanMoveSheet';
 import MealPlanReminderSheet from '../components/MealPlanReminderSheet';
+import { fmtClock } from '../components/TimeWheelPicker';
 import { useMealReminders } from '../context/MealReminderContext';
 import { clearMealPlanRange, deleteMealPlanReminder, getMealPlan, moveMealPlanEntry, putMealPlanReminder, removeMealPlanEntry } from '../api/mealPlanService';
 import { getMealPlanErrorMessage, getMealPlanErrorState } from '../api/mealPlanErrors';
@@ -88,10 +89,11 @@ function MealPlanDragHandle({
   }, []);
 
   return (
-    <Pressable
+    <View
       {...responder.panHandlers}
-      style={styles.dragHandle}
-      disabled={disabled}
+      style={[styles.dragHandle, disabled && styles.dragHandleDisabled]}
+      collapsable={false}
+      accessible
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint="Drag to another day in this week. Use Move to choose another week."
@@ -99,7 +101,7 @@ function MealPlanDragHandle({
       testID={`meal-plan-drag-${entry.id}`}
     >
       <Ionicons name="reorder-three-outline" size={20} color={colors.sageDeep} />
-    </Pressable>
+    </View>
   );
 }
 
@@ -772,7 +774,7 @@ export default function MealPlanScreen({ navigation, route }) {
                   >
                     <Ionicons name={entry.reminder ? 'notifications' : 'notifications-outline'} size={12} color={entry.reminder ? colors.onAccent : colors.inkFaint} />
                     <Text style={[styles.reminderText, entry.reminder && styles.reminderTextOn]}>
-                      {entry.reminder?.localTime ? `Cook at ${entry.reminder.localTime}` : 'Set a Cook Reminder'}
+                      {entry.reminder?.localTime ? `Cook at ${fmtClock(entry.reminder.localTime)}` : 'Set a Cook Reminder'}
                     </Text>
                   </Pressable>
                 </View>
@@ -866,6 +868,7 @@ function makeStyles(colors) {
     mealTitle: { fontFamily: typography.body.semibold, fontSize: 13, color: colors.ink },
     mealMeta: { fontFamily: typography.body.fontFamily, fontSize: 11, color: colors.inkFaint, marginTop: 2 },
     dragHandle: { width: 32, minHeight: 44, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
+    dragHandleDisabled: { opacity: 0.4 },
     dragPreview: { position: 'absolute', top: 0, left: 0, zIndex: 20, elevation: 8, width: DRAG_PREVIEW_WIDTH, minHeight: 60, paddingHorizontal: spacing.md, borderWidth: 1, borderColor: colors.sageDeep, borderRadius: radius.md, backgroundColor: colors.paper, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     dragPreviewText: { flex: 1, fontFamily: typography.body.semibold, fontSize: 13, color: colors.ink },
     mealActions: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },

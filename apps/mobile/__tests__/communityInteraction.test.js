@@ -185,7 +185,7 @@ it('opens an available attached recipe with the exact authoritative RecipeDetail
   });
 });
 
-it('renders larger uniform feed tabs while preserving accessible touch targets and selected state', async () => {
+it('renders feed tabs in the same chip style as Discover while preserving accessible touch targets and selected state', async () => {
   const view = render(<CommunityScreen navigation={{ navigate: jest.fn() }} />);
   const allTab = await view.findByLabelText('All Community posts');
   const followingTab = view.getByLabelText('Following Community posts');
@@ -194,8 +194,8 @@ it('renders larger uniform feed tabs while preserving accessible touch targets a
   expect(flatten(allTab.props.style)).toEqual(expect.objectContaining({ minWidth: 44, minHeight: 44 }));
   expect(flatten(allTab.props.style).flex).toBeUndefined();
   expect(flatten(allTab.props.children.props.style)).toEqual(expect.objectContaining({
-    minHeight: 42,
-    paddingHorizontal: 12,
+    minHeight: 44,
+    paddingHorizontal: 15,
     borderRadius: 999,
   }));
   expect(view.queryByText('See what other home cooks are making.')).toBeNull();

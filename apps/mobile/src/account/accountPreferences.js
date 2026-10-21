@@ -1,3 +1,5 @@
+import { collapseWhitespace, getEntryError } from '../utils/textValidation';
+
 export const DIETARY_PRESETS = Object.freeze([
   'Vegetarian', 'Vegan', 'Pescatarian', 'Gluten-Free', 'Dairy-Free', 'Halal', 'Kosher',
 ]);
@@ -27,9 +29,9 @@ export function normalizePreferenceValues(values) {
 
 export function addPreference(values, rawValue) {
   const normalizedValues = normalizePreferenceValues(values);
-  const value = rawValue.trim();
-  if (!value) return { values: normalizedValues, error: 'Preference entries cannot be empty.' };
-  if (value.length > MAX_PREFERENCE_ENTRY_LENGTH) return { values: normalizedValues, error: 'Keep entries under 50 characters' };
+  const value = collapseWhitespace(rawValue);
+  const entryError = getEntryError(value, { max: MAX_PREFERENCE_ENTRY_LENGTH });
+  if (entryError) return { values: normalizedValues, error: entryError };
   if (normalizedValues.some((item) => keyOf(item) === keyOf(value))) return { values: normalizedValues, error: 'Already added' };
   if (normalizedValues.length >= MAX_PREFERENCE_ENTRIES) return { values: normalizedValues, error: 'Up to 20 entries' };
   return { values: [...normalizedValues, value], error: null };
@@ -37,9 +39,9 @@ export function addPreference(values, rawValue) {
 
 export function editPreference(values, oldValue, rawValue) {
   const normalizedValues = normalizePreferenceValues(values);
-  const value = rawValue.trim();
-  if (!value) return { values: normalizedValues, error: 'Preference entries cannot be empty.' };
-  if (value.length > MAX_PREFERENCE_ENTRY_LENGTH) return { values: normalizedValues, error: 'Keep entries under 50 characters' };
+  const value = collapseWhitespace(rawValue);
+  const entryError = getEntryError(value, { max: MAX_PREFERENCE_ENTRY_LENGTH });
+  if (entryError) return { values: normalizedValues, error: entryError };
   if (normalizedValues.some((item) => item !== oldValue && keyOf(item) === keyOf(value))) {
     return { values: normalizedValues, error: 'Already added' };
   }

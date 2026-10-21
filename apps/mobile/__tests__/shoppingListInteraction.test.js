@@ -171,6 +171,7 @@ let mockAuth = {
   sessionIdentity: { ownerId: 'user-a', generation: 1, localSessionRevision: 1 },
 };
 jest.mock('../src/context/AuthContext', () => ({ useAuth: () => mockAuth }));
+jest.mock('../src/components/TopBar', () => 'TopBar');
 jest.mock('../src/api/shoppingListService', () => ({
   addItem: jest.fn(),
   addCustomItem: jest.fn(),
@@ -320,33 +321,14 @@ it('opens the exact item, prefills measurable values, and reconciles the full se
   expect(view.getByText('Milk')).toBeOnTheScreen();
 });
 
-it('clears quantity for measurable-to-toTaste and sends explicit null', async () => {
-  const { getByLabelText, queryByLabelText, props } = renderModal();
-  fireEvent.press(getByLabelText('to taste unit'));
-  expect(queryByLabelText('Quantity')).toBeNull();
-  fireEvent(getByLabelText('Save item changes'), 'accessibilityTap');
-  await waitFor(() => expect(props.onSave).toHaveBeenCalledWith('item-a', { quantity: null, unit: 'toTaste' }));
+it('does not offer a "to taste" or "Other" unit when editing', () => {
+  const { queryByLabelText, queryByText, getByText } = renderModal();
+  expect(queryByLabelText('to taste unit')).toBeNull();
+  expect(queryByText('Other')).toBeNull();
+  for (const label of ['Weight', 'Volume', 'Count']) expect(getByText(label)).toBeTruthy();
 });
 
-it('does not restore the old quantity after a mounted measurable-to-toTaste-to-measurable round trip', async () => {
-  const { getByLabelText, queryByLabelText, props } = renderModal();
-  expect(getByLabelText('Quantity').props.value).toBe('2');
-
-  fireEvent.press(getByLabelText('to taste unit'));
-  expect(queryByLabelText('Quantity')).toBeNull();
-
-  fireEvent.press(getByLabelText('cup unit'));
-  expect(getByLabelText('Quantity').props.value).toBe('');
-  expect(getByLabelText('Save item changes').props.accessibilityState.disabled).toBe(true);
-  fireEvent(getByLabelText('Save item changes'), 'accessibilityTap');
-  expect(props.onSave).not.toHaveBeenCalled();
-
-  fireEvent.changeText(getByLabelText('Quantity'), '3');
-  fireEvent(getByLabelText('Save item changes'), 'accessibilityTap');
-  await waitFor(() => expect(props.onSave).toHaveBeenCalledWith('item-a', { quantity: 3, unit: 'cup' }));
-});
-
-it('prefills toTaste without quantity and blocks measurable Save until a positive finite value exists', async () => {
+it('keeps an existing to-taste item saveable without inventing a quantity, and needs a valid one once a unit is picked', async () => {
   const toTaste = item({ quantity: null, unit: 'toTaste' });
   const { getByLabelText, queryByLabelText, props } = renderModal({ item: toTaste });
   expect(queryByLabelText('Quantity')).toBeNull();
@@ -354,7 +336,7 @@ it('prefills toTaste without quantity and blocks measurable Save until a positiv
   expect(getByLabelText('Quantity').props.value).toBe('');
   expect(getByLabelText('Save item changes').props.accessibilityState.disabled).toBe(true);
 
-  for (const invalid of ['', '0', '-1', '1/2', 'Infinity', 'NaN']) {
+  for (const invalid of ['', '0', '0.00', 'abc', 'Infinity', 'NaN']) {
     fireEvent.changeText(getByLabelText('Quantity'), invalid);
     fireEvent(getByLabelText('Save item changes'), 'accessibilityTap');
   }
@@ -362,6 +344,24 @@ it('prefills toTaste without quantity and blocks measurable Save until a positiv
   fireEvent.changeText(getByLabelText('Quantity'), '0.5');
   fireEvent(getByLabelText('Save item changes'), 'accessibilityTap');
   await waitFor(() => expect(props.onSave).toHaveBeenCalledWith('item-a', { quantity: 0.5, unit: 'kg' }));
+});
+
+it('rejects absurd quantities such as 55555 with an inline message, per unit', async () => {
+  const { getByLabelText, getByText, queryByText, props } = renderModal();
+  fireEvent.press(getByLabelText('tbsp unit'));
+  fireEvent.changeText(getByLabelText('Quantity'), '55555');
+  expect(getByText("That's a lot for tbsp. Keep it at 100 or less.")).toBeTruthy();
+  expect(getByLabelText('Save item changes').props.accessibilityState.disabled).toBe(true);
+  fireEvent(getByLabelText('Save item changes'), 'accessibilityTap');
+  expect(props.onSave).not.toHaveBeenCalled();
+
+  fireEvent.changeText(getByLabelText('Quantity'), '1.239');
+  expect(getByLabelText('Quantity').props.value).toBe('1.23');
+  fireEvent.changeText(getByLabelText('Quantity'), '12abc');
+  expect(getByLabelText('Quantity').props.value).toBe('12');
+  expect(queryByText(/That's a lot/)).toBeNull();
+  fireEvent(getByLabelText('Save item changes'), 'accessibilityTap');
+  await waitFor(() => expect(props.onSave).toHaveBeenCalledWith('item-a', { quantity: 12, unit: 'tbsp' }));
 });
 
 it.each([
@@ -1082,12 +1082,34 @@ describe('locked substitute picker', () => {
     expect(view.props.onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('submits explicit toTaste without a quantity', async () => {
+  it('blocks absurd quantities such as 55555 with an inline message and never calls onAdd', () => {
     const view = renderLockedPicker();
-    fireEvent.press(view.getByLabelText('to taste unit'));
+    fireEvent.press(view.getByLabelText('cup unit'));
+    fireEvent.changeText(view.getByLabelText('Quantity'), '55555');
+    expect(view.getByText("That's a lot for cup. Keep it at 50 or less.")).toBeTruthy();
+    expect(view.getByLabelText('Add item to shopping list').props.accessibilityState.disabled).toBe(true);
+    fireEvent(view.getByLabelText('Add item to shopping list'), 'accessibilityTap');
+    expect(view.props.onAdd).not.toHaveBeenCalled();
+    fireEvent.changeText(view.getByLabelText('Quantity'), 'a2b');
+    expect(view.getByLabelText('Quantity').props.value).toBe('2');
+  });
+
+  it('shows the units as grouped chips with no sideways scroller and no "to taste" option', () => {
+    const view = renderLockedPicker();
+    for (const label of ['Weight', 'Volume', 'Count']) expect(view.getByText(label)).toBeTruthy();
+    expect(view.queryByText('Other')).toBeNull();
+    expect(view.queryByLabelText('to taste unit')).toBeNull();
+  });
+
+  it('always sends a quantity: there is no quantity-less unit to add', async () => {
+    const view = renderLockedPicker();
+    expect(view.getByLabelText('Add item to shopping list').props.accessibilityState.disabled).toBe(true);
+    fireEvent.press(view.getByLabelText('g unit'));
+    expect(view.getByLabelText('Add item to shopping list').props.accessibilityState.disabled).toBe(true);
+    fireEvent.changeText(view.getByLabelText('Quantity'), '150');
     fireEvent(view.getByLabelText('Add item to shopping list'), 'accessibilityTap');
     await waitFor(() => expect(view.props.onAdd).toHaveBeenCalledWith({
-      ingredientId: 'aaaaaaaaaaaaaaaaaaaaaaaa', unit: 'toTaste', quantity: undefined,
+      ingredientId: 'aaaaaaaaaaaaaaaaaaaaaaaa', unit: 'g', quantity: 150,
     }));
   });
 
