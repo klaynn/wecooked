@@ -45,6 +45,11 @@ const sessionSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // The digest this session held before its latest rotation. Presenting it
+    // again after a short grace period means a stolen/replayed token, and the
+    // whole session is revoked. Never returned to a client.
+    previousRefreshTokenHash: { type: String, select: false },
+    rotatedAt: { type: Date, default: null },
     revokedAt: {
       type: Date,
       default: null,

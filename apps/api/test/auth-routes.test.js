@@ -907,6 +907,7 @@ test('POST /api/v1/auth/refresh rotates the token and returns new tokens', async
 
 test('POST /api/v1/auth/refresh rejects a token with no matching active session', async (t) => {
   t.mock.method(sessionRepository, 'findActiveByHash', async () => null);
+  t.mock.method(sessionRepository, 'findActiveByPreviousHash', async () => null);
 
   const response = await request(app)
     .post('/api/v1/auth/refresh')
@@ -1290,6 +1291,7 @@ test('after a successful change-password, the pre-change refresh token can no lo
   }));
   // A revoked session no longer matches the active-by-hash filter.
   t.mock.method(sessionRepository, 'findActiveByHash', async () => (sessionsRevoked ? null : { _id: AUTH_SESSION_ID, userId: AUTH_USER_ID }));
+  t.mock.method(sessionRepository, 'findActiveByPreviousHash', async () => null);
   t.mock.method(sessionRepository, 'revokeAllForUserBeforeGeneration', async () => {
     sessionsRevoked = true;
     return 1;

@@ -850,6 +850,7 @@ test('googleLink returns the same user identity it was given, never a different 
 
 test('refresh rejects with AUTH_REFRESH_TOKEN_INVALID when no active session matches the token, and never rotates', async (t) => {
   t.mock.method(sessionService, 'findActiveSessionByRefreshToken', async () => null);
+  t.mock.method(sessionService, 'revokeIfRefreshReused', async () => null);
   let rotateCalled = false;
   t.mock.method(sessionService, 'rotateSession', async () => {
     rotateCalled = true;

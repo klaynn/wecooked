@@ -697,6 +697,12 @@ function refreshTokenInvalid() {
 async function refresh(rawRefreshToken) {
   const session = await sessionService.findActiveSessionByRefreshToken(rawRefreshToken);
   if (!session) {
+    // A replayed (already rotated) token means the family is compromised: end it.
+    const reused = await sessionService.revokeIfRefreshReused(rawRefreshToken);
+    if (reused) {
+      const owner = await userService.getUserById(reused.userId);
+      await recordV2(sessionEvent('session.revoked', owner, reused._id));
+    }
     throw refreshTokenInvalid();
   }
 

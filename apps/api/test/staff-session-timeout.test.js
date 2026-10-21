@@ -127,3 +127,39 @@ test('refresh: a recently active staff session still rotates', async (t) => {
   await assert.rejects(() => authService.refresh('raw-refresh-token')); // rotation mock returns null -> invalid, but it was reached
   assert.equal(rotated, 1);
 });
+
+// ---- refresh-token reuse detection (applies to every role) ----
+test('refresh reuse: replaying a rotated token after the grace period revokes the live session', async (t) => {
+  const authService = require('../src/modules/auth/auth.service');
+  const sessionService = require('../src/modules/sessions/session.service');
+  let revokedId = null; const audit = [];
+  t.mock.method(sessionRepository, 'findActiveByHash', async () => null);
+  t.mock.method(sessionRepository, 'findActiveByPreviousHash', async () => ({ _id: SESSION_ID, userId: ID.user, rotatedAt: ago(2 * MIN) }));
+  t.mock.method(sessionRepository, 'revokeById', async (id) => { revokedId = String(id); return {}; });
+  t.mock.method(userService, 'getUserById', async () => ({ _id: ID.user, role: 'user' }));
+  t.mock.method(auditService, 'insertV2', async (event) => { audit.push(event.eventType); });
+  await assert.rejects(() => authService.refresh('stolen-old-token'), (e) => e.statusCode === 401);
+  assert.equal(revokedId, SESSION_ID);
+  assert.deepEqual(audit, ['session.revoked']);
+  assert.ok(sessionService.REUSE_GRACE_MS > 0);
+});
+
+test('refresh reuse: a retry inside the grace period is rejected without revoking', async (t) => {
+  const authService = require('../src/modules/auth/auth.service');
+  let revoked = 0;
+  t.mock.method(sessionRepository, 'findActiveByHash', async () => null);
+  t.mock.method(sessionRepository, 'findActiveByPreviousHash', async () => ({ _id: SESSION_ID, userId: ID.user, rotatedAt: ago(5 * 1000) }));
+  t.mock.method(sessionRepository, 'revokeById', async () => { revoked += 1; return {}; });
+  await assert.rejects(() => authService.refresh('just-rotated-token'), (e) => e.statusCode === 401);
+  assert.equal(revoked, 0);
+});
+
+test('refresh reuse: an unknown token is simply rejected', async (t) => {
+  const authService = require('../src/modules/auth/auth.service');
+  let revoked = 0;
+  t.mock.method(sessionRepository, 'findActiveByHash', async () => null);
+  t.mock.method(sessionRepository, 'findActiveByPreviousHash', async () => null);
+  t.mock.method(sessionRepository, 'revokeById', async () => { revoked += 1; return {}; });
+  await assert.rejects(() => authService.refresh('never-issued'), (e) => e.statusCode === 401);
+  assert.equal(revoked, 0);
+});

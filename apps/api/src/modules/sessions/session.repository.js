@@ -46,9 +46,14 @@ function findActiveByHash(hash) {
 function rotateByHash({ currentHash, newHash, now }) {
   return Session.findOneAndUpdate(
     { refreshTokenHash: currentHash, revokedAt: null, expiresAt: { $gt: now } },
-    { $set: { refreshTokenHash: newHash, lastUsedAt: now } },
+    { $set: { refreshTokenHash: newHash, previousRefreshTokenHash: currentHash, rotatedAt: now, lastUsedAt: now } },
     { returnDocument: 'after' }
   );
+}
+
+// An already-rotated token: find the live session that used to hold it.
+function findActiveByPreviousHash(hash) {
+  return Session.findOne({ previousRefreshTokenHash: hash, revokedAt: null, expiresAt: { $gt: new Date() } });
 }
 
 // Best-effort activity stamp; only moves lastUsedAt forward.
@@ -134,6 +139,7 @@ module.exports = {
   findActiveByIdsForUser,
   findActiveByHash,
   rotateByHash,
+  findActiveByPreviousHash,
   touchLastUsed,
   revokeById,
   revokeAllForUserBeforeGeneration,

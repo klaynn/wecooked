@@ -77,6 +77,25 @@ function getActiveSessionsByIdsForUser(sessionIds, userId, securityGeneration) {
   );
 }
 
+// A client whose rotation response was lost may legitimately retry the old
+// token once, so a replay inside this window is only rejected, not punished.
+const REUSE_GRACE_MS = 30 * 1000;
+
+/**
+ * Called when a refresh token matched no live session. If it is the token a
+ * live session held before its latest rotation (and the grace period has
+ * passed), someone is replaying a stolen token: revoke that session so the
+ * thief's newer token dies too. Returns the revoked session, or null.
+ */
+async function revokeIfRefreshReused(rawRefreshToken) {
+  const session = await sessionRepository.findActiveByPreviousHash(hashRefreshToken(rawRefreshToken));
+  if (!session) return null;
+  const rotatedAt = session.rotatedAt instanceof Date ? session.rotatedAt.getTime() : null;
+  if (rotatedAt === null || Date.now() - rotatedAt <= REUSE_GRACE_MS) return null;
+  await sessionRepository.revokeById(session._id, new Date());
+  return session;
+}
+
 async function touchSession(sessionId) {
   try {
     await sessionRepository.touchLastUsed(sessionId, new Date());
@@ -98,6 +117,8 @@ function revokeAllSessionsBeforeGeneration(userId, securityGeneration) {
 }
 
 module.exports = {
+  revokeIfRefreshReused,
+  REUSE_GRACE_MS,
   touchSession,
   createSession,
   findActiveSessionByRefreshToken,
