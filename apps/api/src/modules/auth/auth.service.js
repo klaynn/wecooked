@@ -241,8 +241,33 @@ async function issueTokensForUser(user) {
   return { accessToken, refreshToken, user: currentUser };
 }
 
+// Registering an address that already has an account must look exactly like
+// registering a new one, or the form tells strangers which emails are in use.
+// The real owner learns about it by email instead.
+async function handleRegistrationForExistingEmail(email) {
+  try {
+    const existing = await userService.getUserByEmail(email);
+    if (existing && existing.emailVerified !== true) {
+      await sendRegistrationVerificationEmail(existing);
+    } else if (existing) {
+      await emailService.sendAccountExistsNotice({ to: existing.email });
+    }
+  } catch (error) {
+    logVerificationEmailFailure('register-existing', error);
+  }
+}
+
 async function register({ name, email, password }) {
-  const user = await userService.registerUser({ name, email, password });
+  let user;
+  try {
+    user = await userService.registerUser({ name, email, password });
+  } catch (error) {
+    if (error?.code === 'USER_EMAIL_ALREADY_EXISTS') {
+      await handleRegistrationForExistingEmail(email);
+      return { verificationRequired: true };
+    }
+    throw error;
+  }
   await recordV2(userEvent('account.registered', user));
   // Best-effort, fire-and-awaited-but-never-throwing: a Resend outage must
   // never fail registration. The new account starts emailVerified:false (the

@@ -609,22 +609,21 @@ test('POST /api/v1/auth/register creates an unverified user, issues no tokens, a
 
   assert.equal(response.status, 201);
   assert.equal(response.body.success, true);
-  assert.equal(response.body.data.user.email, 'ada@gmail.com');
-  assert.equal(response.body.data.user.role, 'user');
-  assert.equal(response.body.data.user.emailVerified, false);
-  assert.equal(response.body.data.verificationRequired, true);
-  assert.equal(response.body.data.accessToken, undefined);
-  assert.equal(response.body.data.refreshToken, undefined);
-  assert.equal('passwordHash' in response.body.data.user, false);
+  // The body is identical to the already-registered case, so it carries no account data.
+  assert.deepEqual(response.body.data, { verificationRequired: true });
   assert.equal(response.headers['cache-control'], 'no-store');
 });
 
-test('POST /api/v1/auth/register rejects a duplicate email with 409 USER_EMAIL_ALREADY_EXISTS', async (t) => {
+test('POST /api/v1/auth/register answers an already-registered email exactly like a new one, and tells the owner by email', async (t) => {
   t.mock.method(userRepository, 'createUser', async () => {
     const err = new Error('E11000 duplicate key error collection: wecooked.users index: email_1');
     err.code = 11000;
     throw err;
   });
+  t.mock.method(userRepository, 'findByEmail', async () => fakeUserDoc({ email: 'ada@gmail.com', emailVerified: true }));
+  const notices = [];
+  t.mock.method(emailService, 'sendAccountExistsNotice', async (args) => { notices.push(args); });
+  t.mock.method(emailService, 'sendVerificationEmail', async () => { throw new Error('verified owner must not get a verification link'); });
 
   const response = await request(app).post('/api/v1/auth/register').send({
     name: 'Ada',
@@ -632,8 +631,32 @@ test('POST /api/v1/auth/register rejects a duplicate email with 409 USER_EMAIL_A
     password: REGISTRATION_PASSWORD,
   });
 
-  assert.equal(response.status, 409);
-  assert.equal(response.body.error.code, 'USER_EMAIL_ALREADY_EXISTS');
+  assert.equal(response.status, 201);
+  assert.deepEqual(response.body.data, { verificationRequired: true });
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].to, 'ada@gmail.com');
+});
+
+test('POST /api/v1/auth/register for an unverified existing account re-sends the verification link', async (t) => {
+  t.mock.method(userRepository, 'createUser', async () => {
+    const err = new Error('E11000 duplicate key');
+    err.code = 11000;
+    throw err;
+  });
+  t.mock.method(userRepository, 'findByEmail', async () => fakeUserDoc({ email: 'ada@gmail.com', emailVerified: false }));
+  t.mock.method(userRepository, 'setEmailVerificationTokenForUser', async () => ({ matchedCount: 1 }));
+  let sent = 0;
+  t.mock.method(emailService, 'sendVerificationEmail', async () => { sent += 1; });
+
+  const response = await request(app).post('/api/v1/auth/register').send({
+    name: 'Ada',
+    email: 'ada@gmail.com',
+    password: REGISTRATION_PASSWORD,
+  });
+
+  assert.equal(response.status, 201);
+  assert.deepEqual(response.body.data, { verificationRequired: true });
+  assert.equal(sent, 1);
 });
 
 test('POST /api/v1/auth/register rejects client-supplied staff roles and status', async () => {

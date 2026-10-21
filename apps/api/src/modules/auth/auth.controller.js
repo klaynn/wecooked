@@ -65,8 +65,9 @@ async function recordAnonymousAuthFailure(req, eventType, reasonCode) {
 
 const register = asyncHandler(async (req, res) => {
   const { name, email, password } = req.body;
-  const { user, verificationRequired } = await authService.register({ name, email, password });
-  sendSuccess(res, { user: toPublicUser(user), verificationRequired }, 201);
+  const { verificationRequired } = await authService.register({ name, email, password });
+  // Same body whether the address was new or already registered.
+  sendSuccess(res, { verificationRequired }, 201);
 });
 
 const login = asyncHandler(async (req, res) => {

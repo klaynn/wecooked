@@ -5,6 +5,7 @@ const {
   buildVerificationEmail,
   buildEmailChangeVerificationEmail,
   buildEmailChangeNotice,
+  buildAccountExistsEmail,
   buildEmailChangeCompletedEmail,
 } = require('./email.templates');
 
@@ -72,6 +73,10 @@ async function sendEmailChangeVerificationEmail({ to, verifyUrl, expiresInMinute
   await sendViaBrevo({ to, ...buildEmailChangeVerificationEmail({ verifyUrl, expiresInMinutes }) });
 }
 
+async function sendAccountExistsNotice({ to }) {
+  await sendViaBrevo({ to, ...buildAccountExistsEmail() });
+}
+
 async function sendEmailChangeNotice({ to, pendingEmail }) {
   await sendViaBrevo({ to, ...buildEmailChangeNotice({ pendingEmail }) });
 }
@@ -87,6 +92,8 @@ module.exports = {
   buildVerificationEmail,
   sendEmailChangeVerificationEmail,
   sendEmailChangeNotice,
+  sendAccountExistsNotice,
+  buildAccountExistsEmail,
   sendEmailChangeCompletedEmail,
   buildEmailChangeVerificationEmail,
   buildEmailChangeNotice,

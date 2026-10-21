@@ -150,7 +150,20 @@ function buildEmailChangeCompletedEmail({ email }) {
   };
 }
 
+function buildAccountExistsEmail() {
+  return {
+    subject: 'Someone tried to sign up with your WeCooked email',
+    text: 'Someone tried to create a WeCooked account with this email address, but you already have one. If it was you, sign in or use Forgot password in the app. If it was not you, you can ignore this message.',
+    html: buildEmailHtml({
+      heading: 'You already have a WeCooked account',
+      purpose: 'Someone tried to create a WeCooked account with this email address, but you already have one. If it was you, sign in, or use Forgot password in the app if you cannot remember your password.',
+      ignoreCopy: 'If it was not you, you can ignore this message. Your account has not changed.',
+    }),
+  };
+}
+
 module.exports = {
+  buildAccountExistsEmail,
   buildPasswordResetEmail,
   buildVerificationEmail,
   buildEmailChangeVerificationEmail,
