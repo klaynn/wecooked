@@ -53,14 +53,14 @@ for (const [name, rel] of Object.entries(FILES)) {
 
 const NAMES = Object.keys(FILES);
 
-// The five onboarding photos, in slide order, as Landing require()s them
+// The five dish photos, in slide order, as Landing require()s them
 // (paths are relative to src/screens/).
-const ONBOARDING_ASSETS = [
-  '../assets/onboarding/discover.jpg',
-  '../assets/onboarding/cook-mode.jpg',
-  '../assets/onboarding/swaps.jpg',
-  '../assets/onboarding/meal-plan.jpg',
-  '../assets/onboarding/community.jpg',
+const DISH_ASSETS = [
+  '../assets/onboarding/dish-adobo.jpg',
+  '../assets/onboarding/dish-sisig.jpg',
+  '../assets/onboarding/dish-ginataang-gulay.jpg',
+  '../assets/onboarding/dish-kare-kare.jpg',
+  '../assets/onboarding/dish-turon.jpg',
 ];
 
 const authServiceRaw = read('api/authService.js');
@@ -434,15 +434,11 @@ describe('Landing stays presentation-only', () => {
   });
 });
 
-describe('Landing is a clean port of the teammate onboarding screen', () => {
-  // Landing was rebuilt from the teammate OnboardingScreen at commit c1c86ed.
-  // These are STRUCTURAL SOURCE GUARDS ONLY. Jest renders nothing here and
-  // measures no layout, so none of them can show that anything is visible on a
-  // device — only an on-device retest can. What they do pin down is the shape
-  // of the port: five slides, five distinct bundled photos, the photo carried
-  // by ImageBackground rather than by a standalone full-screen sibling
-  // <Image>, and none of the measured-height / zIndex / global-footer
-  // workarounds the earlier experimental Landing accumulated.
+describe('Landing follows the WECOOKEDD reference onboarding', () => {
+  // Landing's look and motion are ported from the WECOOKEDD reference
+  // OnboardingScreen (the authority for this screen's frontend/UX). These are
+  // STRUCTURAL SOURCE GUARDS ONLY: Jest renders nothing here, so none of them
+  // can show that anything is visible on a device.
 
   const slidesBlock = raw.Landing.match(/const SLIDES = \[[\s\S]*?\n\];/);
 
@@ -452,44 +448,48 @@ describe('Landing is a clean port of the teammate onboarding screen', () => {
     expect(code.Landing).toMatch(/const TOTAL = SLIDES\.length;/);
   });
 
-  it('carries the five slide tags and supported headlines, in order', () => {
-    const tags = [...slidesBlock[0].matchAll(/tag: '([^']+)'/g)].map((m) => m[1]);
-    expect(tags).toEqual([
-      'Discover',
-      'Cook Mode',
-      'Ingredient Swaps',
-      'Meal Plan',
-      'Community',
+  it('carries the five reference eyebrows and headlines, in order', () => {
+    const eyebrows = [...slidesBlock[0].matchAll(/eyebrow: '([^']+)'/g)].map((m) => m[1]);
+    expect(eyebrows).toEqual([
+      '01 — DISCOVER',
+      '02 — COOK MODE',
+      '03 — INGREDIENT SWAPS',
+      '04 — MEAL PLAN',
+      '05 — COMMUNITY',
     ]);
-
-    const titles = [...slidesBlock[0].matchAll(/title: '([^']+)'/g)].map((m) =>
-      m[1].replace(/\\n/g, ' ')
+    const heads = [...slidesBlock[0].matchAll(/title: '([^']+)',\s*accent: '([^']+)'/g)].map(
+      (m) => `${m[1]} ${m[2]}`
     );
-    expect(titles).toEqual([
-      'Find recipes for tonight',
-      'Cook step by step',
-      'Out of something? Swap it',
-      'Plan your week, make a list',
-      'Cook with everyone',
+    expect(heads).toEqual([
+      'One search, every recipe.',
+      'Cook it step by step.',
+      'Out of something? Swap it.',
+      'Plan the week, make a list.',
+      'Cook with everyone.',
     ]);
   });
 
-  it('backs each slide with its own bundled onboarding photo, in slide order', () => {
-    const required = [...raw.Landing.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]);
-    expect(required).toEqual(ONBOARDING_ASSETS);
+  it('gives each slide a round dish photo and two feature chips', () => {
+    expect(slidesBlock[0].match(/chipTop:/g)).toHaveLength(5);
+    expect(slidesBlock[0].match(/chipBottom:/g)).toHaveLength(5);
+    expect(code.Landing).toMatch(/styles\.photoRing/);
+    expect(code.Landing).toMatch(/styles\.ringOuter/);
+    expect(code.Landing).toMatch(/styles\.ringMid/);
   });
 
-  it('ships all five photos as distinct local files', () => {
-    const digests = ONBOARDING_ASSETS.map((rel) => {
+  it('ships five distinct bundled dish photos in slide order', () => {
+    const dishes = [...slidesBlock[0].matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]);
+    expect(dishes).toEqual(DISH_ASSETS);
+    const digests = dishes.map((rel) => {
       const file = path.join(SRC, 'screens', rel);
       expect(fs.existsSync(file)).toBe(true);
       const bytes = fs.readFileSync(file);
-      // A real JPEG, not a placeholder or an LFS pointer.
       expect(bytes.length).toBeGreaterThan(1024);
       expect(bytes.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
       return crypto.createHash('sha256').update(bytes).digest('hex');
     });
     expect(new Set(digests).size).toBe(5);
+    expect(fs.existsSync(path.join(SRC, 'assets/onboarding/logo-pan.png'))).toBe(true);
   });
 
   it('does not reuse the orphan landing-bg / login-bg photos', () => {
@@ -497,151 +497,28 @@ describe('Landing is a clean port of the teammate onboarding screen', () => {
     expect(code.Landing).not.toMatch(/assets\/landing\//);
   });
 
-  it('paints the photo with ImageBackground, never a standalone full-screen Image', () => {
-    const rnImports = raw.Landing.match(/import \{([\s\S]*?)\} from 'react-native';/);
-    expect(rnImports).not.toBeNull();
-    const imported = rnImports[1].split(',').map((s) => s.trim()).filter(Boolean);
-    expect(imported).toContain('ImageBackground');
-    // The sibling <Image absoluteFill /> structure that painted over later
-    // foreground siblings on the physical Samsung must not come back.
-    expect(imported).not.toContain('Image');
-    expect(code.Landing).not.toMatch(/<Image[\s/>]/);
-    expect(raw.Landing).toMatch(/<ImageBackground/);
-    expect(raw.Landing).toMatch(/resizeMode="cover"/);
+  it('is theme-aware through fixed light and dark palettes', () => {
+    expect(code.Landing).toMatch(/useTheme\(\)/);
+    expect(code.Landing).toMatch(/const LIGHT = \{/);
+    expect(code.Landing).toMatch(/const DARK = \{/);
   });
 
-  it('makes the scrim and the foreground CHILDREN of the ImageBackground', () => {
-    const open = raw.Landing.indexOf('<ImageBackground');
-    const close = raw.Landing.indexOf('</ImageBackground>');
-    const scrim = raw.Landing.indexOf('<SlideScrim');
-    const foreground = raw.Landing.indexOf('styles.foreground');
-    expect(open).toBeGreaterThan(-1);
-    expect(close).toBeGreaterThan(open);
-    expect(scrim).toBeGreaterThan(open);
-    expect(scrim).toBeLessThan(close);
-    expect(foreground).toBeGreaterThan(scrim);
-    expect(foreground).toBeLessThan(close);
-    expect(code.Landing).toMatch(/scrim:\s*\{\s*\.\.\.StyleSheet\.absoluteFillObject/);
-  });
-
-  it('paints the scrim with ordinary stacked Views, never expo-linear-gradient', () => {
-    // Physical-device testing (Samsung/Fabric) proved LinearGradient does not
-    // paint in this composition: an opaque-red LinearGradient canary showed
-    // nothing, while an ordinary View/Text style edit in the same file, same
-    // reload, did render. The scrim must therefore be built entirely from
-    // plain Views — no gradient import, no gradient element, anywhere in
-    // Landing.
-    expect(code.Landing).not.toMatch(/expo-linear-gradient/);
-    expect(code.Landing).not.toMatch(/LinearGradient/);
-    expect(raw.Landing).toMatch(/function SlideScrim\(\)/);
-    expect(code.Landing).toMatch(/SCRIM_BANDS\.map/);
-    // Every band is a plain, non-gradient View painted with the shared base
-    // color at its own fixed opacity — not an interpolated/animated color.
-    expect(code.Landing).toMatch(/backgroundColor:\s*`rgba\(\$\{SCRIM_BASE\},\$\{band\.opacity\}\)`/);
-  });
-
-  it('the scrim bands cover the full height with no gaps and no overlap', () => {
-    const bandsBlock = raw.Landing.match(/const SCRIM_BANDS = \[[\s\S]*?\n\];/);
-    expect(bandsBlock).not.toBeNull();
-    const bands = [...bandsBlock[0].matchAll(/\{ top: ([\d.]+), height: ([\d.]+), opacity: ([\d.]+) \}/g)].map(
-      (m) => ({ top: Number(m[1]), height: Number(m[2]), opacity: Number(m[3]) })
-    );
-    expect(bands.length).toBeGreaterThanOrEqual(6);
-    // Bands are sorted and abut exactly (no gap, no overlap), so there is no
-    // multiplicative double-darkening anywhere and no uncovered strip either.
-    for (let i = 0; i < bands.length; i++) {
-      expect(bands[i].opacity).toBeGreaterThan(0);
-      expect(bands[i].opacity).toBeLessThanOrEqual(1);
-      if (i > 0) {
-        // 1-decimal source values (e.g. 8.33 × 3 ≈ 16.66 vs a true-thirds
-        // 16.666...) can differ from an exact sum by a couple hundredths —
-        // real gaps/overlaps are an order of magnitude bigger than that.
-        expect(bands[i].top).toBeCloseTo(bands[i - 1].top + bands[i - 1].height, 1);
-      }
-    }
-    expect(bands[0].top).toBeCloseTo(0, 2);
-    expect(bands[bands.length - 1].top + bands[bands.length - 1].height).toBeCloseTo(100, 1);
-    // No adjacent-band opacity jump reads as a hard seam.
-    for (let i = 1; i < bands.length; i++) {
-      expect(Math.abs(bands[i].opacity - bands[i - 1].opacity)).toBeLessThan(0.25);
-    }
-  });
-
-  it('adds no stacking-order hacks on top of the scrim', () => {
-    expect(code.Landing).not.toMatch(/zIndex|elevation/);
-    expect(code.Landing).not.toMatch(/blurRadius/);
-  });
-
-  it('carries none of the failed measured-layout experiments', () => {
-    expect(code.Landing).not.toMatch(/pagerHeight|handlePagerLayout|footerHeight/);
-    expect(code.Landing).not.toMatch(/onLayout|nativeEvent\.layout/);
-    expect(code.Landing).not.toMatch(/Dimensions\.get\(/);
-    expect(code.Landing).not.toMatch(/StatusBar\.currentHeight/);
-    expect(code.Landing).not.toMatch(/minHeight:\s*height/);
+  it('invents no catalog figures or dishes in its chips and copy', () => {
+    // The reference quoted made-up numbers and recipe names. Landing is
+    // shown logged out and cannot read the catalog, so it must not either.
+    expect(slidesBlock[0]).not.toMatch(/\b\d+ (Filipino )?recipes\b/i);
+    expect(slidesBlock[0]).not.toMatch(/\d+\s*min\b|\d:\d\d|1 : 1|Cashew|Thursday/);
   });
 
   it('sizes each page from the window and respects the safe area', () => {
-    expect(code.Landing).toMatch(/const \{ width, height \} = useWindowDimensions\(\)/);
-    expect(code.Landing).toMatch(/style=\{\{ width, height,/);
-    expect(raw.Landing).toMatch(/useSafeAreaInsets\(\)/);
-    expect(code.Landing).toMatch(/insets\.top/);
-    expect(code.Landing).toMatch(/insets\.bottom/);
+    expect(code.Landing).toMatch(/useWindowDimensions\(\)/);
+    expect(code.Landing).toMatch(/useSafeAreaInsets\(\)/);
   });
 
-  it('keeps the footer a non-shrinking, normal-flow sibling after the body region', () => {
-    expect(code.Landing).toMatch(/footer:\s*\{[^}]*flexShrink:\s*0/);
-    expect(code.Landing).not.toMatch(/footer:\s*\{[^}]*position:\s*'absolute'/);
-    // Source order: the body ScrollView closes before the footer View opens,
-    // so the footer is a sibling after it rather than content inside it.
-    const scrollClose = raw.Landing.indexOf('</ScrollView>');
-    const footerOpen = raw.Landing.indexOf('<View style={styles.footer}>');
-    expect(scrollClose).toBeGreaterThan(-1);
-    expect(footerOpen).toBeGreaterThan(scrollClose);
-  });
-
-  it('lets the body region scroll when the composition outgrows the screen', () => {
-    expect(code.Landing).toMatch(/<ScrollView[\s\S]*?nestedScrollEnabled[\s\S]*?>/);
-    expect(code.Landing).toMatch(/body:\s*\{\s*flex:\s*1\s*\}/);
-    expect(code.Landing).toMatch(/bodyContent:\s*\{\s*flexGrow:\s*1\s*\}/);
-  });
-
-  it('draws its preview panels offline, with no remote image or mock-data source', () => {
-    for (const name of ['Landing', 'Previews']) {
-      expect(code[name]).not.toMatch(/https?:\/\//);
-      expect(code[name]).not.toMatch(/\buri:/);
-      expect(code[name]).not.toMatch(/unsplash|picsum|placeholder\.com/i);
-      expect(code[name]).not.toMatch(/mockData|mocks\/|fixtures\//);
-      expect(code[name]).not.toMatch(/imageSource\(/);
-    }
-    // The sketches are geometry, not photography.
-    expect(code.Previews).not.toMatch(/<Image[\s/>]/);
-    expect(code.Previews).not.toMatch(/require\(/);
-  });
-
-  it('wires one preview sketch per slide, from the five ported teammate mocks', () => {
-    const mockKeys = [...slidesBlock[0].matchAll(/mock: '([^']+)'/g)].map((m) => m[1]);
-    expect(mockKeys).toEqual(['search', 'cook', 'swap', 'plan', 'community']);
-    for (const key of mockKeys) {
-      expect(code.Previews).toMatch(new RegExp(`\\b${key}:\\s*\\w+Mock`));
-    }
-    expect(code.Landing).toMatch(/PREVIEW_MOCKS\[slide\.mock\]/);
-  });
-
-  it('advances with a per-slide chevron and ends on the two real destinations', () => {
-    expect(code.Landing).toMatch(/goToSlide\(i \+ 1\)/);
-    expect(raw.Landing).toMatch(/name="chevron-forward"/);
-    expect(raw.Landing).toMatch(/navigation\.navigate\('Register'\)/);
-    expect(raw.Landing).toMatch(/navigation\.navigate\('Login'\)/);
-  });
-
-  it('composes from the shared Sage & Stone onboarding kit, not a second palette', () => {
-    expect(raw.Landing).toMatch(/from '\.\/onboarding\/shared'/);
-    expect(code.Landing).toMatch(/ONBOARD_C/);
-    expect(code.Previews).toMatch(/ONBOARD_C/);
-    // The teammate's literal fixed palette is not reintroduced.
-    for (const name of ['Landing', 'Previews']) {
-      expect(code[name]).not.toMatch(/#15180F|#26332B/i);
-    }
+  it('advances with a Next control and ends on the two real destinations', () => {
+    expect(raw.Landing).toMatch(/accessibilityLabel=\{`Next step, /);
+    expect(raw.Landing).toMatch(/onPress=\{goRegister\}/);
+    expect(raw.Landing).toMatch(/onPress=\{goLogin\}/);
   });
 });
 
