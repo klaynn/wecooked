@@ -327,7 +327,7 @@ function makeStyles(colors) {
       left: spacing.lg,
       top: 14,
       fontFamily: typography.body.bold,
-      fontSize: 10.5,
+      fontSize: 11,
       letterSpacing: 1.2,
       color: colors.stone,
       zIndex: 1,

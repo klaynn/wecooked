@@ -117,7 +117,7 @@ export default function MealPlanSheet({ visible, onClose, day, recipeId, onAdded
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose} />
+      <Pressable style={styles.backdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
       <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, spacing.xl) }]}>
         <View style={styles.grabber} />
         <Text style={styles.title} accessibilityRole="header">{pickRecipeMode ? `Add a recipe to ${day.label}` : 'Add to which day this week?'}</Text>
@@ -133,7 +133,7 @@ export default function MealPlanSheet({ visible, onClose, day, recipeId, onAdded
             {status === 'ready' && error ? <Text style={styles.softError}>{error}</Text> : null}
             <ScrollView style={styles.list} onMomentumScrollEnd={loadMore} showsVerticalScrollIndicator={false}>
               {recipes.map((recipe) => (
-                <Pressable key={recipe.id} style={styles.recipeRow} disabled={pending} onPress={() => add(day.dateKey, recipe.id)}>
+                <Pressable key={recipe.id} style={styles.recipeRow} disabled={pending} onPress={() => add(day.dateKey, recipe.id)} accessibilityRole="button" accessibilityLabel={`Add ${recipe.title} to ${day.label}`}>
                   <RecipeImage source={recipe.imageUrl} style={styles.thumb} />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.recipeTitle}>{recipe.title}</Text>
@@ -154,7 +154,7 @@ export default function MealPlanSheet({ visible, onClose, day, recipeId, onAdded
                 {currentDays.map((item) => {
                   const count = counts[item.dateKey] || 0;
                   return (
-                    <Pressable key={item.dateKey} style={styles.dayRow} disabled={pending} onPress={() => add(item.dateKey, recipeId)}>
+                    <Pressable key={item.dateKey} style={styles.dayRow} disabled={pending} onPress={() => add(item.dateKey, recipeId)} accessibilityRole="button" accessibilityLabel={`${item.label}, ${count} ${count === 1 ? 'meal' : 'meals'} planned`}>
                       <View><Text style={styles.dayLabel}>{item.label}</Text><Text style={styles.dayDate}>{formatDayDate(item.date)}</Text></View>
                       <Text style={styles.dayCount}>{count} {count === 1 ? 'meal' : 'meals'}</Text>
                     </Pressable>
@@ -164,14 +164,14 @@ export default function MealPlanSheet({ visible, onClose, day, recipeId, onAdded
             ) : null}
           </View>
         )}
-        <Pressable style={styles.done} onPress={onClose} disabled={pending}><Text style={styles.doneText}>{pending ? 'Saving…' : 'Done'}</Text></Pressable>
+        <Pressable style={styles.done} onPress={onClose} disabled={pending} accessibilityRole="button" accessibilityLabel="Done"><Text style={styles.doneText}>{pending ? 'Saving…' : 'Done'}</Text></Pressable>
       </View>
     </Modal>
   );
 }
 
 function StateMessage({ message, onRetry, styles }) {
-  return <View style={styles.state}><Text style={styles.stateText}>{message}</Text><Pressable onPress={onRetry}><Text style={styles.retry}>Try Again</Text></Pressable></View>;
+  return <View style={styles.state}><Text style={styles.stateText}>{message}</Text><Pressable onPress={onRetry} accessibilityRole="button" accessibilityLabel="Try again"><Text style={styles.retry}>Try Again</Text></Pressable></View>;
 }
 
 function makeStyles(colors) {

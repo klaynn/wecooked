@@ -156,7 +156,7 @@ function makeStyles(colors) {
     },
     matchText: {
       fontFamily: typography.body.semibold,
-      fontSize: 10,
+      fontSize: 11,
       color: colors.sageDeep,
       letterSpacing: 0.4,
     },
@@ -180,7 +180,7 @@ function makeStyles(colors) {
     ingredientText: { flex: 1, gap: 2 },
     blockLabel: {
       fontFamily: typography.body.semibold,
-      fontSize: 10,
+      fontSize: 11,
       letterSpacing: 0.8,
       color: colors.inkFaint,
     },

@@ -104,7 +104,7 @@ function makeStyles(colors) {
     tourSub: { fontFamily: typography.body.fontFamily, fontSize: typography.sizes.xs, color: colors.inkSoft, marginTop: 1, lineHeight: 16 },
     groupTitle: {
       fontFamily: typography.body.semibold,
-      fontSize: 10,
+      fontSize: 11,
       color: colors.inkSoft,
       letterSpacing: 1,
       marginBottom: spacing.sm,

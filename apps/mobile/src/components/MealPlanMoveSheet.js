@@ -92,6 +92,7 @@ export default function MealPlanMoveSheet({
           </View>
           <Pressable
             style={styles.closeButton}
+            hitSlop={8}
             onPress={close}
             disabled={pending}
             accessibilityRole="button"
@@ -110,6 +111,7 @@ export default function MealPlanMoveSheet({
         <View style={styles.weekNav}>
           <Pressable
             style={styles.weekButton}
+            hitSlop={8}
             onPress={() => setWeekAnchor((date) => shiftWeek(date, -1))}
             disabled={pending}
             accessibilityRole="button"
@@ -121,6 +123,7 @@ export default function MealPlanMoveSheet({
           <Text style={styles.weekLabel}>{formatWeekRange(days)}</Text>
           <Pressable
             style={styles.weekButton}
+            hitSlop={8}
             onPress={() => setWeekAnchor((date) => shiftWeek(date, 1))}
             disabled={pending}
             accessibilityRole="button"
@@ -203,7 +206,7 @@ function makeStyles(colors) {
     subtitle: { fontFamily: typography.body.fontFamily, fontSize: 13, color: colors.inkFaint, marginTop: 3 },
     closeButton: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.creamDeep, alignItems: 'center', justifyContent: 'center' },
     sourceSummary: { marginBottom: spacing.lg, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.creamDeep },
-    sourceLabel: { fontFamily: typography.body.medium, fontSize: 10, textTransform: 'uppercase', color: colors.inkFaint },
+    sourceLabel: { fontFamily: typography.body.medium, fontSize: 11, textTransform: 'uppercase', color: colors.inkFaint },
     sourceDate: { marginTop: 3, fontFamily: typography.body.semibold, fontSize: 14, color: colors.ink },
     weekNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.md, marginBottom: spacing.lg },
     weekButton: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.sagePale, alignItems: 'center', justifyContent: 'center' },
@@ -212,12 +215,12 @@ function makeStyles(colors) {
     day: { flex: 1, minHeight: 78, borderRadius: radius.md, borderWidth: 1, borderColor: colors.hairline, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream },
     daySelected: { backgroundColor: colors.sageDeep, borderColor: colors.sageDeep },
     dayCurrent: { borderColor: colors.stone, borderWidth: 2 },
-    dayName: { fontFamily: typography.body.semibold, fontSize: 10, textTransform: 'uppercase', color: colors.inkFaint },
+    dayName: { fontFamily: typography.body.semibold, fontSize: 11, textTransform: 'uppercase', color: colors.inkFaint },
     dayNumber: { fontFamily: typography.body.bold, fontSize: 17, color: colors.ink, marginTop: 3 },
-    today: { fontFamily: typography.body.medium, fontSize: 9, color: colors.stone, marginTop: 2 },
+    today: { fontFamily: typography.body.medium, fontSize: 11, color: colors.stone, marginTop: 2 },
     dayTextSelected: { color: colors.onAccent },
     selection: { minHeight: 58, marginTop: spacing.md, padding: spacing.sm, borderRadius: radius.md, alignItems: 'center', backgroundColor: colors.sagePale },
-    selectionLabel: { fontFamily: typography.body.medium, fontSize: 10, textTransform: 'uppercase', color: colors.sageDeep },
+    selectionLabel: { fontFamily: typography.body.medium, fontSize: 11, textTransform: 'uppercase', color: colors.sageDeep },
     selectionDate: { marginTop: 2, fontFamily: typography.body.semibold, fontSize: 13, color: colors.ink },
     selectionHint: { marginTop: 3, fontFamily: typography.body.fontFamily, fontSize: 11, color: colors.inkFaint },
     error: { marginTop: spacing.sm, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.errorBg, fontFamily: typography.body.fontFamily, fontSize: 12, textAlign: 'center', color: colors.error },

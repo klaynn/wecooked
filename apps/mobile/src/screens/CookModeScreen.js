@@ -1290,7 +1290,7 @@ function makeStyles(colors) {
     spiceValue: { fontFamily: typography.body.semibold, fontSize: 12, color: colors.favorite },
     flamePicker: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.xs },
     flameBtn: { flexGrow: 1, flexBasis: 48, minWidth: 48, minHeight: 48, alignItems: 'center', gap: 4, paddingVertical: 2 },
-    flameLabel: { fontFamily: typography.body.medium, fontSize: 9.5, color: colors.inkSoft, textAlign: 'center' },
+    flameLabel: { fontFamily: typography.body.medium, fontSize: 11, color: colors.inkSoft, textAlign: 'center' },
     flameLabelOn: { fontFamily: typography.body.bold, color: colors.ink },
     spiceHint: {
       fontFamily: typography.body.fontFamily,

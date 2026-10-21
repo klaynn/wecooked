@@ -593,7 +593,7 @@ function makeStyles(colors, isDark) {
     sectionAfterCard: { marginTop: spacing.xxl },
     groupTitle: {
       fontFamily: typography.body.semibold,
-      fontSize: 10,
+      fontSize: 11,
       color: colors.inkFaint,
       letterSpacing: 1,
       marginBottom: spacing.sm,
@@ -606,7 +606,7 @@ function makeStyles(colors, isDark) {
       overflow: 'hidden',
     },
     setupKeyBox: { padding: spacing.md, gap: spacing.xs, borderRadius: radius.md, backgroundColor: colors.sagePale },
-    setupKeyLabel: { fontFamily: typography.body.bold, fontSize: 10.5, letterSpacing: 1, color: colors.inkFaint },
+    setupKeyLabel: { fontFamily: typography.body.bold, fontSize: 11, letterSpacing: 1, color: colors.inkFaint },
     setupKey: { fontFamily: typography.body.semibold, fontSize: typography.sizes.md, letterSpacing: 1.5, color: colors.ink },
     setupKeyActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
     setupKeyButton: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.sageDeep, backgroundColor: colors.paper },

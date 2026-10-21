@@ -1119,7 +1119,7 @@ function makeStyles(colors) {
       borderRadius: radius.pill,
       backgroundColor: colors.successBg,
     },
-    ddCookedPillText: { fontFamily: typography.body.bold, fontSize: 10.5, color: colors.success },
+    ddCookedPillText: { fontFamily: typography.body.bold, fontSize: 11, color: colors.success },
     ddRateRow: {
       position: 'relative',
       flexDirection: 'row',
@@ -1253,7 +1253,7 @@ function makeStyles(colors) {
       color: colors.inkSoft,
       marginTop: 1,
     },
-    ddIngredientFraction: { fontSize: 10.5 },
+    ddIngredientFraction: { fontSize: 11 },
     ddIngredientQty: {
       fontFamily: typography.body.fontFamily,
       fontSize: 13,

@@ -209,7 +209,7 @@ function makeStyles(colors, shadow) {
     unreadDot: { width: 7, height: 7, borderRadius: 4, marginTop: 5, backgroundColor: colors.stone, borderWidth: 1, borderColor: colors.inkSoft },
     readDot: { backgroundColor: 'transparent', borderColor: 'transparent' },
     body: { marginTop: 2, fontFamily: typography.body.fontFamily, fontSize: 12, color: colors.inkSoft, lineHeight: 16 },
-    time: { marginTop: 3, fontFamily: typography.body.fontFamily, fontSize: 10.5, color: colors.inkFaint },
+    time: { marginTop: 3, fontFamily: typography.body.fontFamily, fontSize: 11, color: colors.inkFaint },
     inlineError: { padding: spacing.sm, textAlign: 'center', color: colors.error, fontFamily: typography.body.fontFamily, fontSize: typography.sizes.xs },
     more: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   });

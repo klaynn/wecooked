@@ -50,7 +50,7 @@ export default function PlusMenu({ visible, onClose, navigation }) {
       <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, spacing.xl) }]}>
         <View style={styles.grabber} />
         {ITEMS.map((it) => (
-          <Pressable key={it.route} style={styles.row} onPress={() => go(it.route)}>
+          <Pressable key={it.route} style={styles.row} onPress={() => go(it.route)} accessibilityRole="button" accessibilityLabel={`${it.title}. ${it.sub}`}>
             <View style={styles.iconWrap}>
               {it.mci ? (
                 <MaterialCommunityIcons name={it.icon} size={20} color={colors.sageDeep} />

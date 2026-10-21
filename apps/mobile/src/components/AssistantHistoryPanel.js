@@ -26,7 +26,7 @@ export default function AssistantHistoryPanel({ state, onOpen, onDelete, onRefre
     openRow: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
     copy: { flex: 1 },
     conversationTitle: { fontFamily: typography.body.semibold, color: colors.ink, fontSize: 13 },
-    date: { fontFamily: typography.body.fontFamily, color: colors.inkSoft, fontSize: 10.5, marginTop: 3 },
+    date: { fontFamily: typography.body.fontFamily, color: colors.inkSoft, fontSize: 11, marginTop: 3 },
     deleteButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
     row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     text: { fontFamily: typography.body.fontFamily, color: colors.inkSoft, fontSize: 13, lineHeight: 19 },

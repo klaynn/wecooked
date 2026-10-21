@@ -299,7 +299,7 @@ function makeStyles(colors) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.cream },
     scroll: { padding: spacing.lg },
-    eyebrow: { fontFamily: typography.body.semibold, fontSize: 10, letterSpacing: 1, color: colors.inkFaint },
+    eyebrow: { fontFamily: typography.body.semibold, fontSize: 11, letterSpacing: 1, color: colors.inkFaint },
     title: { fontFamily: typography.display.fontFamily, fontSize: typography.sizes.xl, color: colors.ink, marginTop: 2 },
     original: { marginTop: spacing.xs, fontFamily: typography.body.fontFamily, fontSize: typography.sizes.sm, color: colors.inkSoft },
     count: { marginTop: spacing.md, marginBottom: spacing.sm, fontFamily: typography.body.fontFamily, fontSize: typography.sizes.sm, color: colors.inkSoft },
@@ -316,7 +316,7 @@ function makeStyles(colors) {
     cardFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     guidanceChip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: spacing.sm, paddingVertical: 3, borderRadius: radius.pill, backgroundColor: colors.sagePale },
     guidanceChipText: { fontFamily: typography.body.medium, fontSize: 11, color: colors.sageDeep },
-    cardEyebrow: { fontFamily: typography.body.semibold, fontSize: 10, letterSpacing: 0.8, color: colors.inkFaint },
+    cardEyebrow: { fontFamily: typography.body.semibold, fontSize: 11, letterSpacing: 0.8, color: colors.inkFaint },
     subName: { flexShrink: 1, fontFamily: typography.body.semibold, fontSize: typography.sizes.md, color: colors.ink },
     chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
     note: { fontFamily: typography.body.fontFamily, fontSize: typography.sizes.sm, lineHeight: 19, color: colors.inkSoft },

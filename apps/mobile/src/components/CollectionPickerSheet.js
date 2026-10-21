@@ -112,12 +112,12 @@ export default function CollectionPickerSheet({ visible, onClose, recipeId }) {
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <View style={styles.backdrop}>
-        <Pressable style={styles.backdropFill} onPress={onClose} />
+        <Pressable style={styles.backdropFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.kav}>
           <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, spacing.lg) }]}>
             <View style={styles.header}>
               <Text style={styles.title}>Add to Collection</Text>
-              <Pressable onPress={onClose} hitSlop={10} style={styles.closeBtn}>
+              <Pressable onPress={onClose} hitSlop={10} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel="Close">
                 <Ionicons name="close" size={22} color={colors.inkSoft} />
               </Pressable>
             </View>
@@ -134,7 +134,7 @@ export default function CollectionPickerSheet({ visible, onClose, recipeId }) {
               ) : loadFailed ? (
                 <View style={styles.centerBlock}>
                   <Text style={styles.errorText}>{error || 'Couldn’t load your collections.'}</Text>
-                  <Pressable style={styles.retryBtn} onPress={() => reload()} hitSlop={8}>
+                  <Pressable style={styles.retryBtn} onPress={() => reload()} hitSlop={8} accessibilityRole="button" accessibilityLabel="Retry loading collections">
                     <Ionicons name="refresh" size={14} color={colors.sageDeep} />
                     <Text style={styles.retryText}>Retry</Text>
                   </Pressable>
@@ -151,6 +151,9 @@ export default function CollectionPickerSheet({ visible, onClose, recipeId }) {
                       style={styles.row}
                       onPress={() => addTo(c.id)}
                       disabled={busy}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${c.name}, ${c.recipeCount} ${c.recipeCount === 1 ? 'recipe' : 'recipes'}${added ? ', already added' : ''}`}
+                      accessibilityState={{ disabled: busy }}
                     >
                       <View style={[styles.check, added && styles.checkOn]}>
                         {busy ? (
@@ -183,7 +186,7 @@ export default function CollectionPickerSheet({ visible, onClose, recipeId }) {
                   returnKeyType="done"
                   editable={!creating}
                 />
-                <Pressable style={styles.addBtn} onPress={createAndAdd} disabled={creating}>
+                <Pressable style={styles.addBtn} onPress={createAndAdd} disabled={creating} accessibilityRole="button" accessibilityLabel="Create collection and add recipe">
                   {creating ? (
                     <ActivityIndicator size="small" color={colors.onAccent} />
                   ) : (
@@ -192,7 +195,7 @@ export default function CollectionPickerSheet({ visible, onClose, recipeId }) {
                 </Pressable>
               </View>
             ) : (
-              <Pressable style={styles.newTrigger} onPress={() => setAddingOpen(true)}>
+              <Pressable style={styles.newTrigger} onPress={() => setAddingOpen(true)} accessibilityRole="button" accessibilityLabel="New collection">
                 <Ionicons name="add" size={16} color={colors.sageDeep} />
                 <Text style={styles.newTriggerText}>New collection</Text>
               </Pressable>
@@ -200,7 +203,7 @@ export default function CollectionPickerSheet({ visible, onClose, recipeId }) {
 
             {formError && <Text style={styles.formError}>{formError}</Text>}
 
-            <Pressable style={styles.done} onPress={onClose}>
+            <Pressable style={styles.done} onPress={onClose} accessibilityRole="button" accessibilityLabel="Done">
               <Text style={styles.doneText}>Done</Text>
             </Pressable>
           </View>

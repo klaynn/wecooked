@@ -739,7 +739,7 @@ function makeStyles(colors, shadow) {
     },
     pickerLabel: {
       fontFamily: typography.body.bold,
-      fontSize: 10.5,
+      fontSize: 11,
       letterSpacing: 1,
       color: colors.inkFaint,
       marginTop: spacing.md,
