@@ -40,6 +40,21 @@ export function reviewState(recipe) {
   return null;
 }
 
+// What a moderator should see at a glance about their own drafts. `recipes` are drafts from the
+// staff list; only ones this user created count.
+export function summarizeOwnRecipes(recipes, userId) {
+  const own = (Array.isArray(recipes) ? recipes : []).filter((recipe) => userId && recipe?.createdBy === userId
+    && recipe.isActive !== false && recipe.publicationStatus === 'draft');
+  const pending = own.filter((recipe) => reviewState(recipe)?.kind === 'pending');
+  const changesRequested = own.filter((recipe) => reviewState(recipe)?.kind === 'rejected');
+  return {
+    drafts: own.length - pending.length - changesRequested.length,
+    pending: pending.length,
+    changesRequested: changesRequested.length,
+    attention: changesRequested.slice(0, 5).map((recipe) => ({ id: recipe.id, title: recipe.title, detail: reviewState(recipe).detail })),
+  };
+}
+
 // A recipe awaiting review is locked for everyone, so what the admin reads is what ships.
 export function isLockedForReview(recipe) {
   return reviewState(recipe)?.kind === 'pending';

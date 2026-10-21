@@ -62,3 +62,10 @@ test('unknown modes fail closed and never resolve to a staff workspace', () => {
     assert.equal(getSafeNavigation(mode, 'staff'), null);
   }
 });
+
+test('only admins get the Community moderation tab', () => {
+  assert.ok(getAllowedNavigation('admin').includes('community'));
+  assert.equal(getAllowedNavigation('moderator').includes('community'), false);
+  assert.equal(getSafeNavigation('admin', 'community'), 'community');
+  assert.equal(getSafeNavigation('moderator', 'community'), 'moderator-home');
+});

@@ -3,7 +3,7 @@ import {
   LayoutDashboard, ChefHat, Users, X, Menu, Search, Bell, Sun, Moon, Monitor,
   Leaf, Check, CheckCircle2, LogOut, Mail, Lock, Eye, EyeOff,
   AlertCircle, ArrowRight, User, Settings, HelpCircle,
-  Accessibility, ChevronDown, Carrot, ShieldAlert, Replace, ShieldCheck, UserCog, ScrollText,
+  Accessibility, ChevronDown, Carrot, ShieldAlert, Replace, ShieldCheck, UserCog, ScrollText, MessagesSquare,
   ArrowUpRight, Download, CalendarDays, ChevronRight,
 } from 'lucide-react';
 import { useCallback, useRef } from 'react';
@@ -19,6 +19,9 @@ import SubstitutionsTab from './SubstitutionsTab.jsx';
 import RecipesTab from './RecipesTab.jsx';
 import UsersTab from './UsersTab.jsx';
 import StaffManagementTab from './StaffManagementTab.jsx';
+import CommunityTab from './CommunityTab.jsx';
+import useStaffNotifications from './useStaffNotifications.js';
+import { notificationTab, relativeTime, repeatLabel, unreadBadge } from './staffNotifications.js';
 import AuditLogsTab from './AuditLogsTab.jsx';
 import {
   ConsumerScreen,
@@ -48,7 +51,7 @@ import { MfaRecoveryCodesScreen, MfaRequiredScreen, MfaSettingsSection } from '.
 import { mfaGateRequired } from './staffMfa.js';
 import RecipeReviewQueue from './RecipeReviewQueue.jsx';
 import { listRecipeReviewQueue } from './recipeApi.js';
-import { ProbationContext, describeProbation, useProbation } from './moderatorProbation.js';
+import { ProbationContext, describeProbation, summarizeOwnRecipes, useProbation } from './moderatorProbation.js';
 import {
   backendStaffIdentity,
   hasStaffAuthErrors,
@@ -107,11 +110,12 @@ export function StaffShell({ identity, navigation, account, theme, onThemeChange
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const staffNotifications = useStaffNotifications({ enabled: identity?.role === 'admin' || identity?.role === 'moderator' });
   const drawer = useRef(null);
   const menuTrigger = useRef(null);
   const role = identity?.role === 'admin' ? 'ADMIN' : identity?.role === 'moderator' ? 'MODERATOR' : 'STAFF';
   const searchablePages = role === 'ADMIN'
-    ? [['overview', 'Overview'], ['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['substitutions', 'Substitutions'], ['users', 'Users'], ['staff', 'Staff management'], ['audit-logs', 'Audit logs']]
+    ? [['overview', 'Overview'], ['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['substitutions', 'Substitutions'], ['users', 'Users'], ['staff', 'Staff management'], ['community', 'Community'], ['audit-logs', 'Audit logs']]
     : [['moderator-home', 'Overview'], ['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['substitutions', 'Substitutions']];
   const currentPage = (searchablePages.find(([id]) => id === activeTab) || searchablePages[0])[1];
   const todayLabel = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date());
@@ -175,8 +179,8 @@ export function StaffShell({ identity, navigation, account, theme, onThemeChange
           onClick={() => { setSearchOpen((open) => !open); setNotificationsOpen(false); }}><Search size={15} /><span>Search recipes, ingredients, users…</span><kbd>⌘ K</kbd></Button>
         <div className="wc-shell-header-actions">
           <span className="wc-date-chip"><CalendarDays size={14} aria-hidden="true" />{todayLabel}</span>
-          <Button className="wc-notifications-trigger" variant="ghost" size="icon" aria-label="Notifications" aria-expanded={notificationsOpen}
-            onClick={() => { setNotificationsOpen((open) => !open); setSearchOpen(false); }}><Bell size={16} /></Button>
+          <Button className="wc-notifications-trigger" variant="ghost" size="icon" aria-label={unreadBadge(staffNotifications.unread) ? `Notifications, ${staffNotifications.unread} unread` : 'Notifications'} aria-expanded={notificationsOpen}
+            onClick={() => { setNotificationsOpen((open) => !open); setSearchOpen(false); if (!notificationsOpen) staffNotifications.refresh(); }}><Bell size={16} />{unreadBadge(staffNotifications.unread) && <span className="wc-bell-badge" aria-hidden="true">{unreadBadge(staffNotifications.unread)}</span>}</Button>
           <ThemeControl value={theme} onChange={onThemeChange} />
         </div>
       </header>
@@ -186,8 +190,28 @@ export function StaffShell({ identity, navigation, account, theme, onThemeChange
         <button className="wc-shell-popover-close" type="button" onClick={() => setSearchOpen(false)}>Close</button>
       </div>}
       {notificationsOpen && <div className="wc-shell-popover wc-shell-notifications" role="dialog" aria-label="Notifications">
-        <strong>Notifications</strong><p>No new notifications.</p>
-        <button type="button" onClick={() => { onNavigate(role === 'ADMIN' ? 'audit-logs' : 'recipes'); setNotificationsOpen(false); }}>{role === 'ADMIN' ? 'Open audit log' : 'Open recipes'} <ArrowRight size={14} /></button>
+        <div className="wc-notif-head">
+          <strong>Notifications</strong>
+          {staffNotifications.unread > 0 && <button type="button" className="wc-notif-markall" onClick={staffNotifications.markAllRead}>Mark all read</button>}
+        </div>
+        {staffNotifications.status === 'error' && <p>Notifications couldn’t load. <button type="button" className="wc-notif-markall" onClick={staffNotifications.refresh}>Try again</button></p>}
+        {staffNotifications.status !== 'error' && staffNotifications.items.length === 0 && <p>{staffNotifications.status === 'ready' ? 'You’re all caught up.' : 'Loading…'}</p>}
+        {staffNotifications.items.length > 0 && <ul className="wc-notif-list">
+          {staffNotifications.items.map((item) => <li key={item.id}>
+            <button type="button" className={item.readAt ? 'read' : 'unread'} onClick={() => {
+              staffNotifications.markRead(item.id);
+              onNavigate(notificationTab(item, identity?.role));
+              setNotificationsOpen(false);
+            }}>
+              {!item.readAt && <span className="wc-notif-dot" aria-label="Unread" />}
+              <span className="wc-notif-text">
+                <strong>{item.title}{repeatLabel(item) && <em> {repeatLabel(item)}</em>}</strong>
+                <span>{item.body}</span>
+                <small>{relativeTime(item.createdAt)}</small>
+              </span>
+            </button>
+          </li>)}
+        </ul>}
       </div>}
       {notice && <div className="wc-shell-notice" role="status"><span>{notice}</span><Button variant="ghost" size="icon" aria-label="Dismiss message" onClick={() => setNotice('')}><X size={15} /></Button></div>}
       <main className="wc-main wc-staff-main" id="staff-main">{children}</main>
@@ -198,7 +222,7 @@ export function StaffShell({ identity, navigation, account, theme, onThemeChange
 const ADMIN_NAV = [
   ['Main', [['overview', 'Overview', LayoutDashboard]]],
   ['Catalog', [['recipes', 'Recipes', ChefHat, 'recipes'], ['ingredients', 'Ingredients', Carrot, 'ingredients'], ['substitutions', 'Substitutions', Replace, 'substitutions']]],
-  ['Management', [['users', 'Users', Users, 'users'], ['staff', 'Staff management', UserCog]]],
+  ['Management', [['users', 'Users', Users, 'users'], ['staff', 'Staff management', UserCog], ['community', 'Community', MessagesSquare]]],
   ['Monitoring', [['audit-logs', 'Audit logs', ScrollText]]],
 ];
 
@@ -1227,6 +1251,7 @@ function WeCookedAdminApp() {
             tab={tab}
             setTab={setTab}
             identity={identity}
+            currentUserId={backend.user?.id}
             catalogPolicy={catalogPolicy}
             onSignOut={signOut}
             onAuthorityLost={refreshAuthority}
@@ -1301,6 +1326,8 @@ function WeCookedAdminApp() {
 
             {tab === 'staff' && <StaffManagementTab onAuthorityLost={refreshAuthority} onNavigate={setTab} />}
 
+            {tab === 'community' && <CommunityTab onAuthorityLost={refreshAuthority} />}
+
             {tab === 'audit-logs' && <AuditLogsTab onAuthorityLost={refreshAuthority} />}
           </StaffShell>
 
@@ -1339,6 +1366,7 @@ export function ModeratorWorkspace({
   tab,
   setTab,
   identity,
+  currentUserId,
   catalogPolicy,
   onSignOut,
   onAuthorityLost,
@@ -1352,6 +1380,16 @@ export function ModeratorWorkspace({
   ];
   const probation = useProbation();
   const [catalog, setCatalog] = useState({ status: 'idle', total: 0, latest: [] });
+  const [ownDrafts, setOwnDrafts] = useState({ status: 'idle', summary: null });
+  useEffect(() => {
+    if (tab !== 'moderator-home' || identity?.role !== 'moderator') return undefined;
+    let cancelled = false;
+    setOwnDrafts({ status: 'loading', summary: null });
+    listRecipes({ publicationStatus: 'draft', limit: 100, sort: 'newest' })
+      .then(({ recipes }) => { if (!cancelled) setOwnDrafts({ status: 'ready', summary: summarizeOwnRecipes(recipes, currentUserId) }); })
+      .catch(() => { if (!cancelled) setOwnDrafts({ status: 'error', summary: null }); });
+    return () => { cancelled = true; };
+  }, [tab, identity?.role, currentUserId]);
   useEffect(() => {
     if (tab !== 'moderator-home' || identity?.role !== 'moderator') return undefined;
     let cancelled = false;
@@ -1422,6 +1460,19 @@ export function ModeratorWorkspace({
               <strong>{catalog.status === 'ready' ? catalog.total : '—'}</strong>
               <small>{catalog.status === 'error' ? 'Catalog total unavailable' : catalog.status === 'ready' ? 'Current server total' : 'Loading catalog…'}</small>
             </Card>
+            {ownDrafts.status === 'ready' && ownDrafts.summary && (ownDrafts.summary.drafts + ownDrafts.summary.pending + ownDrafts.summary.changesRequested > 0) && (
+              <section className="wc-dashboard-section wc-own-recipes" aria-labelledby="own-recipes-heading">
+                <div className="wc-dashboard-section-heading"><h2 id="own-recipes-heading">Your recipes</h2>
+                  <button className="wc-dashboard-text-action" onClick={() => setTab('recipes')}>Open recipes <ArrowRight size={15} /></button>
+                </div>
+                <p>
+                  {ownDrafts.summary.changesRequested} need changes · {ownDrafts.summary.pending} waiting for review · {ownDrafts.summary.drafts} in progress
+                </p>
+                {ownDrafts.summary.attention.length > 0 && (
+                  <ul className="wc-dashboard-recipe-list">{ownDrafts.summary.attention.map((item) => <li key={item.id}><strong>{item.title}</strong><small>{item.detail}</small></li>)}</ul>
+                )}
+              </section>
+            )}
             <section className="wc-dashboard-section" aria-labelledby="moderator-work-areas">
               <div className="wc-dashboard-section-heading">
                 <div>

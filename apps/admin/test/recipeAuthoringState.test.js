@@ -122,7 +122,7 @@ test('ingredient API rejection stays visible for unprofiled defaults and ambiguo
 });
 
 test('wizard keeps an unsaved alternative through Details, then saves and reloads the complete profile', () => {
-  const recipe = { id: '507f1f77bcf86cd799439010', title: 'Adobo', description: 'Chicken simmered in vinegar.',
+  const recipe = { id: '507f1f77bcf86cd799439010', title: 'Adobo', description: 'Chicken simmered in vinegar.', imageUrl: 'https://images.example/adobo.jpg',
     publicationStatus: 'draft', isActive: true, updatedAt: '2026-10-14T00:00:00.000Z', difficulty: 'easy', cookTimeMinutes: 20,
     ingredients: [{ ingredient: { id: '507f1f77bcf86cd799439011', name: 'Chicken' }, quantity: 1, unit: 'kg', optional: false }],
     instructions: ['Simmer chicken.'], cooking: null };
@@ -197,7 +197,7 @@ test('no-PATCH SAVE_SUCCESS explicitly preserves the complete working form', () 
   let state = initialAuthoringState({ recipe });
   const saved = state.saved;
   state = { ...state, currentStep: 'ingredients', status: 'saving', form: {
-    ...state.form, title: 'Working title', description: 'Working description', prepTimeMinutes: '20',
+    ...state.form, title: 'Working title', description: 'Working description for the recipe.', prepTimeMinutes: '20',
     cookTimeHours: '1', cookTimeMinutePart: '10', servings: '6', instructions: ['Working instruction.'],
   } };
 
@@ -207,7 +207,7 @@ test('no-PATCH SAVE_SUCCESS explicitly preserves the complete working form', () 
   assert.equal(state.updatedAt, 'one');
   assert.equal(state.status, 'idle');
   assert.equal(state.form.title, 'Working title');
-  assert.equal(state.form.description, 'Working description');
+  assert.equal(state.form.description, 'Working description for the recipe.');
   assert.equal(state.form.prepTimeMinutes, '20');
   assert.equal(state.form.cookTimeHours, '1');
   assert.equal(state.form.cookTimeMinutePart, '10');
@@ -220,7 +220,7 @@ test('no-PATCH SAVE_SUCCESS explicitly preserves the complete working form', () 
 test('resumed Draft and Published no-PATCH saves retain unrelated working edits', () => {
   for (const publicationStatus of ['draft', 'published']) {
     let state = initialAuthoringState({ recipe: {
-      id: `r-${publicationStatus}`, title: 'Saved title', description: 'Saved description',
+      id: `r-${publicationStatus}`, title: 'Saved title', description: 'Saved description for the recipe.',
       publicationStatus, isActive: true, updatedAt: `${publicationStatus}-token`,
     } });
     state = { ...state, currentStep: 'ingredients', form: {
@@ -243,15 +243,15 @@ test('real PATCH result remains authoritative for its section and refreshes the 
   let state = initialAuthoringState({ recipe: {
     id: 'r1', title: 'Old title', description: '', publicationStatus: 'draft', isActive: true, updatedAt: 'old-token',
   } });
-  state = { ...state, form: { ...state.form, title: 'Client title', description: 'Local description', servings: '8' } };
+  state = { ...state, form: { ...state.form, title: 'Client title', description: 'Local description for the recipe.', servings: '8' } };
   state = recipeAuthoringReducer(state, { type: 'SAVE_SUCCESS', preserveWorking: true, step: 'basics', recipe: {
-    id: 'r1', title: 'Server-normalized title', description: 'Server description',
+    id: 'r1', title: 'Server-normalized title', description: 'Server description for the recipe.',
     publicationStatus: 'draft', isActive: true, updatedAt: 'new-token',
   } });
 
   assert.equal(state.saved.title, 'Server-normalized title');
   assert.equal(state.form.title, 'Server-normalized title');
-  assert.equal(state.form.description, 'Server description');
+  assert.equal(state.form.description, 'Server description for the recipe.');
   assert.equal(state.form.servings, '8');
   assert.equal(state.updatedAt, 'new-token');
   assert.equal(hasUnsavedChanges(state), true);

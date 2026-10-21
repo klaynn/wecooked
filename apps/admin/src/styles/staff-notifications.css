@@ -1,0 +1,14 @@
+/* Staff notification bell */
+.wc-admin .wc-bell-badge { position: absolute; top: -3px; right: -3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--danger, #c0392b); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+.wc-admin .wc-shell-notifications { max-height: min(70vh, 520px); overflow: auto; width: min(360px, calc(100vw - 28px)); }
+.wc-admin .wc-notif-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.wc-admin .wc-notif-markall { border: 0; background: none; color: var(--accent, currentColor); font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; padding: 0; }
+.wc-admin .wc-notif-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.wc-admin .wc-notif-list button { display: flex; gap: 8px; width: 100%; padding: 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.wc-admin .wc-notif-list button:hover, .wc-admin .wc-notif-list button:focus-visible { border-color: var(--border); background: var(--surface-muted, rgba(127, 127, 127, .08)); }
+.wc-admin .wc-notif-list button.read { opacity: .72; }
+.wc-admin .wc-notif-dot { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--accent, #3b8f5b); }
+.wc-admin .wc-notif-text { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.wc-admin .wc-notif-text span { font-size: 12.5px; }
+.wc-admin .wc-notif-text small { font-size: 11px; opacity: .7; }
+.wc-admin .wc-notif-text em { font-style: normal; font-weight: 500; opacity: .75; }

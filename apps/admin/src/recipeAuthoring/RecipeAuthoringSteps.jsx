@@ -945,7 +945,7 @@ if (currentStep === 'basics') return <div className="wc-author-fields">    {!sta
 <div className="wc-author-hint">{form.description.length}/{MAX_DESCRIPTION_LENGTH}
 </div>
 <FieldError field="description" message={fieldErrors.description} />    <fieldset className="wc-author-image">
-<legend>Photo (optional)</legend>      {(selectedFile || form.imageUrl) ? <img src={selectedFile ? previewUrl : form.imageUrl} alt="Recipe preview" /> : <div className="wc-author-image-fallback">
+<legend>Photo (required to publish)</legend>      {(selectedFile || form.imageUrl) ? <img src={selectedFile ? previewUrl : form.imageUrl} alt="Recipe preview" /> : <div className="wc-author-image-fallback">
 <ImageOff size={25} /> No image selected</div>}      {canUploadRecipeImage && <label className="wc-dropzone"><Upload size={20} aria-hidden="true" /><span><strong>Choose a photo</strong> or drop it here</span><small>JPEG, PNG or WebP, up to 5 MB</small><input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} aria-invalid={Boolean(fieldErrors.image)} aria-describedby={fieldErrors.image ? fieldErrorId('image') : undefined} onChange={(e) => {        const file = e.target.files?.[0] || null;
         if (file && (file.size > 5 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type))) {          dispatch({ type: 'SET_ERRORS', fieldErrors: { image: 'Choose a JPEG, PNG, or WebP image no larger than 5 MiB.' } });
  e.target.value = '';
@@ -953,7 +953,7 @@ if (currentStep === 'basics') return <div className="wc-author-fields">    {!sta
         }        setSelectedFile(file);
       }} /></label>}      <FieldError field="image" message={fieldErrors.image} />      {(selectedFile || form.imageUrl) && <button type="button" className="wc-btn-secondary" disabled={busy} onClick={() => { setSelectedFile(null);
  change('imageUrl', null);
- }}>Remove photo</button>}      <div className="wc-author-hint">The photo is uploaded when you save the draft.</div>    </fieldset>  </div>;
+ }}>Remove photo</button>}      <div className="wc-author-hint">You can save a draft without a photo, but a recipe can’t be published or sent for review until it has one. The photo is uploaded when you save.</div>    </fieldset>  </div>;
   if (currentStep === 'ingredients') {
     const updateRow = (index, patch) => change('ingredients',
       form.ingredients.map((row, i) => i === index ? { ...row, ...patch } : row));

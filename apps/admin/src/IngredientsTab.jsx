@@ -3,6 +3,7 @@ import {
   Search, Plus, Pencil, X, Check, AlertCircle, Carrot,
   Archive, ArchiveRestore, AlertTriangle, Lock, Replace,
 } from 'lucide-react';
+import { FREE_TEXT_MIN, validateFreeText } from '@wecooked/contracts';
 import { ApiError } from './apiClient.js';
 import {
   listIngredients, createIngredient, updateIngredient, archiveIngredient, restoreIngredient,
@@ -80,14 +81,24 @@ export function validateIngredientForm(form) {
 
   if (!name) {
     errors.name = 'Ingredient name is required.';
+  } else if (name.length < FREE_TEXT_MIN.ingredientName) {
+    errors.name = `Ingredient name must be at least ${FREE_TEXT_MIN.ingredientName} characters.`;
   } else if (name.length > INGREDIENT_FORM_LIMITS.name) {
     errors.name = `Ingredient name must be ${INGREDIENT_FORM_LIMITS.name} characters or fewer.`;
+  } else {
+    const [problem] = validateFreeText(name, { requireLetter: true, quality: true });
+    if (problem) errors.name = problem;
   }
 
   if (aliasAnalysis.entries.length > INGREDIENT_FORM_LIMITS.aliases) {
     errors.aliases = `You can add up to ${INGREDIENT_FORM_LIMITS.aliases} aliases.`;
+  } else if (aliasAnalysis.entries.some((alias) => alias.length < FREE_TEXT_MIN.alias)) {
+    errors.aliases = `Each alias must be at least ${FREE_TEXT_MIN.alias} characters.`;
   } else if (aliasAnalysis.entries.some((alias) => alias.length > INGREDIENT_FORM_LIMITS.alias)) {
     errors.aliases = `Each alias must be ${INGREDIENT_FORM_LIMITS.alias} characters or fewer.`;
+  } else {
+    const [problem] = aliasAnalysis.entries.flatMap((alias) => validateFreeText(alias.replace(/\s+/g, ' '), { requireLetter: true, quality: true }));
+    if (problem) errors.aliases = problem;
   }
 
   if (!INGREDIENT_CATEGORY_VALUES.has(form.category)) errors.category = 'Choose a valid category.';
@@ -474,7 +485,7 @@ export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
       <div className="wc-ing2-toolbar">
         <div className="wc-search">
           <Search size={15} aria-hidden="true" />
-          <input aria-label="Search ingredients by name or alias" placeholder="Search a name or local alias, like “bawang”"
+          <input aria-label="Search ingredients by name or alias" maxLength={100} placeholder="Search a name or local alias, like “bawang”"
             value={filters.search} onChange={(e) => patchFilters({ search: e.target.value })} />
         </div>
         <div className="wc-ing2-tabs" role="group" aria-label="Ingredient status">

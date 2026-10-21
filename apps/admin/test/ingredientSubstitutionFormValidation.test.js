@@ -105,7 +105,7 @@ function renderSubstitutionModal(notes = '') {
 }
 
 test('rendered ingredient name uses trimmed length for validation, submission, and counter', () => {
-  const content = 'a'.repeat(100);
+  const content = `${'ab '.repeat(33)}a`; // 100 characters
   const paddedName = `  ${content}  `;
   const form = validIngredient({ name: paddedName });
   const markup = renderIngredientModal(paddedName);
@@ -130,7 +130,7 @@ test('alias count and per-alias length enforce the 20/100 boundaries', () => {
   assert.deepEqual(validateIngredientForm(validIngredient({ aliasesText: aliases20 })), {});
   assert.match(validateIngredientForm(validIngredient({ aliasesText: aliases21 })).aliases, /up to 20/i);
   assert.deepEqual(
-    validateIngredientForm(validIngredient({ aliasesText: 'a'.repeat(100) })),
+    validateIngredientForm(validIngredient({ aliasesText: `${'ab '.repeat(33)}a` })),
     {},
   );
   assert.match(
@@ -322,7 +322,7 @@ test('contexts enforce 10 entries and 40 trimmed characters per entry', () => {
     /up to 10/i,
   );
   assert.deepEqual(
-    validateSubstitutionForm(validSubstitution({ contextsText: 'c'.repeat(40) })),
+    validateSubstitutionForm(validSubstitution({ contextsText: `${'ca '.repeat(13)}c` })),
     {},
   );
   assert.match(
@@ -332,7 +332,7 @@ test('contexts enforce 10 entries and 40 trimmed characters per entry', () => {
 });
 
 test('rendered notes use trimmed length for validation, submission, and counter', () => {
-  const content = 'n'.repeat(500);
+  const content = `${'note '.repeat(99)}note.`.slice(0, 500).padEnd(500, '.'); // 500 characters
   const paddedNotes = `  ${content}  `;
   const form = validSubstitution({ notes: paddedNotes });
   const markup = renderSubstitutionModal(paddedNotes);
@@ -344,7 +344,7 @@ test('rendered notes use trimmed length for validation, submission, and counter'
   assert.match(markup, />Optional\. 500\/500 trimmed characters\.</);
   assert.doesNotMatch(markup, /maxlength=/i);
   assert.match(
-    validateSubstitutionForm(validSubstitution({ notes: 'n'.repeat(501) })).notes,
+    validateSubstitutionForm(validSubstitution({ notes: `${content}.` })).notes,
     /500 characters or fewer/i,
   );
 
@@ -408,4 +408,21 @@ test('backend validation details map only to relevant fields and clear on matchi
     clearSubstitutionFieldErrors(substitutionErrors, ['notes']),
     { ratio: 'Backend ratio error.' },
   );
+});
+
+test('an empty note is fine, filler like "--00000000" is not', () => {
+  assert.deepEqual(validateSubstitutionForm(validSubstitution({ notes: '' })), {});
+  assert.deepEqual(validateSubstitutionForm(validSubstitution({ notes: '   ' })), {});
+  assert.ok(validateSubstitutionForm(validSubstitution({ notes: '--00000000' })).notes);
+  assert.deepEqual(validateSubstitutionForm(validSubstitution({ notes: 'Use a little less oil.' })), {});
+});
+
+test('ratio amounts must be plain positive numbers: no dashes, signs, exponents or hex', () => {
+  for (const bad of ['---0000', '-1', '0', '0000', '1e3', '0x10', '+2']) {
+    assert.match(validateSubstitutionForm(validSubstitution({ sourceAmount: bad })).ratio, /greater than 0/i, bad);
+    assert.match(validateSubstitutionForm(validSubstitution({ substituteAmount: bad })).ratio, /greater than 0/i, bad);
+  }
+  for (const good of ['1', '0.5', '.25', '2']) {
+    assert.deepEqual(validateSubstitutionForm(validSubstitution({ sourceAmount: good })), {}, good);
+  }
 });

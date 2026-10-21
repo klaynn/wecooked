@@ -297,7 +297,7 @@ test('a stale publication 409 adopts fresh evidence and makes exactly one public
   const fresh = { ...review, resultDigest: 'd'.repeat(64), truncated: true, candidateUniverseCount: 501 };
   let publishCalls = 0;
   const recipe = {
-    id: 'recipe', title: 'Chicken Adobo', description: 'A complete saved Filipino recipe.', imageUrl: null,
+    id: 'recipe', title: 'Chicken Adobo', description: 'A complete saved Filipino recipe.', imageUrl: 'https://images.example/adobo.jpg',
     ingredients: [{ ingredient: { id: 'ingredient', name: 'Chicken' }, quantity: 1, unit: 'kg', optional: false, note: null }],
     instructions: ['Cook the chicken thoroughly.'], dietaryTags: [], difficulty: 'easy', prepTimeMinutes: 10,
     cookTimeMinutes: 30, servings: 4, region: null, category: null,
@@ -337,7 +337,7 @@ test('a stale publication 409 adopts fresh evidence and makes exactly one public
 
 function draftForReviewFlow() {
   return {
-    id: 'recipe', title: 'Chicken Adobo', description: 'A complete saved Filipino recipe.', imageUrl: null,
+    id: 'recipe', title: 'Chicken Adobo', description: 'A complete saved Filipino recipe.', imageUrl: 'https://images.example/adobo.jpg',
     ingredients: [{ ingredient: { id: 'ingredient', name: 'Chicken' }, quantity: 1, unit: 'kg', optional: false, note: null }],
     instructions: ['Cook the chicken thoroughly.'], dietaryTags: [], difficulty: 'easy', prepTimeMinutes: 10,
     cookTimeMinutes: 30, servings: 4, region: null, category: null,
@@ -394,7 +394,7 @@ test('a moderator off probation, or without a probation record, still publishes 
 
 function reviewProps(overrides = {}) {
   const form = {
-    title: 'Chicken Adobo', description: 'A complete saved recipe.', imageUrl: null,
+    title: 'Chicken Adobo', description: 'A complete saved recipe.', imageUrl: 'https://images.example/adobo.jpg',
     ingredients: [], instructions: ['Cook thoroughly.'], dietaryTags: [], difficulty: 'easy',
     prepTimeMinutes: '10', cookTimeHours: '0', cookTimeMinutePart: '30', servings: '4', region: '', category: '',
   };

@@ -132,7 +132,7 @@ export default function useRecipeAuthoring({ recipe, readOnly = false, onSaved, 
     if (flightRef.current || readOnly || state.conflict || state.status === 'uncertain') return false;
     const step = state.currentStep === 'review' ? null : state.currentStep;
     if (!step) { dispatch({ type: 'SAVE_SUCCESS', preserveWorking: true, notice: noPatchNotice(state) }); return true; }
-    const fieldErrors = validateStep(state.form, step, { published: state.publicationStatus === 'published' });
+    const fieldErrors = validateStep(state.form, step, { published: state.publicationStatus === 'published', saved: state.saved });
     if (Object.keys(fieldErrors).length) { dispatch({ type: 'SET_ERRORS', fieldErrors }); return false; }
     const cookingPatch = buildStepPatch(state.saved, state.form, step);
     const cookingDisposition = cookingSaveDisposition(state.form, cookingPatch, { step, advance });

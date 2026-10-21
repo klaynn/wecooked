@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { FREE_TEXT_MIN, validateFreeText } from '@wecooked/contracts';
 import {
   AlertCircle, ArrowRight, Check, ChevronRight, Clock, Inbox, RefreshCw,
   ShieldCheck, ShieldX, UserMinus, X,
@@ -92,6 +93,9 @@ function DecisionDialog({ action, application, busy, blocked, error, onCancel, o
   const demoting = action === 'demote';
   const [reason, setReason] = useState('');
   const trimmedReason = reason.trim();
+  const [reasonProblem] = !trimmedReason ? []
+    : trimmedReason.length < FREE_TEXT_MIN.rejectionReason ? [`Write at least ${FREE_TEXT_MIN.rejectionReason} characters.`]
+    : validateFreeText(trimmedReason, { requireLetter: true, allowNewlines: true, quality: true, maxWord: 45 });
 
   useEffect(() => {
     const closeOnEscape = (event) => {
@@ -104,7 +108,7 @@ function DecisionDialog({ action, application, busy, blocked, error, onCancel, o
   function submit(event) {
     event.preventDefault();
     if (busy || blocked) return;
-    if (rejecting && (!trimmedReason || trimmedReason.length > 500)) return;
+    if (rejecting && (!trimmedReason || reasonProblem || trimmedReason.length > 500)) return;
     onConfirm(rejecting ? trimmedReason : undefined);
   }
 
@@ -135,12 +139,13 @@ function DecisionDialog({ action, application, busy, blocked, error, onCancel, o
                 aria-describedby="rejection-count"
               />
               <span id="rejection-count">{reason.length}/500 characters</span>
+              {reasonProblem && <span role="alert">{reasonProblem}</span>}
             </div>
           )}
           {error && <div className="wc-staff-alert" role="alert"><AlertCircle size={15} /> {error}</div>}
           <div className="wc-staff-modal-actions">
             <button type="button" className="wc-staff-button secondary" onClick={onCancel} disabled={busy}>Cancel</button>
-            <button type="submit" className={`wc-staff-button ${rejecting || demoting ? 'danger' : 'primary'}`} disabled={busy || blocked || (rejecting && !trimmedReason)}>
+            <button type="submit" className={`wc-staff-button ${rejecting || demoting ? 'danger' : 'primary'}`} disabled={busy || blocked || (rejecting && (!trimmedReason || Boolean(reasonProblem)))}>
               {busy ? 'Working…' : title}
             </button>
           </div>

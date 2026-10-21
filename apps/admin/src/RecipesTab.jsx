@@ -13,6 +13,7 @@ import RecipeAuthoringWizard from './recipeAuthoring/RecipeAuthoringWizard.jsx';
 import RecipeDetailsModal from './recipeAuthoring/RecipeDetailsModal.jsx';
 import { formatDuration, statusLabel } from './recipeAuthoring/recipeAuthoringModel.js';
 import { completionMessage, reviewState } from './moderatorProbation.js';
+import { attributionLines, editedByBadge } from './recipeAttribution.js';
 import ManagementPagination from './ManagementPagination.jsx';
 import RecipeDraftReview from './RecipeDraftReview.jsx';
 
@@ -209,7 +210,7 @@ export default function RecipesTab({ canWrite = false, canUploadRecipeImage = fa
     </div>
 
     <div className="wc-rcp2-filters">
-      <div className="wc-search"><Search size={15} aria-hidden="true" /><input aria-label="Search recipe titles and descriptions" placeholder="Find a recipe…" value={filters.search} onChange={(e) => patchFilters({ search: e.target.value })} /></div>
+      <div className="wc-search"><Search size={15} aria-hidden="true" /><input aria-label="Search recipe titles and descriptions" maxLength={150} placeholder="Find a recipe…" value={filters.search} onChange={(e) => patchFilters({ search: e.target.value })} /></div>
       <IngredientPicker value={filters.ingredient} onChange={(ingredient) => patchFilters({ ingredient })} placeholder="Uses ingredient…" ariaLabel="Filter by ingredient used" searchStatus="all" compact />
       <select className="wc-rcp-select" aria-label="Filter by region" value={filters.region} onChange={(e) => patchFilters({ region: e.target.value })}><option value="">Any region</option>{RECIPE_REGIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
       <select className="wc-rcp-select" aria-label="Filter by difficulty" value={filters.difficulty} onChange={(e) => patchFilters({ difficulty: e.target.value })}><option value="">Any difficulty</option>{RECIPE_DIFFICULTIES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
@@ -255,6 +256,7 @@ export default function RecipesTab({ canWrite = false, canUploadRecipeImage = fa
                   </span>
                 </span>
                 <span className={`wc-rcp2-status ${lifecycleLabel(recipe).toLowerCase()}`}>{lifecycleLabel(recipe)}</span>
+                {editedByBadge(recipe) && <span className="wc-pill wc-edited-pill" title="Last changed by someone other than the person who created it">{editedByBadge(recipe)}</span>}
                 {reviewState(recipe) && <span className={`wc-pill wc-review-pill ${reviewState(recipe).kind}`} title={reviewState(recipe).detail}>{reviewState(recipe).label}</span>}
               </button>
             </li>)}
@@ -276,6 +278,7 @@ export default function RecipesTab({ canWrite = false, canUploadRecipeImage = fa
                 <ul className="wc-rcp2-ingredients">{selectedIngredients.slice(0, 6).map((line, index) => <li key={line.ingredientId || index}>{ingredientName(line) || 'Ingredient'}</li>)}</ul>
                 {selectedIngredients.length > 6 && <p className="wc-rcp2-more">+ {selectedIngredients.length - 6} more in the full recipe</p>}
               </>}
+              {attributionLines(selected).length > 0 && <ul className="wc-rcp2-attribution" aria-label="Who worked on this recipe">{attributionLines(selected).map((line) => <li key={line.key} className={line.other ? 'other' : undefined}>{line.text}</li>)}</ul>}
               {selected.dietaryTags?.length > 0 && <div className="wc-rcp2-tags">{selected.dietaryTags.map((tag) => <span className="wc-tag" key={tag}>{DIETARY_TAG_LABELS[tag] || tag}</span>)}</div>}
 
               {rowState.id === selected.id && rowState.error

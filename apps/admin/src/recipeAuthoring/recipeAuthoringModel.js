@@ -15,6 +15,8 @@ import {
   RECIPE_UNITS,
   TO_TASTE_UNIT,
 } from '../recipeOptions.js';
+import { FREE_TEXT_MIN, validateFreeText } from '@wecooked/contracts';
+import { PLAIN_NUMBER_HINT, hasNumberSignOrPadding, parsePlainDecimal, parsePlainInteger } from '../numberInput.js';
 
 export const AUTHORING_STEPS = Object.freeze(['basics', 'ingredients', 'instructions', 'details', 'review']);
 export const STEP_LABELS = Object.freeze({
@@ -200,8 +202,8 @@ export function parseIngredientQuantity(value) {
       const [, numerator, denominator] = match.map(Number);
       if (numerator <= 0 || denominator <= 0) return null;
       quantity = numerator / denominator;
-    } else if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(text)) {
-      quantity = Number(text);
+    } else if (Number.isFinite(parsePlainDecimal(text))) {
+      quantity = parsePlainDecimal(text);
     } else {
       return null;
     }
@@ -340,9 +342,10 @@ export function servingTimePreviewInput(form, selectedServings) {
 function error(errors, field, message) { if (!errors[field]) errors[field] = message; }
 function validateInteger(errors, field, value, min, max, label, required) {
   if (value === '' || value == null) { if (required) error(errors, field, `${label} is required.`); return; }
-  const text = String(value).trim();
-  const number = /^-?\d+$/.test(text) ? Number(text) : Number.NaN;
-  if (!Number.isInteger(number) || number < min || number > max) error(errors, field, `${label} must be a whole number from ${min} to ${max}.`);
+  const number = parsePlainInteger(value);
+  if (!Number.isInteger(number) || number < min || number > max) {
+    error(errors, field, `${label} must be a whole number from ${min} to ${max}.${hasNumberSignOrPadding(value) ? ` ${PLAIN_NUMBER_HINT}` : ''}`);
+  }
 }
 
 function isPublicHttpsUrl(value) {
@@ -358,9 +361,9 @@ function validateNutrition(errors, form) {
   if (form.nutrition == null) return;
   for (const [field, label] of NUTRIENT_FIELDS) {
     const text = String(form.nutrition[field] ?? '').trim();
-    const number = text === '' ? Number.NaN : Number(text);
+    const number = parsePlainDecimal(text);
     if (!Number.isFinite(number) || number < 0) {
-      error(errors, `nutrition.${field}`, `${label} must be a finite nonnegative number.`);
+      error(errors, `nutrition.${field}`, `${label} must be a finite nonnegative number. ${PLAIN_NUMBER_HINT}`);
     }
   }
   const label = String(form.nutritionSource?.label ?? '').trim();
@@ -374,7 +377,10 @@ function validateNutrition(errors, form) {
   }
 }
 
-export function validateStep(form, step, { published = false } = {}) {
+// `saved` is the last form the server accepted. Text that has not changed from it is not held to
+// the newer content rules (control characters, minimum lengths), so an older recipe stays editable
+// until someone actually touches that field. Publishing re-checks everything without `saved`.
+export function validateStep(form, step, { published = false, requireImage = false, saved = null } = {}) {
   const errors = {};
   if (form.servingTimePolicy?.mode === 'reviewed_batch') {
     const policy = normalizeServingTimePolicy(form.servingTimePolicy);
@@ -387,12 +393,16 @@ export function validateStep(form, step, { published = false } = {}) {
   }
   if (step === 'basics') {
     const title = collapsed(form.title);
-    if (title.length < 2) error(errors, 'title', 'Title must be at least 2 characters.');
+    if (title.length < FREE_TEXT_MIN.title) error(errors, 'title', `Title must be at least ${FREE_TEXT_MIN.title} characters.`);
     else if (title.length > MAX_TITLE_LENGTH) error(errors, 'title', `Title must be ${MAX_TITLE_LENGTH} characters or fewer.`);
-    else if (unicodeLetterCount(title) < 2) error(errors, 'title', 'Title must contain at least 2 letters.');
+    else if (unicodeLetterCount(title) < FREE_TEXT_MIN.title) error(errors, 'title', `Title must contain at least ${FREE_TEXT_MIN.title} letters.`);
+    else if (!(saved && collapsed(saved.title) === title) && validateFreeText(title, { quality: true }).length) error(errors, 'title', validateFreeText(title, { quality: true })[0]);
+    if (requireImage && !form.imageUrl) error(errors, 'image', 'A photo is required before this recipe can be published.');
     const description = String(form.description ?? '').trim();
     if (published && !description) error(errors, 'description', 'Description is required for a Published recipe.');
+    else if (description && !(saved && String(saved.description ?? '').trim() === description) && description.length < FREE_TEXT_MIN.description) error(errors, 'description', `Description must be at least ${FREE_TEXT_MIN.description} characters.`);
     else if (description.length > MAX_DESCRIPTION_LENGTH) error(errors, 'description', `Description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer.`);
+    else if (description && !(saved && String(saved.description ?? '').trim() === description) && validateFreeText(description, { requireLetter: true, allowNewlines: true, quality: true, maxWord: 60 }).length) error(errors, 'description', validateFreeText(description, { requireLetter: true, allowNewlines: true, quality: true, maxWord: 60 })[0]);
   }
   if (step === 'ingredients') {
     const rows = form.ingredients || [];
@@ -405,6 +415,11 @@ export function validateStep(form, step, { published = false } = {}) {
       if (!UNITS.has(row.unit)) error(errors, `ingredients.${index}.unit`, 'Choose a valid unit.');
       if (row.unit !== TO_TASTE_UNIT && parseIngredientQuantity(row.quantity) == null) error(errors, `ingredients.${index}.quantity`, 'Enter a positive number, fraction, or mixed fraction.');
       if (String(row.note ?? '').trim().length > MAX_INGREDIENT_NOTE_LENGTH) error(errors, `ingredients.${index}.note`, `Note must be ${MAX_INGREDIENT_NOTE_LENGTH} characters or fewer.`);
+      else if (String(row.note ?? '').trim() && String(row.note).trim().length < FREE_TEXT_MIN.note && String(saved?.ingredients?.[index]?.note ?? '').trim() !== String(row.note).trim()) error(errors, `ingredients.${index}.note`, `Note must be at least ${FREE_TEXT_MIN.note} characters when provided.`);
+      else if (String(row.note ?? '').trim() && String(saved?.ingredients?.[index]?.note ?? '').trim() !== String(row.note).trim()
+        && validateFreeText(String(row.note).trim(), { requireLetter: true, quality: true, maxWord: 60 }).length) {
+        error(errors, `ingredients.${index}.note`, validateFreeText(String(row.note).trim(), { requireLetter: true, quality: true, maxWord: 60 })[0]);
+      }
     });
     const cooking = form.cooking;
     if (cooking) {
@@ -439,6 +454,9 @@ export function validateStep(form, step, { published = false } = {}) {
       if (text.length < 3) error(errors, `instructions.${index}`, 'Instruction must be at least 3 characters.');
       else if (text.length > MAX_INSTRUCTION_LENGTH) error(errors, `instructions.${index}`, `Instruction must be ${MAX_INSTRUCTION_LENGTH} characters or fewer.`);
       else if (!/\p{L}/u.test(text)) error(errors, `instructions.${index}`, 'Instruction must contain text.');
+      else if (String(saved?.instructions?.[index] ?? '').trim() !== text && validateFreeText(text, { allowNewlines: true, quality: true, maxWord: 60 }).length) {
+        error(errors, `instructions.${index}`, validateFreeText(text, { allowNewlines: true, quality: true, maxWord: 60 })[0]);
+      }
     });
     const cooking = form.cooking;
     if (cooking) {
@@ -479,7 +497,7 @@ export function validateStep(form, step, { published = false } = {}) {
 export function publicationReadiness(form) {
   const sections = {};
   for (const step of AUTHORING_STEPS.slice(0, 4)) {
-    const errors = validateStep(form, step, { published: true });
+    const errors = validateStep(form, step, { published: true, requireImage: true });
     sections[step] = { complete: Object.keys(errors).length === 0, errors, messages: [...new Set(Object.values(errors))] };
   }
   return { sections, complete: Object.values(sections).every(({ complete }) => complete) };

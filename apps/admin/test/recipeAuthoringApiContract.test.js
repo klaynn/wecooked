@@ -142,7 +142,7 @@ test('actual authoring handlers defer an alternative, reject inactive ingredient
     const activeId = '507f1f77bcf86cd799439013';
     const originalToken = '2026-10-14T00:00:00.000Z';
     const newToken = '2026-10-14T00:00:00.001Z';
-    let persisted = { id: recipeId, title: 'Chicken Adobo', description: 'Chicken simmered in vinegar.',
+    let persisted = { id: recipeId, title: 'Chicken Adobo', description: 'Chicken simmered in vinegar.', imageUrl: 'https://images.example/adobo.jpg',
       publicationStatus: 'draft', isActive: true, updatedAt: originalToken,
       ingredients: [],
       instructions: ['Simmer chicken.'], difficulty: 'easy', cookTimeMinutes: 20, servings: null, cooking: null };

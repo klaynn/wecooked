@@ -5,6 +5,7 @@ import { AUTHORING_STEPS, STEP_LABELS } from './recipeAuthoringModel.js';
 import { shouldShowPublishAcknowledgement } from './recipeAuthoringState.js';
 import { isLockedForReview, reviewState, useProbation } from '../moderatorProbation.js';
 import RecipeAuthoringSteps from './RecipeAuthoringSteps.jsx';
+import { attributionLines } from '../recipeAttribution.js';
 import './recipeAuthoring.css';
 
 export default function RecipeAuthoringWizard({ recipe, onClose, onSaved, onPublished, canUploadRecipeImage, onAuthorityLost }) {
@@ -75,6 +76,9 @@ export default function RecipeAuthoringWizard({ recipe, onClose, onSaved, onPubl
         <span>{reviewing.kind === 'pending'
           ? 'An admin will review this recipe. It cannot be edited or published until they decide.'
           : `${reviewing.detail} Edit it and submit again.`}</span>
+      </aside>}
+      {attributionLines(recipe).length > 0 && <aside className="wc-author-banner attribution" aria-label="Who worked on this recipe">
+        {attributionLines(recipe).map((line) => <span key={line.key} className={line.other ? 'other' : undefined}>{line.text}</span>)}
       </aside>}
       {!state.isActive && <div className="wc-author-banner archived">This recipe is archived. Saved changes will become visible when it is restored.</div>}
       {state.formError && <div className="wc-author-error" role="alert"><AlertTriangle size={17} /><span>{state.formError}</span></div>}

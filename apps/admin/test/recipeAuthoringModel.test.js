@@ -35,12 +35,12 @@ test('Draft step validation allows empty sections but blocks partial ingredient 
 test('title validation uses normalized Unicode-aware rules and exact boundaries', () => {
   const form = emptyRecipeForm();
   const titleError = (title) => { form.title = title; return validateStep(form, 'basics').title; };
-  for (const title of ['A', '1', '12', '@@@', '!!', '   ']) assert.ok(titleError(title), title);
-  for (const title of ['Ab', 'Chicken Adobo', '7-Minute Egg', 'Fish & Chips', 'Crème brûlée', 'Paksiw #2']) {
+  for (const title of ['A', 'Ab', '1', '12', '@@@', '!!', '   ']) assert.ok(titleError(title), title);
+  for (const title of ['Abc', 'Chicken Adobo', '7-Minute Egg', 'Fish & Chips', 'Crème brûlée', 'Paksiw #2']) {
     assert.equal(titleError(title), undefined, title);
   }
-  assert.equal(titleError(`Ab${'x'.repeat(148)}`), undefined);
-  assert.match(titleError(`Ab${'x'.repeat(149)}`), /150/);
+  assert.equal(titleError(`${'Abc '.repeat(37)}Ab`), undefined);
+  assert.match(titleError(`${'Abc '.repeat(37)}Abc`), /150/);
   form.title = '  Crème   brûlée  ';
   assert.deepEqual(createDraftBody(form), { title: 'Crème brûlée' });
 });
@@ -54,9 +54,9 @@ test('instruction validation preserves displayed row indexes and enforces meanin
   assert.match(errors['instructions.3'], /contain text/);
   for (const index of [4, 5, 6, 7]) assert.equal(errors[`instructions.${index}`], undefined);
 
-  form.instructions = ['', 'A'.repeat(1000)];
+  form.instructions = ['', `${'abcde '.repeat(166)}abcd`]; // exactly 1000 characters
   assert.deepEqual(validateStep(form, 'instructions'), {});
-  form.instructions = ['', 'A'.repeat(1001)];
+  form.instructions = ['', `${'abcde '.repeat(166)}abcde`]; // 1001
   assert.match(validateStep(form, 'instructions')['instructions.1'], /1000/);
 });
 
@@ -139,9 +139,15 @@ test('Published validation and readiness require all publication fields', () => 
   let readiness = publicationReadiness(form);
   assert.equal(readiness.complete, false);
   assert.equal(firstIncompleteStep(form), 'basics');
-  form.description = 'A Filipino classic.'; form.difficulty = 'easy'; form.cookTimeHours = '0'; form.cookTimeMinutePart = '30'; form.servings = '4';
+  form.description = 'A Filipino classic braised in vinegar.'; form.difficulty = 'easy'; form.cookTimeHours = '0'; form.cookTimeMinutePart = '30'; form.servings = '4';
   form.ingredients = [{ ingredient: { id: 'i1', name: 'Chicken' }, quantity: '1', unit: 'kg', optional: false, note: '' }];
   form.instructions = ['Simmer until tender.'];
+  readiness = publicationReadiness(form);
+  assert.equal(readiness.complete, false);
+  assert.match(readiness.sections.basics.errors.image, /photo is required/);
+  assert.equal(firstIncompleteStep(form), 'basics');
+  assert.equal(validateStep(form, 'basics', { published: true }).image, undefined);
+  form.imageUrl = 'https://images.example/adobo.jpg';
   readiness = publicationReadiness(form);
   assert.equal(readiness.complete, true);
   assert.equal(firstIncompleteStep(form), 'review');
@@ -282,7 +288,7 @@ test('spice alternatives must be complete and unique, while timer tuples must ma
 });
 
 test('alternative authoring advances through Ingredients and Instructions, then requires servings before Review and save', () => {
-  const saved = formFromRecipe({ title: 'Adobo', description: 'Chicken simmered in vinegar.',
+  const saved = formFromRecipe({ title: 'Adobo', description: 'Chicken simmered in vinegar.', imageUrl: 'https://images.example/adobo.jpg',
     publicationStatus: 'draft', ingredients: [], instructions: [], cooking: null });
   const form = { ...saved, ingredients: [{ ingredient: { id: '507f1f77bcf86cd799439011', name: 'Chicken' },
     quantity: '1', unit: 'kg', optional: false, note: '' }], instructions: ['Simmer chicken.'],
@@ -347,4 +353,46 @@ test('profiled dependent PATCHes reaffirm full cooking and preserve expectedUpda
     cooking: { ...recipe.cooking, stepTimers: [{ stepOrder: 1, servings: 6, spiceLevel: 'mild', durationSeconds: 60 }] },
     instructions: ['Boil.'], servings: 6,
   });
+});
+
+test('basics step rejects control/bidi characters in title and symbol-only descriptions', () => {
+  const base = { title: 'Chicken Adobo', description: 'A classic Filipino braised chicken dish.', imageUrl: 'https://x.test/a.jpg' };
+  assert.deepEqual(validateStep(base, 'basics'), {});
+  assert.ok(validateStep({ ...base, title: 'Chicken‮Adobo' }, 'basics').title);
+  assert.ok(validateStep({ ...base, description: '!!!' }, 'basics').description);
+  assert.ok(validateStep({ ...base, description: 'Nice\u0000' }, 'basics').description);
+});
+
+test('basics step enforces the description minimum length', () => {
+  const base = { title: 'Chicken Adobo', imageUrl: 'https://x.test/a.jpg' };
+  assert.ok(validateStep({ ...base, description: 'Too short.' }, 'basics').description);
+  assert.deepEqual(validateStep({ ...base, description: 'A classic Filipino braised chicken dish.' }, 'basics'), {});
+});
+
+test('unchanged legacy text is not held to the newer content rules, changed text is', () => {
+  const saved = { title: 'Adobo', description: 'Short one', imageUrl: 'https://x.test/a.jpg', ingredients: [{ note: 'x' }] };
+  assert.deepEqual(validateStep({ ...saved }, 'basics', { saved }), {});
+  assert.ok(validateStep({ ...saved, description: 'Still short' }, 'basics', { saved }).description);
+  assert.ok(validateStep({ ...saved }, 'basics').description, 'publishing re-checks everything');
+});
+
+test('basics step rejects filler and mashed titles but allows short real dish names', () => {
+  const base = { description: 'A classic Filipino braised chicken dish.', imageUrl: 'https://x.test/a.jpg' };
+  for (const title of ['hi', 'h'.repeat(150), 'fiei5-)))))))', 'qwrtpsdfg']) {
+    assert.ok(validateStep({ ...base, title }, 'basics').title, title);
+  }
+  for (const title of ['egg', 'Ube', 'Pork Sisig']) assert.equal(validateStep({ ...base, title }, 'basics').title, undefined, title);
+  assert.ok(validateStep({ ...base, description: 'Tasty '.concat('m'.repeat(70)) }, 'basics').description);
+});
+
+test('steps and ingredient notes refuse filler like "--00000000", but unchanged saved text is left alone', () => {
+  const form = emptyRecipeForm();
+  form.instructions = ['Boil the pork until tender.', '--00000000'];
+  const errors = validateStep(form, 'instructions');
+  assert.equal(errors['instructions.0'], undefined);
+  assert.ok(errors['instructions.1']);
+  form.instructions = ['Boil the pork until tender.', 'Add 00000000 sugar'];
+  assert.ok(validateStep(form, 'instructions')['instructions.1']);
+  const saved = { instructions: ['Boil the pork until tender.', 'Add 00000000 sugar'] };
+  assert.equal(validateStep(form, 'instructions', { saved })['instructions.1'], undefined, 'older saved text stays editable');
 });

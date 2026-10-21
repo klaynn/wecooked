@@ -14,7 +14,7 @@ import { initialAuthoringState, recipeAuthoringReducer } from '../src/recipeAuth
 import { ingredientCreationPrefill, prepareIngredientResolutionRequest } from '../src/recipeAuthoring/recipeIngredientResolution.js';
 
 const payload = JSON.stringify({
-  '@type': 'Recipe', name: 'Chicken Adobo', description: 'Braised chicken.', prepTime: 'PT20M', cookTime: 'PT1H10M',
+  '@type': 'Recipe', name: 'Chicken Adobo', description: 'Braised chicken in vinegar and soy.', prepTime: 'PT20M', cookTime: 'PT1H10M',
   recipeYield: '6 people', recipeInstructions: ['Brown the chicken.', 'Simmer until tender.'], recipeIngredient: ['1 kg chicken'],
 });
 
@@ -109,7 +109,7 @@ test('blank-only application fills safe local fields and never creates canonical
   };
   const outcome = applyRecipeIntake(original, parseRecipeIntake(payload));
   assert.deepEqual(outcome.form, {
-    ...original, title: 'Chicken Adobo', description: 'Braised chicken.', prepTimeMinutes: '20',
+    ...original, title: 'Chicken Adobo', description: 'Braised chicken in vinegar and soy.', prepTimeMinutes: '20',
     cookTimeHours: '1', cookTimeMinutePart: '10', servings: '6',
     instructions: ['Brown the chicken.', 'Simmer until tender.'],
   });
@@ -332,7 +332,7 @@ test('actual Preview and Apply handlers only update local allowlisted form field
 test('production save path preserves JSON-LD values through Draft creation and unchanged Ingredients saves', async () => {
   const calls = [];
   const created = { id: 'draft-1', title: 'Chicken Adobo', description: '', publicationStatus: 'draft', isActive: true, updatedAt: 'created-token' };
-  const basicsSaved = { ...created, description: 'Braised chicken.', updatedAt: 'basics-token' };
+  const basicsSaved = { ...created, description: 'Braised chicken in vinegar and soy.', updatedAt: 'basics-token' };
   const useRecipeAuthoring = await loadAuthoringHookWithApi({
     createDraft: async (body) => { calls.push(['create', body]); return created; },
     updateRecipe: async (id, body) => { calls.push(['patch', id, body]); return basicsSaved; },
@@ -361,11 +361,11 @@ test('production save path preserves JSON-LD values through Draft creation and u
   authoring = renderHook();
   assert.deepEqual(calls.map(([kind]) => kind), ['create', 'patch']);
   assert.deepEqual(calls[0][1], { title: 'Chicken Adobo' });
-  assert.equal(calls[1][2].description, 'Braised chicken.');
+  assert.equal(calls[1][2].description, 'Braised chicken in vinegar and soy.');
   assert.equal(JSON.stringify(calls).includes('1 kg chicken'), false);
   assert.deepEqual(authoring.state.unresolvedIngredients.map(({ sourceText }) => sourceText), ['1 kg chicken']);
   assert.equal(authoring.state.form.title, 'Chicken Adobo');
-  assert.equal(authoring.state.form.description, 'Braised chicken.');
+  assert.equal(authoring.state.form.description, 'Braised chicken in vinegar and soy.');
   assert.equal(authoring.state.form.prepTimeMinutes, '20');
   assert.equal(authoring.state.form.cookTimeHours, '1');
   assert.equal(authoring.state.form.cookTimeMinutePart, '10');
@@ -387,7 +387,7 @@ test('production save path preserves JSON-LD values through Draft creation and u
   assert.deepEqual(authoring.state.unresolvedIngredients.map(({ sourceText }) => sourceText), ['1 kg chicken']);
   assert.equal(authoring.state.currentStep, 'instructions');
   assert.equal(authoring.state.form.title, 'Chicken Adobo');
-  assert.equal(authoring.state.form.description, 'Braised chicken.');
+  assert.equal(authoring.state.form.description, 'Braised chicken in vinegar and soy.');
   assert.equal(authoring.state.form.prepTimeMinutes, '20');
   assert.equal(authoring.state.form.cookTimeHours, '1');
   assert.equal(authoring.state.form.cookTimeMinutePart, '10');
@@ -409,7 +409,7 @@ test('no-PATCH notices are truthful for Draft and Published recipes', async () =
   for (const publicationStatus of ['draft', 'published']) {
     for (const otherSectionDirty of [false, true]) {
       const recipe = {
-        id: `${publicationStatus}-${otherSectionDirty}`, title: 'Saved title', description: 'Saved description',
+        id: `${publicationStatus}-${otherSectionDirty}`, title: 'Saved title', description: 'Saved description for the recipe.',
         publicationStatus, isActive: true, updatedAt: 'saved-token', servings: 4,
       };
       const renderHook = createHookHarness(useRecipeAuthoring, { recipe });
@@ -436,12 +436,12 @@ test('no-PATCH notices are truthful for Draft and Published recipes', async () =
 test('changing the source cannot replay A or overwrite edited and cleared fields across no-PATCH navigation', async () => {
   const calls = [];
   const created = { id: 'draft-1', title: 'Moderator title', description: '', publicationStatus: 'draft', isActive: true, updatedAt: 'created-token' };
-  const basicsSaved = { ...created, description: 'Braised chicken.', updatedAt: 'basics-token' };
+  const basicsSaved = { ...created, description: 'Braised chicken in vinegar and soy.', updatedAt: 'basics-token' };
   const useRecipeAuthoring = await loadAuthoringHookWithApi({
     createDraft: async (body) => { calls.push(['create', body]); return created; },
     updateRecipe: async (id, body) => { calls.push(['patch', id, body]); return basicsSaved; },
     getRecipe: async () => ({
-      id: 'draft-1', title: 'Server title', description: 'Server description', prepTimeMinutes: 12,
+      id: 'draft-1', title: 'Server title', description: 'Server description for the recipe.', prepTimeMinutes: 12,
       publicationStatus: 'draft', isActive: true, updatedAt: 'server-token',
     }),
     publishRecipe: async () => { throw new Error('Unexpected publish'); },
@@ -499,7 +499,7 @@ test('changing the source cannot replay A or overwrite edited and cleared fields
   await authoring.loadLatest({ keepStep: true });
   authoring = renderHook();
   assert.equal(authoring.state.form.title, 'Server title');
-  assert.equal(authoring.state.form.description, 'Server description');
+  assert.equal(authoring.state.form.description, 'Server description for the recipe.');
   assert.equal(authoring.state.form.prepTimeMinutes, '12');
   assert.equal(authoring.state.form.servings, '');
   assert.deepEqual(authoring.state.form.instructions, ['']);

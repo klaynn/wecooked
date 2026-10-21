@@ -5,6 +5,7 @@ export const ADMIN_NAVIGATION = Object.freeze([
   'substitutions',
   'users',
   'staff',
+  'community',
   'audit-logs',
 ]);
 

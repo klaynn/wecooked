@@ -3,6 +3,7 @@ import {
   Search, Plus, Pencil, X, Check, AlertCircle, Replace,
   Archive, ArchiveRestore, ArrowRight, Lock, AlertTriangle, CircleSlash, ChevronRight, Info,
 } from 'lucide-react';
+import { FREE_TEXT_MIN, validateFreeText } from '@wecooked/contracts';
 import { ApiError } from './apiClient.js';
 import {
   listSubstitutions, listExactSubstitutionPair, createSubstitution, updateSubstitution,
@@ -15,6 +16,7 @@ import {
   MAX_CONTEXTS, MAX_CONTEXT_LENGTH, MAX_NOTES_LENGTH,
 } from './substitutionOptions.js';
 import ManagementPagination from './ManagementPagination.jsx';
+import { parsePlainDecimal } from './numberInput.js';
 
 export { ApiError };
 
@@ -113,7 +115,9 @@ async function exactDuplicateLookup(sourceId, substituteId, currentId) {
 // ratioAmountSchema so the admin gets immediate feedback, without changing the
 // authoritative check.
 export function isPositiveAmount(value) {
-  const n = Number(value);
+  // Numbers (values loaded from the API) only need to be finite and positive; typed text must be
+  // plain digits, so "---0000", "-1", "1e3" and "0x10" are refused.
+  const n = typeof value === 'number' ? value : parsePlainDecimal(value);
   return Number.isFinite(n) && n > 0;
 }
 
@@ -131,12 +135,22 @@ export function validateSubstitutionForm(form) {
   const contexts = parseContexts(form.contextsText);
   if (contexts.length > MAX_CONTEXTS) {
     errors.contexts = `You can add up to ${MAX_CONTEXTS} contexts.`;
+  } else if (contexts.some((context) => context.length < FREE_TEXT_MIN.context)) {
+    errors.contexts = `Each context must be at least ${FREE_TEXT_MIN.context} characters.`;
   } else if (contexts.some((context) => context.length > MAX_CONTEXT_LENGTH)) {
     errors.contexts = `Each context must be ${MAX_CONTEXT_LENGTH} characters or fewer.`;
+  } else {
+    const [problem] = contexts.flatMap((context) => validateFreeText(context, { requireLetter: true, quality: true }));
+    if (problem) errors.contexts = problem;
   }
 
   if (String(form.notes ?? '').trim().length > MAX_NOTES_LENGTH) {
     errors.notes = `Notes must be ${MAX_NOTES_LENGTH} characters or fewer.`;
+  } else if (String(form.notes ?? '').trim() && String(form.notes).trim().length < FREE_TEXT_MIN.note) {
+    errors.notes = `Notes must be at least ${FREE_TEXT_MIN.note} characters when provided.`;
+  } else if (String(form.notes ?? '').trim()) {
+    const [problem] = validateFreeText(String(form.notes).trim(), { requireLetter: true, allowNewlines: true, quality: true, maxWord: 45 });
+    if (problem) errors.notes = problem;
   }
   if (form.isActive !== undefined && typeof form.isActive !== 'boolean') {
     errors.isActive = 'Choose a valid status.';
@@ -770,7 +784,7 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost, on
       <div className="wc-swp-toolbar">
         <div className="wc-search">
           <Search size={15} aria-hidden="true" />
-          <input placeholder="Search an ingredient, like milk or tofu" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search swaps by ingredient" />
+          <input maxLength={100} placeholder="Search an ingredient, like milk or tofu" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search swaps by ingredient" />
         </div>
         <div className="wc-swp-diets" role="group" aria-label="Diet">
           <button type="button" aria-pressed={diet === ''} onClick={() => setDiet('')}>Any diet <span>{pool.length}</span></button>
@@ -1194,6 +1208,7 @@ export function SubstitutionModal({
             <IngredientPicker
               value={form.source}
               onChange={(v) => setField({ source: v }, ['source', 'substitute'])}
+              maxLength={100}
               placeholder="Search ingredients…"
               ariaLabel="Source ingredient"
               ariaInvalid={Boolean(fieldErrors.source)}
@@ -1210,6 +1225,7 @@ export function SubstitutionModal({
             <IngredientPicker
               value={form.substitute}
               onChange={(v) => setField({ substitute: v }, ['substitute'])}
+              maxLength={100}
               placeholder="Search ingredients…"
               ariaLabel="Substitute ingredient"
               ariaInvalid={Boolean(fieldErrors.substitute)}

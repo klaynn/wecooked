@@ -3,6 +3,7 @@ import { CheckCircle2, CircleAlert, ImageOff } from 'lucide-react';
 import { getRecipe } from '../recipeApi.js';
 import { categoryLabel, DIETARY_TAG_LABELS, DIFFICULTY_LABELS, regionLabel, UNIT_LABELS } from '../recipeOptions.js';
 import { NUTRIENT_FIELDS, STEP_LABELS, combineDuration, formatDuration, statusLabel } from './recipeAuthoringModel.js';
+import { attributionLines } from '../recipeAttribution.js';
 
 const shown = (value, suffix = '') => value === '' || value == null ? '—' : `${value}${suffix}`;
 const CLASSIFICATION_LABELS = {
@@ -167,7 +168,7 @@ export default function RecipeReview({
           ? <p className="wc-author-muted">Authoritative nutrition is unavailable.</p>
           : <><p><strong>Basis:</strong> Per serving</p><dl>{NUTRIENT_FIELDS.map(([field, label, unit]) => <div key={field}><dt>{label}</dt><dd>{shown(form.nutrition[field], ` ${unit}`)}</dd></div>)}</dl><p><strong>Source:</strong> {form.nutritionSource.url ? <a href={form.nutritionSource.url} target="_blank" rel="noreferrer">{form.nutritionSource.label}</a> : form.nutritionSource.label}</p></>}
       </section>
-      {readOnly && recipeMeta && <section className="wc-author-audit"><h3>Staff record</h3><p>Created {recipeMeta.createdAt ? new Date(recipeMeta.createdAt).toLocaleString() : '—'} · Updated {recipeMeta.updatedAt ? new Date(recipeMeta.updatedAt).toLocaleString() : '—'}</p></section>}
+      {readOnly && recipeMeta && <section className="wc-author-audit"><h3>Staff record</h3><p>Created {recipeMeta.createdAt ? new Date(recipeMeta.createdAt).toLocaleString() : '—'} · Updated {recipeMeta.updatedAt ? new Date(recipeMeta.updatedAt).toLocaleString() : '—'}</p>{attributionLines(recipeMeta).length > 0 && <ul>{attributionLines(recipeMeta).map((line) => <li key={line.key}>{line.text}</li>)}</ul>}</section>}
     </div>
   );
 }

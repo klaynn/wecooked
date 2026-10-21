@@ -103,3 +103,11 @@
 .wc-admin .wc-rcp2-filters .wc-ipick { width: 160px; max-width: 160px; }
 .wc-admin .wc-management-page .wc-rcp2-filters .wc-rcp-select { max-width: 128px; }
 .wc-admin .wc-rcp2-filters .wc-rcp-num { width: 108px; }
+
+/* A long unbroken title must wrap inside its row and the preview, not push the layout. */
+.wc-admin .wc-rcp2-title strong,
+.wc-admin .wc-rcp2-preview h2,
+.wc-admin .wc-rcp2-desc,
+.wc-admin .wc-rcp2-preview-desc { overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
+.wc-admin .wc-rcp2-title strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wc-admin .wc-rcp2-preview { min-width: 0; }

@@ -5,6 +5,7 @@ import './styles/base.css';
 import './styles/auth.css';
 import './styles/ticket-auth.css';
 import './styles/shell.css';
+import './styles/staff-notifications.css';
 import './styles/dashboard.css';
 import './styles/overview.css';
 import './styles/audit-logs.css';

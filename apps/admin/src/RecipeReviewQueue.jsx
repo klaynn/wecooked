@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, ClipboardCheck, X } from 'lucide-react';
-import { RECIPE_REVIEW_REJECTION_MAX_CHARS } from '@wecooked/contracts';
+import { RECIPE_REVIEW_REJECTION_MAX_CHARS, FREE_TEXT_MIN, validateFreeText } from '@wecooked/contracts';
 import { ApiError } from './apiClient.js';
 import {
   approveRecipeReview,
@@ -8,6 +8,7 @@ import {
   listRecipeReviewQueue,
   rejectRecipeReview,
 } from './recipeApi.js';
+import { REVIEW_REASON_PRESETS, appendPreset } from './reviewReasonPresets.js';
 import { staffErrorMessage } from './staffErrorMessage.js';
 
 function formatDate(value) {
@@ -49,11 +50,16 @@ function ReviewDialog({ item, onClose, onDecided, onAuthorityLost }) {
   }, [busy, onClose]);
 
   const recipe = state.recipe;
+  // Publishing needs a photo. A recipe submitted before that rule cannot be approved, only sent back.
+  const missingPhoto = Boolean(recipe) && !recipe.imageUrl;
   const trimmedReason = reason.trim();
+  const [reasonProblem] = !trimmedReason ? []
+    : trimmedReason.length < FREE_TEXT_MIN.rejectionReason ? [`Write at least ${FREE_TEXT_MIN.rejectionReason} characters.`]
+    : validateFreeText(trimmedReason, { requireLetter: true, allowNewlines: true, quality: true, maxWord: 45 });
 
   async function decide(kind) {
     if (flight.current || !recipe) return;
-    if (kind === 'reject' && (!trimmedReason || trimmedReason.length > RECIPE_REVIEW_REJECTION_MAX_CHARS)) return;
+    if (kind === 'reject' && (!trimmedReason || reasonProblem || trimmedReason.length > RECIPE_REVIEW_REJECTION_MAX_CHARS)) return;
     flight.current = true; setBusy(true); setError('');
     try {
       // The decision is bound to the exact version that was read.
@@ -90,7 +96,9 @@ function ReviewDialog({ item, onClose, onDecided, onAuthorityLost }) {
               <div><dt>Prep / cook</dt><dd>{recipe.prepTimeMinutes ?? '—'} min / {recipe.cookTimeMinutes ?? '—'} min</dd></div>
               <div><dt>Dietary</dt><dd>{recipe.dietaryTags?.length ? recipe.dietaryTags.join(', ') : '—'}</dd></div>
             </dl>
-            {recipe.imageUrl && <img className="wc-review-dialog__image" src={recipe.imageUrl} alt={`${recipe.title}`} loading="lazy" referrerPolicy="no-referrer" />}
+            {recipe.imageUrl
+              ? <img className="wc-review-dialog__image" src={recipe.imageUrl} alt={`${recipe.title}`} loading="lazy" referrerPolicy="no-referrer" />
+              : <div className="wc-staff-alert" role="alert"><AlertCircle size={15} /> This recipe has no photo, and a recipe needs one to be published. It can’t be approved — send it back and ask the author to add a photo.</div>}
             <h3>Description</h3>
             <p className="wc-staff-details__statement">{recipe.description || '—'}</p>
             <h3>Ingredients</h3>
@@ -107,6 +115,12 @@ function ReviewDialog({ item, onClose, onDecided, onAuthorityLost }) {
         {rejecting && (
           <div className="wc-staff-reason-field">
             <label htmlFor="review-rejection-reason">What should the author change?</label>
+            <div className="wc-review-presets" role="group" aria-label="Common feedback">
+              {REVIEW_REASON_PRESETS.map((preset) => (
+                <button key={preset} type="button" className="wc-staff-button secondary" disabled={busy}
+                  onClick={() => setReason((current) => appendPreset(current, preset))}>{preset}</button>
+              ))}
+            </div>
             <textarea
               id="review-rejection-reason"
               value={reason}
@@ -117,6 +131,7 @@ function ReviewDialog({ item, onClose, onDecided, onAuthorityLost }) {
               disabled={busy}
             />
             <span>{reason.length}/{RECIPE_REVIEW_REJECTION_MAX_CHARS} characters</span>
+            {reasonProblem && <span role="alert">{reasonProblem}</span>}
           </div>
         )}
         {error && <div className="wc-staff-alert" role="alert"><AlertCircle size={15} /> {error}</div>}
@@ -124,14 +139,14 @@ function ReviewDialog({ item, onClose, onDecided, onAuthorityLost }) {
         <div className="wc-staff-modal-actions">
           <button type="button" className="wc-staff-button secondary" onClick={onClose} disabled={busy}>Close</button>
           {recipe && !rejecting && <>
-            <button type="button" className="wc-staff-button danger" onClick={() => setRejecting(true)} disabled={busy}>Request changes</button>
-            <button type="button" className="wc-staff-button primary" onClick={() => decide('approve')} disabled={busy}>
+            <button type="button" className="wc-staff-button danger" onClick={() => { if (missingPhoto && !reason) setReason(REVIEW_REASON_PRESETS[0]); setRejecting(true); }} disabled={busy}>Request changes</button>
+            <button type="button" className="wc-staff-button primary" onClick={() => decide('approve')} disabled={busy || missingPhoto} title={missingPhoto ? 'Add a photo first — send this back to the author.' : undefined}>
               <CheckCircle2 size={14} /> {busy ? 'Working…' : 'Approve and publish'}
             </button>
           </>}
           {recipe && rejecting && <>
             <button type="button" className="wc-staff-button secondary" onClick={() => { setRejecting(false); setReason(''); setError(''); }} disabled={busy}>Back</button>
-            <button type="button" className="wc-staff-button danger" onClick={() => decide('reject')} disabled={busy || !trimmedReason}>
+            <button type="button" className="wc-staff-button danger" onClick={() => decide('reject')} disabled={busy || !trimmedReason || Boolean(reasonProblem)}>
               {busy ? 'Working…' : 'Send back to author'}
             </button>
           </>}

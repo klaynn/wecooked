@@ -338,7 +338,7 @@ export default function UsersTab({ currentUserId, onAuthorityLost, onNavigate })
         <div className="wc-search">
           <Search size={15} aria-hidden="true" />
           <input placeholder="Find a user by name or email" value={filters.search}
-            onChange={(e) => patchFilters({ search: e.target.value })} aria-label="Search users by name or email" />
+            onChange={(e) => patchFilters({ search: e.target.value })} aria-label="Search users by name or email" maxLength={100} />
         </div>
         <div className="wc-usr2-tabs" role="group" aria-label="Account status">
           {statusTabs.map(([value, label, count]) => <button key={label} type="button" aria-pressed={filters.status === value}
