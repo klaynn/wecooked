@@ -336,7 +336,7 @@ describe('Community M10A real integration', () => {
 
   it('preserves all Community modes and adds server-ranked Trending and For You', () => {
     expect(SCREEN).toMatch(/const FEED_TABS = \[[\s\S]*mode: FEED_ALL, label: 'All'[\s\S]*mode: FEED_FOR_YOU, label: 'For You'[\s\S]*mode: FEED_FOLLOWING, label: 'Following'[\s\S]*mode: FEED_TRENDING, label: 'Trending'[\s\S]*mode: FEED_SAVED, label: 'Saved'[\s\S]*\];/);
-    expect(SCREEN).toMatch(/FEED_TABS\.map\(\(\{ mode, label \}\) =>/);
+    expect(SCREEN).toMatch(/FEED_TABS\.map\(\(\{ mode, label, icon \}\) =>/);
     expect(SCREEN).toMatch(/listTrendingCommunityPosts/);
     expect(SCREEN).toMatch(/listForYouCommunityPosts/);
     expect(SCREEN).toMatch(/function isRankedFeed\(/);
@@ -385,5 +385,16 @@ describe('Community M10A real integration', () => {
       'apps/mobile/src/api/communityService.js',
       'apps/mobile/src/screens/CommunityScreen.js',
     ]));
+  });
+});
+
+describe('Community feed mode chips', () => {
+  test('every chip (All, For You, Following, Trending, Saved) shows its icon next to the label', () => {
+    const screen = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'screens', 'CommunityScreen.js'), 'utf8');
+    expect(screen).toMatch(/FEED_TABS\.map\(\(\{ mode, label, icon \}\)/);
+    expect(screen).toMatch(/<Ionicons name=\{icon\} size=\{16\}/);
+    for (const icon of ['grid-outline', 'sparkles-outline', 'people-outline', 'trending-up-outline', 'bookmark-outline']) {
+      expect(screen).toContain(`icon: '${icon}'`);
+    }
   });
 });

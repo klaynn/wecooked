@@ -793,7 +793,7 @@ export default function CommunityScreen({ navigation }) {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshFeed} accessibilityLabel="Refresh Community" />}
       >
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.modeRow} accessibilityRole="tablist">
-          {FEED_TABS.map(({ mode, label }) => (
+          {FEED_TABS.map(({ mode, label, icon }) => (
             <Pressable
               key={mode}
               style={styles.modeButton}
@@ -803,6 +803,7 @@ export default function CommunityScreen({ navigation }) {
               accessibilityLabel={`${label} Community posts`}
             >
               <View style={[styles.modePill, feedMode === mode && styles.modePillActive]}>
+                <Ionicons name={icon} size={16} color={feedMode === mode ? colors.onAccent : colors.inkSoft} />
                 <Text style={[styles.modeText, feedMode === mode && styles.modeTextActive]}>{label}</Text>
               </View>
             </Pressable>
@@ -1144,7 +1145,7 @@ function makeStyles(colors, shadow) {
     scroll: { padding: spacing.lg, paddingBottom: spacing.xxxl },
     modeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingRight: spacing.md, marginBottom: spacing.lg },
     modeButton: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
-    modePill: { minWidth: 44, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 15, paddingVertical: 9, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.hairline },
+    modePill: { minWidth: 44, minHeight: 44, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 15, paddingVertical: 9, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.hairline },
     modePillActive: { backgroundColor: colors.sageDeep, borderColor: colors.sageDeep },
     modeText: { fontFamily: typography.body.semibold, fontSize: 13, color: colors.inkSoft },
     modeTextActive: { color: colors.onAccent },
