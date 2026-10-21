@@ -224,7 +224,7 @@ function makeStyles(colors) {
     selectionDate: { marginTop: 2, fontFamily: typography.body.semibold, fontSize: 13, color: colors.ink },
     selectionHint: { marginTop: 3, fontFamily: typography.body.fontFamily, fontSize: 11, color: colors.inkFaint },
     error: { marginTop: spacing.sm, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.errorBg, fontFamily: typography.body.fontFamily, fontSize: 12, textAlign: 'center', color: colors.error },
-    moveButton: { marginTop: spacing.md, minHeight: 50, borderRadius: radius.pill, backgroundColor: colors.sageDeep, flexDirection: 'row', gap: spacing.sm, alignItems: 'center', justifyContent: 'center' },
+    moveButton: { marginTop: spacing.md, minHeight: 48, borderRadius: radius.pill, backgroundColor: colors.sageDeep, flexDirection: 'row', gap: spacing.sm, alignItems: 'center', justifyContent: 'center' },
     moveButtonDisabled: { opacity: 0.5 },
     moveText: { fontFamily: typography.body.semibold, fontSize: 14, color: colors.onAccent },
   });

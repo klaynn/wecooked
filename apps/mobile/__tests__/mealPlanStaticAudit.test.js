@@ -49,7 +49,7 @@ describe('MealPlan real backend integration', () => {
     expect(screen).toMatch(/mealActions: \{[^\n]*flexDirection: 'row'/);
     expect(screen).toMatch(/mealActions: \{[^\n]*alignItems: 'center', gap: 6/);
     expect(screen).toMatch(/ctaWrap: \{ position: 'absolute', left: 0, right: 0, bottom: 0[^\n]*backgroundColor: colors\.cream/);
-    expect(sheet).toMatch(/done: \{[^\n]*height: 50,[^\n]*backgroundColor: colors\.creamDeep/);
+    expect(sheet).toMatch(/done: \{[^\n]*height: 48,[^\n]*backgroundColor: colors\.creamDeep/);
     expect(sheet).toMatch(/thumb: \{ width: 46, height: 46, borderRadius: 10/);
     expect(sheet).toMatch(/await createMealPlanEntry/);
   });

@@ -489,7 +489,7 @@ function makeStyles(colors) {
       width: 36, height: 36, borderRadius: 18, backgroundColor: colors.creamDeep,
       alignItems: 'center', justifyContent: 'center',
     },
-    title: { fontFamily: typography.display.fontFamily, fontSize: 22, color: colors.ink },
+    title: { fontFamily: typography.display.fontFamily, fontSize: typography.sizes.xl, color: colors.ink },
     edit: { fontFamily: typography.body.medium, fontSize: 13, color: colors.inkSoft },
     clear: { fontFamily: typography.body.semibold, fontSize: 13, color: colors.errorText },
     actionDisabled: { opacity: 0.45 },
@@ -551,7 +551,7 @@ function makeStyles(colors) {
     },
     cta: {
       flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-      minHeight: 52, borderRadius: radius.pill, backgroundColor: colors.sageDeep,
+      minHeight: 48, borderRadius: radius.pill, backgroundColor: colors.sageDeep,
     },
     ctaDisabled: { opacity: 0.55 },
     ctaText: { fontFamily: typography.body.semibold, fontSize: typography.sizes.md, color: colors.onAccent },

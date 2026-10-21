@@ -280,7 +280,7 @@ function makeStyles(colors) {
     headerTitle: {
       flex: 1,
       fontFamily: typography.display.fontFamily,
-      fontSize: 19,
+      fontSize: typography.sizes.xl,
       color: colors.ink,
     },
     clearBtn: { minHeight: 36, minWidth: 36, alignItems: 'center', justifyContent: 'center' },

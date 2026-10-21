@@ -412,7 +412,7 @@ function makeStyles(colors) {
       justifyContent: 'space-between',
       marginBottom: spacing.lg,
     },
-    title: { fontFamily: typography.display.fontFamily, fontSize: 24, color: colors.ink },
+    title: { fontFamily: typography.display.fontFamily, fontSize: typography.sizes.xl, color: colors.ink },
     headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     headerActions: { flexDirection: 'row', gap: 8 },
     iconBtn: {

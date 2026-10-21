@@ -878,7 +878,7 @@ function makeStyles(colors) {
     reminderTextOn: { color: colors.onAccent, fontFamily: typography.body.semibold },
     remove: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
     ctaWrap: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: spacing.xl, paddingTop: spacing.md, backgroundColor: colors.cream, borderTopWidth: 1, borderTopColor: colors.hairline },
-    cta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 52, borderRadius: radius.pill, backgroundColor: colors.sageDeep },
+    cta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 48, borderRadius: radius.pill, backgroundColor: colors.sageDeep },
     ctaText: { fontFamily: typography.body.semibold, fontSize: 14, color: colors.onAccent },
   });
 }

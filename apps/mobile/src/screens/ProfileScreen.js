@@ -253,7 +253,7 @@ function makeStyles(colors) {
       position: 'absolute', top: 8, right: 9, width: 7, height: 7,
       borderRadius: 4, backgroundColor: colors.stone,
     },
-    headerTitle: { fontFamily: typography.display.fontFamilyItalic, fontSize: 18, color: colors.ink },
+    headerTitle: { fontFamily: typography.display.fontFamilyItalic, fontSize: typography.sizes.xl, color: colors.ink },
     identity: {
       alignItems: 'center', marginTop: spacing.lg, paddingHorizontal: spacing.md,
     },
@@ -311,7 +311,7 @@ function makeStyles(colors) {
       fontFamily: typography.body.fontFamily, fontSize: 13, color: colors.inkFaint,
       maxWidth: '55%', textAlign: 'right',
     },
-    logout: { minHeight: 52, paddingVertical: 18, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: spacing.sm },
+    logout: { minHeight: 48, paddingVertical: 18, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: spacing.sm },
     logoutText: { fontFamily: typography.body.semibold, fontSize: 14, color: colors.error },
   });
 }

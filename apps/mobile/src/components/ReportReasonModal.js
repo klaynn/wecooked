@@ -74,7 +74,7 @@ export default function ReportReasonModal({ visible, title, busy = false, onSele
     noteFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: spacing.sm },
     noteError: { flex: 1, fontFamily: typography.body.medium, fontSize: typography.sizes.xs, color: colors.error },
     counter: { fontFamily: typography.body.fontFamily, fontSize: typography.sizes.xs, color: colors.inkFaint },
-    send: { marginTop: spacing.sm, minHeight: 46, borderRadius: radius.pill, backgroundColor: colors.sageDeep, alignItems: 'center', justifyContent: 'center' },
+    send: { marginTop: spacing.sm, minHeight: 48, borderRadius: radius.pill, backgroundColor: colors.sageDeep, alignItems: 'center', justifyContent: 'center' },
     sendDisabled: { opacity: 0.45 },
     sendText: { fontFamily: typography.body.semibold, fontSize: typography.sizes.base, color: colors.onAccent },
     back: { paddingVertical: spacing.sm, alignItems: 'center' },

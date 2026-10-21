@@ -197,7 +197,7 @@ function makeStyles(colors) {
     retry: { fontFamily: typography.body.semibold, color: colors.sageDeep },
     softError: { fontFamily: typography.body.fontFamily, fontSize: 12, color: colors.error, textAlign: 'center', paddingVertical: spacing.sm },
     more: { paddingVertical: spacing.md },
-    done: { marginTop: spacing.md, height: 50, borderRadius: radius.pill, backgroundColor: colors.creamDeep, alignItems: 'center', justifyContent: 'center' },
+    done: { marginTop: spacing.md, height: 48, borderRadius: radius.pill, backgroundColor: colors.creamDeep, alignItems: 'center', justifyContent: 'center' },
     doneText: { fontFamily: typography.body.semibold, fontSize: 14, color: colors.ink },
   });
 }

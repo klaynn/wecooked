@@ -160,7 +160,7 @@ function makeStyles(colors) { return StyleSheet.create({
   offRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingVertical: spacing.sm },
   offText: { fontFamily: typography.body.semibold, fontSize: 13, color: colors.error },
   error: { color: colors.error, fontFamily: typography.body.medium, fontSize: 12.5 },
-  primary: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.sm, height: 50, backgroundColor: colors.sageDeep, borderRadius: radius.pill },
+  primary: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.sm, height: 48, backgroundColor: colors.sageDeep, borderRadius: radius.pill },
   primaryDisabled: { opacity: 0.6 },
   primaryText: { color: colors.onAccent, fontFamily: typography.body.semibold, fontSize: 14 },
 }); }

@@ -244,7 +244,7 @@ function makeStyles(colors) {
       color: colors.inkFaint,
       marginTop: 1,
     },
-    logoutBtn: { minHeight: 52, alignItems: 'center', justifyContent: 'center' },
+    logoutBtn: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
     logoutText: {
       fontFamily: typography.body.semibold,
       fontSize: typography.sizes.md,
