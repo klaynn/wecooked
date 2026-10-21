@@ -245,9 +245,12 @@ describe('MOBILE-M27 Login presentation adoption', () => {
 
     const actions = [...code.Login.matchAll(/\bonPress=\{([^}]+)\}/g)]
       .map((match) => match[1].trim())
+      // enterGuestBrowsing is the one audited read-only guest control (checked
+      // above); it is excluded so this list stays about the sign-in controls.
+      .filter((action) => action !== 'enterGuestBrowsing')
       .sort();
     expect(actions).toEqual(
-      ['enterGuestBrowsing', 'goRegister', 'login', 'requestPasswordReset', 'resendVerification', 'signInWithGoogle'].sort()
+      ['goRegister', 'login', 'requestPasswordReset', 'resendVerification', 'signInWithGoogle'].sort()
     );
   });
 });
