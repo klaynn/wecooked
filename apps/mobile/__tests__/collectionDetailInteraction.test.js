@@ -1,5 +1,12 @@
 const React = require('react');
 
+const mockToastShow = jest.fn();
+jest.mock('../src/context/ToastContext', () => ({
+  useToast: () => ({ show: mockToastShow }),
+  ToastProvider: ({ children }) => children,
+}));
+beforeEach(() => { mockToastShow.mockClear(); });
+
 jest.mock('react-native', () => {
   const React = require('react');
   const host = (name) => React.forwardRef(({ children, ...props }, ref) => React.createElement(name, { ...props, ref }, children));
@@ -279,7 +286,7 @@ it('retains a recipe on failed removal, reports the error, and serves a queued r
   expect(service.listCollectionRecipes).toHaveBeenCalledTimes(1);
   await act(async () => mutation.resolve({ ok: false, error: 'Removal denied' }));
   await waitFor(() => expect(service.listCollectionRecipes).toHaveBeenCalledTimes(2));
-  expect(require('react-native').Alert.alert).toHaveBeenCalledWith('Couldn’t remove recipe', 'Removal denied');
+  expect(mockToastShow).toHaveBeenCalledWith('Couldn’t remove recipe. Removal denied', { tone: 'error' });
   expect(view.getByText('Recipe 1')).toBeOnTheScreen();
   expect(view.getByText('1 collection entry')).toBeOnTheScreen();
 });
@@ -299,7 +306,7 @@ it('reissues a refresh that was already in flight when removal fails', async () 
   await waitFor(() => expect(service.listCollectionRecipes).toHaveBeenCalledTimes(3));
   await act(async () => oldRefresh.resolve(page([membership(1)], 1, 1)));
   expect(view.getByText('Recipe 1')).toBeOnTheScreen();
-  expect(require('react-native').Alert.alert).toHaveBeenCalledWith('Couldn’t remove recipe', 'Removal denied');
+  expect(mockToastShow).toHaveBeenCalledWith('Couldn’t remove recipe. Removal denied', { tone: 'error' });
 });
 
 it('does not publish an old removal into a newly selected collection or account', async () => {
@@ -347,7 +354,7 @@ it('releases collection A controls on switching to B and ignores A completion', 
   expect(view.getByText('Recipe 900')).toBeOnTheScreen();
   expect(view.getByText('1 collection entry')).toBeOnTheScreen();
   expect(view.queryByLabelText('Updating collection')).toBeNull();
-  expect(require('react-native').Alert.alert).not.toHaveBeenCalled();
+  expect(mockToastShow).not.toHaveBeenCalled();
   expect(service.listCollectionRecipes.mock.calls.filter(([id]) => id === 'collection-b')).toHaveLength(1);
 });
 
@@ -373,7 +380,7 @@ it('does not let A completion release B mutation ownership', async () => {
   await act(async () => newMutation.resolve({ ok: false, error: 'B failure' }));
   expect(view.getByText('Recipe 900')).toBeOnTheScreen();
   expect(view.getByLabelText('Remove Recipe 900 from collection').props.accessibilityState.disabled).toBe(false);
-  expect(require('react-native').Alert.alert).toHaveBeenCalledWith(expect.any(String), 'B failure');
+  expect(mockToastShow).toHaveBeenCalledWith(expect.stringContaining('B failure'), { tone: 'error' });
 });
 
 it('clears pending removal when authenticated account changes', async () => {
@@ -392,7 +399,7 @@ it('clears pending removal when authenticated account changes', async () => {
   expect(view.queryByLabelText('Updating collection')).toBeNull();
   await act(async () => oldMutation.resolve({ ok: false, error: 'Previous account failure' }));
   expect(view.getByText('Recipe 900')).toBeOnTheScreen();
-  expect(require('react-native').Alert.alert).not.toHaveBeenCalled();
+  expect(mockToastShow).not.toHaveBeenCalled();
 });
 
 it('restores current collection controls after blur and refocus with an old request pending', async () => {
@@ -453,5 +460,5 @@ it('does not publish a completed old removal after the detail screen unmounts', 
   view.unmount();
   await act(async () => mutation.resolve({ ok: true }));
   expect(service.listCollectionRecipes).toHaveBeenCalledTimes(1);
-  expect(require('react-native').Alert.alert).not.toHaveBeenCalled();
+  expect(mockToastShow).not.toHaveBeenCalled();
 });

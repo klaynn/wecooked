@@ -46,10 +46,11 @@ it('confirms removal', async () => {
   expect(view.getByText('Removed from favorites')).toBeOnTheScreen();
 });
 
-it('shows the existing error alert, not a success toast, when saving fails', async () => {
+it('shows the error as a toast, not a success message or a popup, when saving fails', async () => {
   const view = setup({ result: { ok: false, error: 'Could not save.' } });
   await act(async () => { fireEvent.press(view.getByLabelText('Save to favorites')); });
-  expect(Alert.alert).toHaveBeenCalledWith('', 'Could not save.');
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(view.getByText('Could not save.')).toBeOnTheScreen();
   expect(view.queryByText('Saved to favorites')).toBeNull();
 });
 

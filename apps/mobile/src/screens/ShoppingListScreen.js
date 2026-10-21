@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { typography, spacing, radius } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
 import { useShoppingList } from '../context/ShoppingListContext';
+import { useToast } from '../context/ToastContext';
 import IngredientPickerModal from '../components/IngredientPickerModal';
 import ShoppingItemEditModal from '../components/ShoppingItemEditModal';
 import SwipeToDelete from '../components/SwipeToDelete';
@@ -117,6 +118,7 @@ function ItemRow({ item, editing, disabled, pending, onToggle, onRemove, onEdit 
 }
 
 export default function ShoppingListScreen({ navigation }) {
+  const toast = useToast();
   const { colors } = useTheme();
   const styles = makeStyles(colors);
   const insets = useSafeAreaInsets();
@@ -205,20 +207,20 @@ export default function ShoppingListScreen({ navigation }) {
   const onToggle = useCallback(async (item) => {
     const focus = focusRef.current;
     const result = await setChecked(item.id, !item.isChecked, item.type);
-    if (!result.ok && result.error && mayAlert(focus)) Alert.alert('Could not update item', result.error);
-  }, [mayAlert, setChecked]);
+    if (!result.ok && result.error && mayAlert(focus)) toast.show(`Could not update item. ${result.error}`, { tone: 'error' });
+  }, [mayAlert, setChecked, toast]);
 
   const onRemove = useCallback(async (item) => {
     const focus = focusRef.current;
     const result = await removeItem(item.id);
-    if (!result.ok && result.error && mayAlert(focus)) Alert.alert('Could not remove item', result.error);
-  }, [mayAlert, removeItem]);
+    if (!result.ok && result.error && mayAlert(focus)) toast.show(`Could not remove item. ${result.error}`, { tone: 'error' });
+  }, [mayAlert, removeItem, toast]);
 
   const onClearChecked = useCallback(async () => {
     const focus = focusRef.current;
     const result = await clearChecked();
-    if (!result.ok && result.error && mayAlert(focus)) Alert.alert('Could not clear checked items', result.error);
-  }, [clearChecked]);
+    if (!result.ok && result.error && mayAlert(focus)) toast.show(`Could not clear checked items. ${result.error}`, { tone: 'error' });
+  }, [clearChecked, toast]);
 
   const confirmClear = useCallback(() => {
     Alert.alert('Clear shopping list?', 'This removes every item from your shopping list.', [
@@ -229,7 +231,7 @@ export default function ShoppingListScreen({ navigation }) {
         onPress: async () => {
           const focus = focusRef.current;
           const result = await clear();
-          if (!result.ok && result.error && mayAlert(focus)) Alert.alert('Could not clear list', result.error);
+          if (!result.ok && result.error && mayAlert(focus)) toast.show(`Could not clear list. ${result.error}`, { tone: 'error' });
         },
       },
     ]);

@@ -6,7 +6,6 @@ import {
   ScrollView,
   Pressable,
   Share,
-  Alert,
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,6 +20,7 @@ import FavoriteHeart from '../components/FavoriteHeart';
 import CollectionPickerSheet from '../components/CollectionPickerSheet';
 import MealPlanSheet from '../components/MealPlanSheet';
 import { useShoppingList } from '../context/ShoppingListContext';
+import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
 import { getRecipe, getRecipeTimeEstimate, parseRecipeNutrition } from '../api/recipeService';
 import { getRecipeErrorMessage } from '../api/recipeErrors';
@@ -342,6 +342,7 @@ function useServingTimeEstimate(recipe, servings, enabled) {
 }
 
 function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSelection, recipeBlocked, onRecipeStale, onRecipeUnavailable, refreshError, onRetryRefresh }) {
+  const toast = useToast();
   const { colors } = useTheme();
   const styles = makeStyles(colors);
   const insets = useSafeAreaInsets();
@@ -509,7 +510,7 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
         if (err?.code === 'REVIEW_ALREADY_EXISTS') {
           const refreshed = await loadReviewState();
           if (reviewMountedRef.current && refreshed) {
-            Alert.alert('Rating refreshed', 'Your existing review was reloaded. Check it before rating again.');
+            toast.show('Your existing review was reloaded. Check it before rating again.', { tone: 'info' });
           }
           return;
         }
@@ -517,7 +518,7 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
           await Promise.all([loadReviewState(), loadCookedStatus()]);
         }
         if (reviewMountedRef.current) {
-          Alert.alert('Couldn’t save your rating', getReviewErrorMessage(err));
+          toast.show(`Couldn’t save your rating. ${getReviewErrorMessage(err)}`, { tone: 'error' });
         }
       }
     } finally {
@@ -629,7 +630,7 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
         || result.err?.code === 'RECIPE_SPICE_LEVEL_UNAVAILABLE'
         || result.err?.code === 'RECIPE_SPICE_LEVEL_NOT_OFFERED') onRecipeStale();
       if (result.err?.code === 'RECIPE_NOT_FOUND') onRecipeUnavailable();
-      Alert.alert('Couldn’t add to shopping list', result.error);
+      toast.show(`Couldn’t add to shopping list. ${result.error}`, { tone: 'error' });
     }
     // result.busy (another shopping-list mutation in flight) / result.superseded
     // (session changed): silently ignored.

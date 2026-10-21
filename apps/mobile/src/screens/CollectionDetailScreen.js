@@ -27,6 +27,7 @@ import { getRecipeErrorMessage } from '../api/recipeErrors';
 import { getSmartCollection, SMART_COLLECTION_DEFINITIONS } from '../api/recipeService';
 import { recipeTimeLabel } from '../utils/recipe';
 import { categoryLabel, regionLabel, difficultyLabel } from '../api/recipeOptions';
+import { useToast } from '../context/ToastContext';
 
 // CollectionDetail is the real stack destination Saved's "My Collections"
 // grid navigates into (teammate `c1c86ed` CollectionDetailScreen row
@@ -303,6 +304,7 @@ function FavoritesCollectionDetail({ navigation }) {
 // Collections icon).
 // ---------------------------------------------------------------------------
 function UserCollectionDetail({ navigation, collectionId }) {
+  const toast = useToast();
   const { colors } = useTheme();
   const styles = makeStyles(colors);
   const insets = useSafeAreaInsets();
@@ -525,7 +527,7 @@ function UserCollectionDetail({ navigation, collectionId }) {
       setRecipes(remaining);
       setPagination(null);
     } else if (result.error) {
-      Alert.alert('Couldn’t remove recipe', result.error);
+      toast.show(`Couldn’t remove recipe. ${result.error}`, { tone: 'error' });
     }
     removePendingRef.current = null;
     setPendingRemoval(null);
@@ -548,7 +550,7 @@ function UserCollectionDetail({ navigation, collectionId }) {
           if (result.ok) {
             navigation.goBack();
           } else if (result.error) {
-            Alert.alert('Couldn’t delete collection', result.error);
+            toast.show(`Couldn’t delete collection. ${result.error}`, { tone: 'error' });
           }
         },
       },

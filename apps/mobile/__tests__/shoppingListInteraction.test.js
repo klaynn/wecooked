@@ -1,5 +1,12 @@
 const React = require('react');
 
+const mockToastShow = jest.fn();
+jest.mock('../src/context/ToastContext', () => ({
+  useToast: () => ({ show: mockToastShow }),
+  ToastProvider: ({ children }) => children,
+}));
+beforeEach(() => { mockToastShow.mockClear(); });
+
 jest.mock('react-native', () => {
   const React = require('react');
   const host = (name) => React.forwardRef(({ children, ...props }, ref) =>
@@ -963,8 +970,8 @@ it('keeps a row visible after definitive delete failure and allows an explicit r
   const readsBeforeDelete = shoppingListService.getShoppingList.mock.calls.length;
   fireEvent.press(view.getByLabelText('Edit shopping list'));
   fireEvent.press(view.getByLabelText('Remove Rice'));
-  await waitFor(() => expect(require('react-native').Alert.alert)
-    .toHaveBeenCalledWith('Could not remove item', 'Delete rejected'));
+  await waitFor(() => expect(mockToastShow)
+    .toHaveBeenCalledWith('Could not remove item. Delete rejected', { tone: 'error' }));
   expect(view.getByText('Rice')).toBeOnTheScreen();
   expect(view.getByLabelText('Remove Rice')).toBeOnTheScreen();
   expect(shoppingListService.removeItem).toHaveBeenCalledTimes(1);
@@ -995,12 +1002,12 @@ it.each(['checked', 'remove', 'clearChecked'])('suppresses a stale %s error afte
   await waitFor(() => expect(method).toHaveBeenCalledTimes(1));
   act(() => mockBlurEffect());
   await settle(first, 'reject', new Error('Old failure'));
-  expect(require('react-native').Alert.alert).not.toHaveBeenCalled();
+  expect(mockToastShow).not.toHaveBeenCalled();
   act(() => { mockBlurEffect = focusedEffect(); });
   pressAction();
   await waitFor(() => expect(method).toHaveBeenCalledTimes(2));
-  await waitFor(() => expect(require('react-native').Alert.alert)
-    .toHaveBeenCalledWith(expect.any(String), 'Current failure'));
+  await waitFor(() => expect(mockToastShow)
+    .toHaveBeenCalledWith(expect.stringContaining('Current failure'), { tone: 'error' }));
 });
 
 it('does not alert after the screen unmounts while its provider finishes a mutation', async () => {
@@ -1014,7 +1021,7 @@ it('does not alert after the screen unmounts while its provider finishes a mutat
   await waitFor(() => expect(shoppingListService.updateItem).toHaveBeenCalledTimes(1));
   view.rerender(<ShoppingListProvider><ShoppingListObserver /></ShoppingListProvider>);
   await settle(request, 'reject', new Error('Old screen failure'));
-  expect(require('react-native').Alert.alert).not.toHaveBeenCalled();
+  expect(mockToastShow).not.toHaveBeenCalled();
   expect(observedShoppingList.items).toEqual([rice]);
 });
 

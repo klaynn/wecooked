@@ -26,6 +26,7 @@ import { getRecipeStatus } from '../api/cookHistoryService';
 
 const PAGE_LIMIT = 20;
 import { getComposerHint } from '../utils/textValidation';
+import { useToast } from '../context/ToastContext';
 
 const COMMENT_MAX_LENGTH = 1000;
 
@@ -50,6 +51,7 @@ function reviewDate(review) {
 }
 
 export default function RecipeReviewsScreen({ navigation, route }) {
+  const toast = useToast();
   const recipeId = route.params?.recipeId;
   const recipeTitle = route.params?.recipeTitle || 'Recipe';
   const { colors } = useTheme();
@@ -204,15 +206,15 @@ export default function RecipeReviewsScreen({ navigation, route }) {
       if (mutationError?.code === 'REVIEW_ALREADY_EXISTS') {
         const refreshed = await loadFirstPage();
         if (mountedRef.current && refreshed) {
-          Alert.alert('Review refreshed', 'Your existing review was reloaded. Check it before saving again.');
+          toast.show('Your existing review was reloaded. Check it before saving again.', { tone: 'info' });
         }
       } else if (mutationError?.code === 'REVIEW_COOK_REQUIRED') {
         await Promise.all([loadFirstPage(), loadCookStatus()]);
         if (mountedRef.current) {
-          Alert.alert('Complete this recipe first', getReviewErrorMessage(mutationError));
+          toast.show(`Complete this recipe first. ${getReviewErrorMessage(mutationError)}`, { tone: 'error' });
         }
       } else if (mountedRef.current) {
-        Alert.alert('Couldn’t save your review', getReviewErrorMessage(mutationError));
+        toast.show(`Couldn’t save your review. ${getReviewErrorMessage(mutationError)}`, { tone: 'error' });
       }
     } finally {
       mutationBusyRef.current = false;

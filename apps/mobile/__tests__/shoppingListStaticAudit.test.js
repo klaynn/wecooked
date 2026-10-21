@@ -100,7 +100,7 @@ describe('Shopping List destructive clear flow', () => {
     expect(clearControl).toMatch(/disabled=\{isMutating\}/);
     expect(clearControl).toMatch(/accessibilityState=\{\{ disabled: isMutating \}\}/);
     expect(clearHandler).toMatch(/!result\.ok && result\.error/);
-    expect(clearHandler).toMatch(/Alert\.alert\('Could not clear list', result\.error\)/);
+    expect(clearHandler).toMatch(/toast\.show\(`Could not clear list\. \$\{result\.error\}`, \{ tone: 'error' \}\)/);
     expect(contextCode).toMatch(/if \(mutatingRef\.current\) return \{ ok: false, busy: true \}/);
   });
 
@@ -318,7 +318,7 @@ describe('SHOP4 strict authority, concurrency, and gesture boundaries', () => {
   it('keeps Clear Checked distinct from confirmed Clear All and derives the exact count label', () => {
     expect(code).toMatch(/items\.filter\(\(item\) => item\.isChecked === true\)\.length/);
     expect(code).toMatch(/`Clear \$\{checkedCount\} checked \$\{checkedCount === 1 \? 'item' : 'items'\}`/);
-    const clearChecked = uniqueRegion(code, 'const onClearChecked = useCallback(', '}, [clearChecked]);');
+    const clearChecked = uniqueRegion(code, 'const onClearChecked = useCallback(', '}, [clearChecked, toast]);');
     expect(clearChecked).toMatch(/await clearChecked\(\)/);
     expect(clearChecked).not.toMatch(/Alert\.alert\([^)]*\[[\s\S]*style: 'destructive'/);
     expect(code).toMatch(/Alert\.alert\('Clear shopping list\?'/);

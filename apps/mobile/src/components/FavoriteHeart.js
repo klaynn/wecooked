@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, ActivityIndicator, StyleSheet, Alert } from 'react-native';
+import { Pressable, ActivityIndicator, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme/ThemeContext';
 import { useFavorites } from '../context/FavoritesContext';
@@ -50,7 +50,7 @@ export default function FavoriteHeart({
     try {
       const res = await toggleFavorite(recipe);
       if (res && res.ok === false && res.error && !res.pendingIgnored && !res.noop) {
-        Alert.alert('', res.error);
+        toast.show(res.error, { tone: 'error' });
       } else if (res && res.ok !== false && !res.pendingIgnored && !res.noop) {
         // `saved` is the state before the tap, so the new state is its opposite.
         toast.show(saved ? 'Removed from favorites' : 'Saved to favorites', { icon: saved ? 'heart-dislike' : 'heart' });

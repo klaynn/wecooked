@@ -11,18 +11,25 @@ import { useTheme } from '../theme/ThemeContext';
 
 const ToastContext = createContext({ show: () => {} });
 const VISIBLE_MS = 2200;
+// Errors and notes carry more words, so they stay longer than a quick confirmation.
+const TONES = {
+  success: { icon: 'checkmark-circle', ms: VISIBLE_MS },
+  info: { icon: 'information-circle', ms: 3800 },
+  error: { icon: 'alert-circle', ms: 4800 },
+};
 
 export function ToastProvider({ children }) {
   const [toast, setToast] = useState(null);
   const timerRef = useRef(null);
   const counterRef = useRef(0);
 
-  const show = useCallback((message, { icon = 'checkmark-circle' } = {}) => {
+  const show = useCallback((message, { icon, tone = 'success' } = {}) => {
     if (typeof message !== 'string' || !message) return;
     if (timerRef.current) clearTimeout(timerRef.current);
     counterRef.current += 1;
-    setToast({ id: counterRef.current, message, icon });
-    timerRef.current = setTimeout(() => setToast(null), VISIBLE_MS);
+    const style = TONES[tone] || TONES.success;
+    setToast({ id: counterRef.current, message, icon: icon || style.icon });
+    timerRef.current = setTimeout(() => setToast(null), style.ms);
   }, []);
 
   useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
