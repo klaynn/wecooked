@@ -3,6 +3,8 @@ const { verifyAccessToken } = require('../shared/security/access-token');
 const sessionService = require('../modules/sessions/session.service');
 const userService = require('../modules/users/user.service');
 const { AppError } = require('../shared/errors/app-error');
+const auditService = require('../modules/audit/audit.service');
+const { evaluateStaffSession, shouldTouch } = require('../modules/sessions/staff-session-policy');
 
 const BEARER_PREFIX = 'Bearer ';
 
@@ -90,6 +92,23 @@ async function authenticate(req, res, next) {
         !== effectiveGeneration(user.sessionGeneration)
     ) {
       throw sessionInvalid();
+    }
+
+    // Moderator/admin sessions time out when idle and have a hard daily cap.
+    const staffState = evaluateStaffSession({ role: user.role, session });
+    if (staffState !== 'ok') {
+      await sessionService.revokeSession(session._id);
+      try {
+        await auditService.insertV2({
+          eventType: 'session.revoked', actorKind: 'verified_user', actorUserId: user._id,
+          actorRole: user.role, actorSessionId: session._id, targetType: 'session',
+          targetId: session._id, outcome: 'success', reasonCode: null, metadata: {},
+        });
+      } catch { /* audit drops are reported by insertV2 itself */ }
+      throw sessionInvalid();
+    }
+    if (shouldTouch(session) && ['moderator', 'admin'].includes(user.role)) {
+      await sessionService.touchSession(session._id);
     }
 
     req.auth = {

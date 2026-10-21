@@ -77,6 +77,14 @@ function getActiveSessionsByIdsForUser(sessionIds, userId, securityGeneration) {
   );
 }
 
+async function touchSession(sessionId) {
+  try {
+    await sessionRepository.touchLastUsed(sessionId, new Date());
+  } catch {
+    // Activity stamping must never fail the request it rides on.
+  }
+}
+
 async function revokeSession(sessionId) {
   return sessionRepository.revokeById(sessionId, new Date());
 }
@@ -90,6 +98,7 @@ function revokeAllSessionsBeforeGeneration(userId, securityGeneration) {
 }
 
 module.exports = {
+  touchSession,
   createSession,
   findActiveSessionByRefreshToken,
   rotateSession,

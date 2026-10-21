@@ -51,6 +51,14 @@ function rotateByHash({ currentHash, newHash, now }) {
   );
 }
 
+// Best-effort activity stamp; only moves lastUsedAt forward.
+function touchLastUsed(id, now) {
+  return Session.updateOne(
+    { _id: id, revokedAt: null, $or: [{ lastUsedAt: null }, { lastUsedAt: { $lt: now } }] },
+    { $set: { lastUsedAt: now } }
+  );
+}
+
 function revokeById(id, now) {
   return Session.findOneAndUpdate(
     { _id: id, revokedAt: null },
@@ -126,6 +134,7 @@ module.exports = {
   findActiveByIdsForUser,
   findActiveByHash,
   rotateByHash,
+  touchLastUsed,
   revokeById,
   revokeAllForUserBeforeGeneration,
 };

@@ -112,6 +112,9 @@ const envSchema = z
       .min(32, 'JWT_ACCESS_SECRET must be at least 32 characters long'),
     JWT_ACCESS_TTL: z.string().min(1).default('15m'),
     REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+    // Moderator and admin sessions end after this much inactivity, and after the absolute cap however active.
+    STAFF_SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).max(240).default(30),
+    STAFF_SESSION_MAX_HOURS: z.coerce.number().int().min(1).max(72).default(12),
     BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
     BREVO_API_KEY: z.string().trim().min(1, 'BREVO_API_KEY is required'),
     EMAIL_FROM_ADDRESS: z
@@ -265,6 +268,8 @@ function parseEnv(source) {
     jwtAccessSecret: parsed.JWT_ACCESS_SECRET,
     jwtAccessTtl: parsed.JWT_ACCESS_TTL,
     refreshTokenTtlDays: parsed.REFRESH_TOKEN_TTL_DAYS,
+    staffSessionIdleMinutes: parsed.STAFF_SESSION_IDLE_MINUTES,
+    staffSessionMaxHours: parsed.STAFF_SESSION_MAX_HOURS,
     bcryptRounds: parsed.BCRYPT_ROUNDS,
     brevoApiKey: parsed.BREVO_API_KEY,
     emailFromAddress: parsed.EMAIL_FROM_ADDRESS,

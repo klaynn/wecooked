@@ -1,5 +1,6 @@
 const userService = require('../users/user.service');
 const sessionService = require('../sessions/session.service');
+const { evaluateStaffSession } = require('../sessions/staff-session-policy');
 const { signAccessToken } = require('../../shared/security/access-token');
 const {
   generatePasswordResetToken,
@@ -711,6 +712,11 @@ async function refresh(rawRefreshToken) {
     || user.emailVerified !== true
     || userService.effectiveSessionGeneration(user) !== sessionGeneration
   ) {
+    throw refreshTokenInvalid();
+  }
+
+  if (evaluateStaffSession({ role: user.role, session }) !== 'ok') {
+    await sessionService.revokeSession(session._id);
     throw refreshTokenInvalid();
   }
 
