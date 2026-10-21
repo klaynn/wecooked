@@ -274,26 +274,14 @@ test('POST /api/v1/cook-history cooking the same recipe again later is a new eve
   assert.equal(createCount, 2);
 });
 
-test('DELETE /api/v1/cook-history/:entryId removes only their own entry', async (t) => {
+// Cook history is a permanent record: the Cooked mark, review eligibility and the Cook Finish
+// analytics all read it, so there is deliberately no way to delete an entry.
+test('there is no route that deletes a cook-history entry', async (t) => {
   const auth = authHeader(t, { id: USER_ID, sessionId: USER_SESSION_ID });
-  const calls = [];
-  t.mock.method(cookHistoryRepository, 'deleteOwned', async (userId, entryId) => { calls.push([String(userId), String(entryId)]); return { _id: entryId }; });
-  const response = await request(app).delete('/api/v1/cook-history/' + ENTRY_ID).set('Authorization', auth);
-  assert.equal(response.status, 200);
-  assert.deepEqual(response.body.data, { deleted: true });
-  assert.deepEqual(calls, [[USER_ID, ENTRY_ID]]);
-});
-
-test('DELETE /api/v1/cook-history/:entryId reads a missing or foreign entry as 404, and needs sign-in', async (t) => {
-  const auth = authHeader(t, { id: USER_ID, sessionId: USER_SESSION_ID });
-  t.mock.method(cookHistoryRepository, 'deleteOwned', async () => null);
-  const missing = await request(app).delete('/api/v1/cook-history/' + ENTRY_ID).set('Authorization', auth);
-  assert.equal(missing.status, 404);
-  assert.equal(missing.body.error.code, 'COOK_HISTORY_NOT_FOUND');
-  const anonymous = await request(app).delete('/api/v1/cook-history/' + ENTRY_ID);
-  assert.equal(anonymous.status, 401);
-  const badId = await request(app).delete('/api/v1/cook-history/not-an-id').set('Authorization', auth);
-  assert.equal(badId.status, 400);
+  for (const method of ['delete', 'put', 'patch']) {
+    const response = await request(app)[method]('/api/v1/cook-history/' + ENTRY_ID).set('Authorization', auth);
+    assert.equal(response.status, 404, method);
+  }
 });
 
 test('POST /api/v1/cook-history surfaces an unexpected database failure as a generic 500, never leaking internals', async (t) => {

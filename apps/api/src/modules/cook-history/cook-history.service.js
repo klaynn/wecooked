@@ -50,15 +50,6 @@ async function recordCompletion(userId, { recipeId, servings }) {
   return { entry, recipe };
 }
 
-// Lets a person remove a mistaken entry. Scoped to the caller: someone else's
-// id reads as not found, exactly like a nonexistent one.
-async function deleteEntry(userId, entryId) {
-  const removed = await cookHistoryRepository.deleteOwned(userId, entryId);
-  if (!removed) {
-    throw new AppError('Cook history entry not found.', { statusCode: 404, code: 'COOK_HISTORY_NOT_FOUND' });
-  }
-}
-
 // Paginated history for the authenticated user only — the filter is always
 // { userId }, never derived from a client-supplied id. Mirrors Favorites:
 // an entry whose Recipe has since become archived/unusable is omitted from
@@ -115,7 +106,6 @@ async function getRecipeStatus(userId, recipeId) {
 
 module.exports = {
   DUPLICATE_WINDOW_MS,
-  deleteEntry,
   recordCompletion,
   listHistory,
   getStats,

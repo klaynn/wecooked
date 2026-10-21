@@ -53,13 +53,7 @@ const cookHistoryRecipeStatusSchema = z.object({
   query: z.object({}).strict(),
 });
 
-const deleteCookHistorySchema = z.object({
-  params: z.object({ entryId: objectIdSchema }).strict(),
-  query: z.object({}).strict(),
-});
-
 module.exports = {
-  deleteCookHistorySchema,
   createCookHistorySchema,
   listCookHistorySchema,
   cookHistoryStatsSchema,

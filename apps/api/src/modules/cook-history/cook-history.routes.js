@@ -7,7 +7,6 @@ const {
   listCookHistorySchema,
   cookHistoryStatsSchema,
   cookHistoryRecipeStatusSchema,
-  deleteCookHistorySchema,
 } = require('./cook-history.validation');
 
 const router = Router();
@@ -21,7 +20,5 @@ router.get(
 );
 router.get('/', authenticate, validate(listCookHistorySchema), cookHistoryController.listHistory);
 router.post('/', authenticate, validate(createCookHistorySchema), cookHistoryController.recordCompletion);
-
-router.delete('/:entryId', authenticate, validate(deleteCookHistorySchema), cookHistoryController.deleteEntry);
 
 module.exports = router;

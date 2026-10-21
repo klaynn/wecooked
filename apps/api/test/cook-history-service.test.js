@@ -158,12 +158,6 @@ test('recordCompletion records a new event once the duplicate window has passed 
   assert.ok(windowMs >= cookHistoryService.DUPLICATE_WINDOW_MS - 1000 && windowMs <= cookHistoryService.DUPLICATE_WINDOW_MS + 5000);
 });
 
-test('deleteEntry removes their own entry and reads anything else as not found', async (t) => {
-  t.mock.method(cookHistoryRepository, 'deleteOwned', async (userId) => (String(userId) === USER_ID ? { _id: ENTRY_ID } : null));
-  await cookHistoryService.deleteEntry(USER_ID, ENTRY_ID);
-  await assert.rejects(() => cookHistoryService.deleteEntry(OTHER_USER_ID, ENTRY_ID), (err) => err.statusCode === 404 && err.code === 'COOK_HISTORY_NOT_FOUND');
-});
-
 test('recordCompletion lets a genuine repository failure propagate as-is, never as RECIPE_NOT_FOUND', async (t) => {
   t.mock.method(recipeService, 'findUsableRecipeById', async () => usableRecipe());
   t.mock.method(cookHistoryRepository, 'create', async () => {
