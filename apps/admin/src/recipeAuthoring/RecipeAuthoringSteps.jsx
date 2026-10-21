@@ -30,6 +30,9 @@ function fieldErrorId(field) {
 }
 
 const FLAME_LEVELS = ['mild', 'medium', 'hot', 'extra_hot'];
+// Name hints only: a guide for new moderators, never a rule. The server does not validate heat.
+const HEAT_NAME = /chil(?:i|li|e)|siling|cayenne|jalape|habanero|serrano|sriracha|hot sauce|pepper flake|red pepper|gochujang|sambal|tabasco|harissa/i;
+const looksSpicy = (ingredient) => HEAT_NAME.test(ingredient?.name || '');
 const spiceLabel = (level) => !level ? 'Not set' : level === 'extra_hot' ? 'Extreme' : `${level[0].toUpperCase()}${level.slice(1)}`;
 
 function previewAmount(row) {
@@ -43,7 +46,7 @@ export function SpicePreview({
   onAuthorityLost, runOperation = (work) => work(), afterPublication,
   onHeatUsagesSaved, change = () => {}, formDirty = hasUnsavedChanges(state),
   onReviewSuggestions = () => {}, generateRequested = false,
-  onGenerationStarted = () => {}, children,
+  onGenerationStarted = () => {}, onSaveRecipe = null, children,
 }) {
   const blocked = expectedRecipeId !== state.recipeId
     ? 'Wait for the current saved recipe to load.'
@@ -56,6 +59,7 @@ export function SpicePreview({
   if (context.current.key !== contextKey) context.current = { key: contextKey };
   const contextOwner = context.current;
   const [selection, setSelection] = useState(null);
+  const [spiceAnswer, setSpiceAnswer] = useState(null);
   const savedMarks = (state.spiceAutomation?.heatUsages || [])
     .filter((entry) => state.saved?.ingredients?.[entry.usageIndex]?.ingredient?.id?.toLowerCase()
       === entry.ingredientId?.toLowerCase())
@@ -71,6 +75,16 @@ export function SpicePreview({
   const base = state.saved?.cooking?.defaultSpiceLevel ?? current.anchor;
   const authoredLevels = new Set((state.saved?.cooking?.spiceAlternatives || []).map((entry) => entry.spiceLevel));
   const targets = FLAME_LEVELS.filter((level) => level !== base && !authoredLevels.has(level));
+  const savedCooking = state.saved?.cooking;
+  const hasSavedSpice = Boolean(savedCooking?.spiceAlternatives?.length) || savedMarks.length > 0
+    || Boolean(savedCooking?.defaultSpiceLevel && savedCooking.defaultSpiceLevel !== 'none');
+  const formBaseline = state.form?.cooking?.defaultSpiceLevel;
+  const spiceOn = hasSavedSpice || (spiceAnswer ?? (current.marks.length > 0 || Boolean(formBaseline && formBaseline !== 'none')));
+  // The baseline the moderator picked is only a local edit until the recipe is saved. Everything
+  // after it (ticking ingredients, generating) works from the SAVED recipe, so say so plainly.
+  const savedBaseline = state.saved?.cooking?.defaultSpiceLevel;
+  const baselineSaved = FLAME_LEVELS.includes(savedBaseline);
+  const unsavedBaseline = FLAME_LEVELS.includes(formBaseline) && formBaseline !== (baselineSaved ? savedBaseline : '');
   const key = JSON.stringify([contextKey, current.marks, base, targets]);
   const identity = useRef({ key });
   const flight = useRef(null);
@@ -322,10 +336,19 @@ export function SpicePreview({
   const loadDrafts = () => privateAction('loading',
     () => listRecipeSpiceDrafts(state.recipeId), (list) => patchPrivate({ list }));
   const renderHeatUsageControl = (row, index) => {
+    if (!spiceOn) return null;
     const ingredientId = row.ingredient?.id || '';
-    if (!/^[a-f\d]{24}$/i.test(ingredientId)) return null;
+    if (!/^[a-f\d]{24}$/i.test(ingredientId)) {
+      return row.ingredient?.name && !row.ingredient.unavailable
+        ? <p className="wc-heat-usage-hint">Pick this ingredient from the catalog to mark it.</p> : null;
+    }
     const checked = heatRowsMatch && current.marks.includes(index);
     const persisted = savedMarks.includes(index) && checked;
+    // Always say WHY the box is disabled, never leave it silently greyed out.
+    const waiting = !state.recipeId ? 'Save the recipe first'
+      : unsavedBaseline ? 'Save the baseline first'
+        : !heatRowsMatch ? 'Save your changes first'
+          : blocked ? (busy || state.status !== 'idle' ? 'Working…' : 'Save your changes first') : '';
     return <label className="wc-heat-usage-control">
       <input type="checkbox"
         aria-label={'Adjust with Spice Level — ' + (row.ingredient?.name || 'usage ' + (index + 1)) + ', usage ' + (index + 1)}
@@ -337,8 +360,10 @@ export function SpicePreview({
             ? [...previous.marks.filter((value) => value !== index), index].sort((a, b) => a - b)
             : previous.marks.filter((value) => value !== index),
         }))} />
-      <span><Flame size={13} aria-hidden="true" /> Changes with spice</span>
+      <span><Flame size={13} aria-hidden="true" /> Spicier or milder with this ingredient</span>
+      {looksSpicy(row.ingredient) && <small className="wc-heat-tag">Usually adds heat</small>}
       {checked && !persisted && <small>Unsaved</small>}
+      {!checked && waiting && <small className="wc-heat-wait">{waiting}</small>}
     </label>;
   };
   const ingredientSlot = typeof children === 'function'
@@ -349,71 +374,128 @@ export function SpicePreview({
   const baseFormValue = state.form?.cooking?.defaultSpiceLevel || '';
   const baselineLocked = Boolean(state.saved?.cooking?.spiceAlternatives?.length
     || state.saved?.cooking?.stepTimers?.length);
-  const setup = <section className={'wc-spice-preview wc-spice-setup' + (current.marks.length ? '' : ' is-empty')}
+  const lockedReason = !baselineLocked ? '' : state.saved?.cooking?.defaultSpiceLevel == null
+    ? 'This recipe has step timers without a spice level, so spice versions can\u2019t be added here.'
+    : state.saved?.cooking?.spiceAlternatives?.length
+      ? 'This recipe already has spice versions, so its baseline is fixed.'
+      : 'This recipe already has step timers, so its baseline is fixed.';
+  const suggested = (state.form?.ingredients || []).map((row, index) => ({ row, index }))
+    .filter(({ row, index }) => /^[a-f\d]{24}$/i.test(row.ingredient?.id || '') && looksSpicy(row.ingredient)
+      && heatRowsMatch && !current.marks.includes(index)).map(({ index }) => index);
+  const chooseNoSpice = () => {
+    setSpiceAnswer('no');
+    if (current.marks.length) updateSelection((previous) => ({ ...previous, marks: [], anchor: '' }));
+    if (formBaseline && !state.saved?.cooking?.defaultSpiceLevel) change('cooking', state.saved?.cooking ?? null);
+  };
+  const pickBaseline = (value) => {
+    updateSelection((previous) => ({ ...previous, anchor: value }));
+    change('cooking', {
+      schemaVersion: 1, defaultSpiceLevel: value,
+      spiceAlternatives: state.form?.cooking?.spiceAlternatives || [],
+      stepTimers: state.form?.cooking?.stepTimers || [],
+    });
+  };
+  // Where the moderator is in the four-part flow, from what is saved, so the strip never lies.
+  const progressSteps = ['Baseline', 'Hot ingredients', 'Check amounts', 'Publish'];
+  const draftStatus = ui.draft?.status;
+  const progressIndex = !baselineSaved ? 0
+    : (savedMarks.length === 0 || heatSelectionsChanged) ? 1
+      : draftStatus === 'published' ? 4
+        : draftStatus === 'approved' ? 3 : 2;
+  const setup = <section className={'wc-spice-preview wc-spice-setup' + (spiceOn ? '' : ' is-empty')}
     aria-labelledby="wc-spice-setup-title">
     <div className="wc-spice-setup-header">
       <div>
-        <span className="wc-spice-eyebrow">Spicy versions · optional</span>
-        <h3 id="wc-spice-setup-title">Make it mild, medium or hot</h3>
+        <span className="wc-spice-eyebrow">Spice levels · optional</span>
+        <h3 id="wc-spice-setup-title">Does this recipe have different spice levels?</h3>
       </div>
-      <span className="wc-spice-selection-count" role="status">
+      {spiceOn && <span className="wc-spice-selection-count" role="status">
         {heatRowsMatch ? current.marks.length : 0} selected
-      </span>
+      </span>}
     </div>
-    <p className="wc-spice-intro">Skip this if the dish has only one heat level. Otherwise, tick “Changes with spice” on the ingredients that get hotter or milder (chilies, chili flakes, hot sauce).</p>
-    {current.marks.length === 0 && <p className="wc-spice-empty-message">
-      Mark an ingredient in the list to suggest quantities for other Spice Levels.
-    </p>}
-    {!state.recipeId && <p className="wc-spice-inline-status">
-      Save the recipe first so each selection belongs to a saved ingredient use.
-    </p>}
-    {current.marks.length > 0 && <>
-      <label className="wc-spice-baseline">How spicy is the recipe as written?
-        <select aria-label="Recipe baseline spice level" value={baseFormValue}
-          disabled={Boolean(busy || baselineLocked)}
-          onChange={(event) => {
-            const value = event.target.value;
-            updateSelection((previous) => ({ ...previous, anchor: value }));
-            if (value) change('cooking', {
-              schemaVersion: 1, defaultSpiceLevel: value,
-              spiceAlternatives: state.form?.cooking?.spiceAlternatives || [],
-              stepTimers: state.form?.cooking?.stepTimers || [],
-            });
-          }}>
-          <option value="">Choose base level</option>
-          {state.saved?.cooking?.defaultSpiceLevel === 'none'
-            && <option value="none" disabled>None (legacy recipe)</option>}
-          {FLAME_LEVELS.map((level) => <option key={level} value={level}>{spiceLabel(level)}</option>)}
-        </select>
-      </label>
-      {!baseFormValue && <p className="wc-author-hint">Choose a baseline, then save the Recipe before generating suggestions.</p>}
-      {baselineLocked && <p className="wc-author-hint">
-        This saved recipe has authored alternatives or timers. Its baseline is protected in this workflow.
-      </p>}
-      {targets.length === 0 && FLAME_LEVELS.includes(base) && <p className="wc-author-hint">
-        Every other Spice Level already has an authored alternative. Those levels are protected.
-      </p>}
-      {heatSelectionsChanged && <div className="wc-heat-save">
-        <p role="status">Heat selections have unsaved changes.</p>
-        <button type="button" className="wc-btn-secondary"
-          disabled={Boolean(blocked || privateBusy || heatSaving || !heatRowsMatch)}
-          onClick={saveHeatSelections}>{heatSaving ? 'Saving…' : 'Save heat selections'}</button>
-      </div>}
-      {blocked && <p className="wc-spice-inline-status" role="status">{blocked}</p>}
-      {stale && <p className="wc-spice-inline-status is-error" role="alert">
-        The saved recipe changed. Reload it before generating suggestions.
-      </p>}
-      {!heatRowsMatch && <p className="wc-spice-inline-status is-warning" role="status">
-        Ingredient rows changed. Save the recipe, then select the current uses again.
-      </p>}
-      {heatSaveError && <p role="alert" className="wc-author-field-error">{heatSaveError}</p>}
-      <button type="button" className="wc-btn-primary wc-spice-generate"
-        disabled={!canPreview || privateBusy}
-        onClick={onReviewSuggestions}>Generate Spice Suggestions</button>
-      <ol className="wc-spice-next-steps">
-        <li>Review suggested quantities</li><li>Save privately</li>
-        <li>Approve reviewed levels</li><li>Confirm publication</li>
-      </ol>
+    <p className="wc-spice-explainer">
+      Cooks can choose how spicy the dish is. You tell us which ingredients add heat, we suggest amounts for the other
+      levels, and you check them before anything goes live.
+      <small> Example: a Medium recipe uses 2 chilies, so Mild might use 1 and Hot might use 4. Only the ingredients you tick change.</small>
+    </p>
+    {spiceOn && <ol className="wc-spice-progress" aria-label="Spice level progress">
+      {progressSteps.map((name, index) => <li key={name}
+        className={index < progressIndex ? 'is-done' : index === progressIndex ? 'is-current' : ''}
+        aria-current={index === progressIndex ? 'step' : undefined}>
+        <b aria-hidden="true">{index < progressIndex ? '✓' : index + 1}</b> {name}
+      </li>)}
+    </ol>}
+    <div className="wc-spice-choice" role="group" aria-label="Does this recipe have different spice levels?">
+      <button type="button" className="wc-spice-choice-btn" aria-pressed={!spiceOn}
+        disabled={hasSavedSpice || Boolean(busy)} onClick={chooseNoSpice}>No, one heat level</button>
+      <button type="button" className="wc-spice-choice-btn" aria-pressed={spiceOn}
+        disabled={Boolean(busy)} onClick={() => setSpiceAnswer('yes')}>Yes, mild to extreme</button>
+    </div>
+    {hasSavedSpice && <p className="wc-author-hint">This recipe already has spice versions, so this stays on.</p>}
+    {!spiceOn && <p className="wc-spice-intro">Choose No if the dish has only one heat level. Nothing else is needed.</p>}
+    {spiceOn && <>
+      <div className="wc-spice-step">
+        <h4><b aria-hidden="true">1</b> How spicy is the recipe as written?</h4>
+        <div className="wc-spice-baseline" role="group" aria-label="Recipe baseline spice level">
+          {FLAME_LEVELS.map((level) => <button key={level} type="button" className="wc-spice-level-btn"
+            aria-pressed={baseFormValue === level} disabled={Boolean(busy || baselineLocked)}
+            onClick={() => pickBaseline(level)}>{spiceLabel(level)}</button>)}
+        </div>
+        {state.saved?.cooking?.defaultSpiceLevel === 'none'
+          && <p className="wc-author-hint">This recipe is saved with no spice level (legacy). Choose its real level.</p>}
+        {lockedReason && <p className="wc-author-hint">{lockedReason}</p>}
+        {!baseFormValue && !lockedReason && <p className="wc-author-hint">Pick the heat of the recipe exactly as you wrote it.</p>}
+        {unsavedBaseline && !lockedReason && <div className="wc-spice-save-baseline" role="status">
+          <p>{spiceLabel(formBaseline)} is chosen but not saved yet. Save it to unlock the next steps.</p>
+          {onSaveRecipe && <button type="button" className="wc-btn-secondary" disabled={Boolean(busy)}
+            onClick={onSaveRecipe}>Save baseline</button>}
+        </div>}
+        {!unsavedBaseline && baselineSaved && <p className="wc-spice-done">✓ Saved: {spiceLabel(savedBaseline)}</p>}
+      </div>
+      <div className="wc-spice-step">
+        <h4><b aria-hidden="true">2</b> Tick the ingredients that get hotter or milder</h4>
+        <p className="wc-spice-intro">Find the ingredients that add heat, such as chilies, chili flakes or hot sauce. In the ingredient list below, switch on “Spicier or milder with this ingredient” for each one. Leave everything else off.</p>
+        {!state.recipeId && <p className="wc-spice-inline-status">
+          Save the recipe first so each selection belongs to a saved ingredient.
+        </p>}
+        {unsavedBaseline && state.recipeId && <p className="wc-spice-inline-status" role="status">
+          These tick boxes unlock once the baseline in step 1 is saved.
+        </p>}
+        {current.marks.length === 0 && state.recipeId && !unsavedBaseline && <p className="wc-spice-empty-message">
+          None ticked yet. Tick at least one ingredient to continue.
+        </p>}
+        {suggested.length > 0 && !blocked && <button type="button" className="wc-btn-secondary wc-spice-suggest"
+          disabled={Boolean(privateBusy)}
+          onClick={() => updateSelection((previous) => ({
+            ...previous, marks: [...new Set([...previous.marks, ...suggested])].sort((x, y) => x - y),
+          }))}>Tick {suggested.length === 1 ? 'the ingredient' : suggested.length + ' ingredients'} that usually add heat</button>}
+      </div>
+      <div className="wc-spice-step">
+        <h4><b aria-hidden="true">3</b> Generate suggestions</h4>
+        <p className="wc-spice-intro">We suggest amounts for the other levels from the ingredients you ticked. You check every amount on the next screen, and nothing goes live until you publish.</p>
+        {unsavedBaseline && <p className="wc-spice-inline-status" role="status">Save the baseline in step 1 first.</p>}
+        {heatSelectionsChanged && <div className="wc-heat-save">
+          <p role="status">Your heat choices are not saved yet.</p>
+          <button type="button" className="wc-btn-secondary"
+            disabled={Boolean(blocked || privateBusy || heatSaving || !heatRowsMatch)}
+            onClick={saveHeatSelections}>{heatSaving ? 'Saving…' : 'Save heat selections'}</button>
+        </div>}
+        {targets.length === 0 && FLAME_LEVELS.includes(base) && <p className="wc-author-hint">
+          Every other level is already set by you, so there is nothing to generate. Those levels won’t change.
+        </p>}
+        {blocked && !unsavedBaseline && <p className="wc-spice-inline-status" role="status">{blocked}</p>}
+        {stale && <p className="wc-spice-inline-status is-error" role="alert">
+          The saved recipe changed. Reload it before generating suggestions.
+        </p>}
+        {!heatRowsMatch && <p className="wc-spice-inline-status is-warning" role="status">
+          Ingredient rows changed. Save the recipe, then select the current uses again.
+        </p>}
+        {heatSaveError && <p role="alert" className="wc-author-field-error">{heatSaveError}</p>}
+        <button type="button" className="wc-btn-primary wc-spice-generate"
+          disabled={!canPreview || privateBusy}
+          onClick={onReviewSuggestions}>Generate Spice Suggestions</button>
+        <p className="wc-author-hint">Next you review the suggested amounts, save privately, approve, then confirm publication.</p>
+      </div>
     </>}
   </section>;
   const candidateRows = (candidate) => spicePreviewDisplayRows(state.saved, candidate);
@@ -425,7 +507,7 @@ export function SpicePreview({
       suggested: 'Suggested — review before saving',
       requires_moderator_review: 'Needs quantity review',
       unsupported: 'Unavailable for automatic suggestions',
-      already_authored: 'Existing authored level — protected',
+      already_authored: 'Already set by you — won’t change',
     }[candidate.status] || 'Needs review';
     return <article className="wc-spice-level-card" key={candidate.spiceLevel}>
       <header>
@@ -442,7 +524,7 @@ export function SpicePreview({
         return <div className="wc-spice-proposal-row" key={row.usageIndex}>
           <strong>{row.name} <small>Use {row.usageIndex + 1}</small></strong>
           <div className="wc-spice-amounts">
-            <span>Base: {row.original ? previewAmount(row.original) : 'Existing authored level'}</span>
+            <span>Base: {row.original ? previewAmount(row.original) : 'Already set by you'}</span>
             <span>Suggested: {row.kind === 'removed' ? 'Removed' : previewAmount(row.proposed)}</span>
           </div>
           {row.adjustable && <label className="wc-spice-quantity-control">Reviewed quantity
@@ -491,7 +573,7 @@ export function SpicePreview({
         {FLAME_LEVELS.map((level) => {
           const candidate = previewCandidates.find((entry) => entry.spiceLevel === level);
           const label = level === base ? 'Saved recipe' : authoredLevels.has(level)
-            ? 'Existing alternative — protected' : candidate
+            ? 'Already set by you — won’t change' : candidate
               ? candidate.status === 'unsupported' ? 'Unavailable — see reason below' : 'Suggested — needs review'
               : 'Awaiting suggestions';
           return <div key={level}><strong>{spiceLabel(level)}</strong><span>{label}</span></div>;
@@ -522,6 +604,18 @@ export function SpicePreview({
     <section className="wc-spice-proposal-column" aria-label="Private spice review">
       <h3>Save and publish Spice Levels</h3>
       <p>Recipe edits use Save Recipe. Suggestions stay private until you approve and explicitly publish them.</p>
+      <ol className="wc-spice-progress" aria-label="What happens next">
+        {['Save privately', 'Check each level', 'Publish'].map((name, index) => {
+          const at = !draft ? 0 : draft.status === 'published' ? 3 : draft.status === 'approved' ? 2 : 1;
+          return <li key={name} className={index < at ? 'is-done' : index === at ? 'is-current' : ''}
+            aria-current={index === at ? 'step' : undefined}>
+            <b aria-hidden="true">{index < at ? '✓' : index + 1}</b> {name}
+          </li>;
+        })}
+      </ol>
+      <p className="wc-spice-explainer"><small>
+        Saving keeps your amounts private. Checking confirms you read every level and its warnings. Only Publish makes the levels visible to cooks.
+      </small></p>
       {!draft && <div className="wc-spice-stage">
         <strong>1. Save a private draft</strong>
         <p>Save all suggested levels together after checking quantities and warnings.</p>
@@ -610,7 +704,7 @@ export function SpicePreview({
   </div>;
   const showReview = view === 'review' && (current.marks.length > 0 || Boolean(ui.draft) || Boolean(visible));
   return <div className={'wc-author-spice-layout ' + (view === 'review' ? 'is-review' : 'is-ingredients')
-    + (view === 'ingredients' && current.marks.length === 0 ? ' is-empty' : '')}>
+    + (view === 'ingredients' && !spiceOn ? ' is-empty' : '')}>
     {view === 'ingredients' && ingredientSlot}
     {view === 'ingredients' ? setup : showReview ? review : null}
     {view === 'review' && !showReview && <div className="wc-spice-draft-access">{draftHistory}</div>}
@@ -680,7 +774,7 @@ setSelected(event.target.value);
 </label>    {mode === 'spice' && <>      <label>Recipe baseline spice level<select value={cooking.defaultSpiceLevel} disabled={busy} {...fieldErrorProps(errors, 'cooking.defaultSpiceLevel')} onChange={(event) => setCooking({ defaultSpiceLevel: event.target.value })}>        {SPICE_LEVELS.map((level) => <option key={level} value={level}>{level.replace('_', ' ')}
 </option>)}      </select>
 </label>
-<FieldError field="cooking.defaultSpiceLevel" message={errors['cooking.defaultSpiceLevel']} />      <p className="wc-author-hint">Existing authored alternatives are complete replacement lists and remain protected. Use Spice Level Suggestions for reviewed quantity proposals.</p>      {(cooking.spiceAlternatives || []).map((alternative, altIndex) => {        const prefix = `cooking.spiceAlternatives.${altIndex}`;
+<FieldError field="cooking.defaultSpiceLevel" message={errors['cooking.defaultSpiceLevel']} />      <p className="wc-author-hint">This is the same setting as “How spicy is the recipe as written?” in the Spice levels box on the Ingredients step.</p>      <p className="wc-author-hint">Spice levels you already set up are complete ingredient lists and won’t be changed automatically. To add more, use the Spice levels box on the Ingredients step.</p>      {(cooking.spiceAlternatives || []).map((alternative, altIndex) => {        const prefix = `cooking.spiceAlternatives.${altIndex}`;
         const updateAlternative = (patch) => setCooking({ spiceAlternatives: cooking.spiceAlternatives.map((value, index) => index === altIndex ? { ...value, ...patch } : value) });
         const updateRow = (rowIndex, patch) => updateAlternative({ ingredients: alternative.ingredients.map((row, index) => index === rowIndex ? { ...row, ...patch } : row) });
         return <section className="wc-cooking-alternative" key={altIndex} aria-label={`Alternative spice level ${altIndex + 1}`} aria-describedby={errors[`${prefix}.ingredients`] ? fieldErrorId(`${prefix}.ingredients`) : undefined}>          <div className="wc-author-section-intro">
@@ -964,6 +1058,7 @@ if (currentStep === 'basics') return <div className="wc-author-fields">    {!sta
       afterPublication={authoring.acceptSpicePublication}
       onHeatUsagesSaved={authoring.acceptSpiceAutomation}
       change={change} formDirty={authoring.dirty}
+      onSaveRecipe={() => authoring.saveCurrent()}
       onReviewSuggestions={() => dispatch({ type: 'REQUEST_SPICE_GENERATION' })}>
       {({ renderHeatUsageControl, selectedHeatUsageCount }) => <section
         className="wc-author-ingredient-panel" role="group" aria-label="Recipe ingredients"

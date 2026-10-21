@@ -234,7 +234,7 @@ test('protected authored alternatives are excluded; unsupported quantities block
   const protectedStore = environment(t, raw); const protectedPanel = harness({ state: authorState(raw) });
   await preview(protectedPanel);
   assert.deepEqual(protectedStore.calls[0].body.targetLevels, ['mild', 'extra_hot']);
-  assert.match(text(protectedPanel.render()), /Existing alternative — protected/);
+  assert.match(text(protectedPanel.render()), /Already set by you — won’t change/);
   assert.equal(protectedPanel.props.state.form.cooking.spiceAlternatives.length, 1);
   protectedPanel.unmount();
   const unsupportedRecipe = rawRecipe(); unsupportedRecipe.ingredients[0].unit = 'toTaste';
