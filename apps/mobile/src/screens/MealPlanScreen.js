@@ -833,7 +833,7 @@ function makeStyles(colors) {
     root: { flex: 1, backgroundColor: colors.cream },
     header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: spacing.xl, paddingBottom: spacing.md },
     backBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.creamDeep, alignItems: 'center', justifyContent: 'center' },
-    title: { fontFamily: typography.display.fontFamily, fontSize: 20, color: colors.ink },
+    title: { fontFamily: typography.display.fontFamily, fontSize: typography.sizes.xl, color: colors.ink },
     subtitle: { fontFamily: typography.body.fontFamily, fontSize: 12, color: colors.inkFaint, marginTop: 1 },
     clear: { fontFamily: typography.body.semibold, fontSize: 13, color: colors.error },
     weekNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.md, marginBottom: spacing.md },

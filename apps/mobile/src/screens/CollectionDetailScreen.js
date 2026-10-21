@@ -67,7 +67,7 @@ function makeStyles(colors) {
       paddingHorizontal: spacing.xl,
       paddingBottom: spacing.md,
     },
-    title: { fontFamily: typography.display.fontFamily, fontSize: 20, color: colors.ink },
+    title: { fontFamily: typography.display.fontFamily, fontSize: typography.sizes.xl, color: colors.ink },
     count: { fontFamily: typography.body.fontFamily, fontSize: 12, color: colors.inkFaint, marginTop: 1 },
     iconBtn: {
       width: 36,
