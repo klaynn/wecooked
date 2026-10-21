@@ -114,7 +114,9 @@ async function request(path, {
   method = 'GET', body, bodyFactory, query, auth = true, _retried = false, _sessionBinding,
 } = {}) {
   const requestBody = bodyFactory ? bodyFactory() : body;
-  const headers = { Accept: 'application/json' };
+  // Tells the server this is the consumer app, so staff accounts signed in here
+  // see the same published-only catalog as everyone else.
+  const headers = { Accept: 'application/json', 'X-WeCooked-Client': 'mobile' };
   const isMultipart = typeof FormData !== 'undefined' && requestBody instanceof FormData;
   if (requestBody !== undefined && !isMultipart) headers['Content-Type'] = 'application/json';
   let requestToken = null;

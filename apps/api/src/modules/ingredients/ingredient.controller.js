@@ -2,7 +2,7 @@ const ingredientService = require('./ingredient.service');
 const { toPublicIngredient } = require('./ingredient.serializer');
 const { sendSuccess } = require('../../shared/http/response');
 const { asyncHandler } = require('../../shared/http/async-handler');
-const { CAPABILITIES, hasCapability } = require('../../shared/security/capabilities');
+const { canReadFullCatalog } = require('../../middleware/catalog-read.middleware');
 
 function toPagination({ page, limit, total }) {
   return { page, limit, total, totalPages: Math.ceil(total / limit) };
@@ -10,7 +10,7 @@ function toPagination({ page, limit, total }) {
 
 const listIngredients = asyncHandler(async (req, res) => {
   const { search, category, allergen, status, page, limit, sort } = req.validated.query;
-  const canReadAll = hasCapability(req.auth.role, CAPABILITIES.CATALOG_READ_ALL);
+  const canReadAll = canReadFullCatalog(req);
 
   const { items, total } = await ingredientService.listIngredients({
     search,
@@ -31,7 +31,7 @@ const listIngredients = asyncHandler(async (req, res) => {
 
 const getIngredient = asyncHandler(async (req, res) => {
   const { ingredientId } = req.params;
-  const canReadAll = hasCapability(req.auth.role, CAPABILITIES.CATALOG_READ_ALL);
+  const canReadAll = canReadFullCatalog(req);
 
   const ingredient = await ingredientService.getIngredientById(ingredientId, { isAdmin: canReadAll });
   sendSuccess(res, { ingredient: toPublicIngredient(ingredient) });

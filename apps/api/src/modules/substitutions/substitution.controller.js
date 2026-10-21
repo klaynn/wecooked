@@ -2,7 +2,7 @@ const substitutionService = require('./substitution.service');
 const { toPublicSubstitution } = require('./substitution.serializer');
 const { sendSuccess } = require('../../shared/http/response');
 const { asyncHandler } = require('../../shared/http/async-handler');
-const { CAPABILITIES, hasCapability } = require('../../shared/security/capabilities');
+const { canReadFullCatalog } = require('../../middleware/catalog-read.middleware');
 const lookupMiss = require('../catalog-insights/lookup-miss.service');
 
 function toPagination({ page, limit, total }) {
@@ -12,7 +12,7 @@ function toPagination({ page, limit, total }) {
 const listSubstitutions = asyncHandler(async (req, res) => {
   const { sourceIngredientId, substituteIngredientId, context, status, page, limit, sort } =
     req.validated.query;
-  const canReadAll = hasCapability(req.auth.role, CAPABILITIES.CATALOG_READ_ALL);
+  const canReadAll = canReadFullCatalog(req);
 
   const { items, total } = await substitutionService.listSubstitutions({
     sourceIngredientId,
@@ -40,7 +40,7 @@ const listSubstitutions = asyncHandler(async (req, res) => {
 
 const getSubstitution = asyncHandler(async (req, res) => {
   const { substitutionId } = req.params;
-  const canReadAll = hasCapability(req.auth.role, CAPABILITIES.CATALOG_READ_ALL);
+  const canReadAll = canReadFullCatalog(req);
 
   const substitution = await substitutionService.getSubstitutionById(substitutionId, {
     isAdmin: canReadAll,

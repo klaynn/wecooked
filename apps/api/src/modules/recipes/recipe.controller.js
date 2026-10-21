@@ -8,6 +8,7 @@ const staffNotifications = require('../notifications/staff-notification.service'
 const { sendSuccess } = require('../../shared/http/response');
 const { asyncHandler } = require('../../shared/http/async-handler');
 const { CAPABILITIES, hasCapability } = require('../../shared/security/capabilities');
+const { canReadFullCatalog } = require('../../middleware/catalog-read.middleware');
 
 // Staff see who created, last edited and published a recipe, by name. Names are looked up
 // together for the whole response; if the lookup fails the ids are still returned.
@@ -70,7 +71,7 @@ const listRecipes = asyncHandler(async (req, res) => {
     limit,
     sort,
   } = req.validated.query;
-  const canReadAll = hasCapability(req.auth.role, CAPABILITIES.CATALOG_READ_ALL);
+  const canReadAll = canReadFullCatalog(req);
 
   const { items, total } = await recipeService.listRecipes({
     search,
@@ -124,7 +125,7 @@ const getSmartCollection = asyncHandler(async (req, res) => {
 
 const getRecipe = asyncHandler(async (req, res) => {
   const { recipeId } = req.params;
-  const canReadAll = hasCapability(req.auth.role, CAPABILITIES.CATALOG_READ_ALL);
+  const canReadAll = canReadFullCatalog(req);
   const canWrite = hasCapability(req.auth.role, CAPABILITIES.CATALOG_WRITE);
 
   const recipe = await recipeService.getRecipeById(recipeId, { isAdmin: canReadAll, includeSpiceAutomation: canWrite });
@@ -136,7 +137,7 @@ const getRecipe = asyncHandler(async (req, res) => {
 const getServingTimeEstimate = asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
   const timeEstimate = await recipeService.getServingTimeEstimate(req.params.recipeId, {
-    ...req.validated.query, isAdmin: hasCapability(req.auth.role, CAPABILITIES.CATALOG_READ_ALL),
+    ...req.validated.query, isAdmin: canReadFullCatalog(req),
   });
   delete req.headers['if-none-match'];
   delete req.headers['if-modified-since'];

@@ -1,5 +1,5 @@
 const { requireCapability } = require('./require-capability.middleware');
-const { CAPABILITIES } = require('../shared/security/capabilities');
+const { CAPABILITIES, hasCapability } = require('../shared/security/capabilities');
 
 const requireCatalogReadAll = requireCapability(CAPABILITIES.CATALOG_READ_ALL);
 const requireCatalogWrite = requireCapability(CAPABILITIES.CATALOG_WRITE);
@@ -19,4 +19,15 @@ function requireCatalogReadAllForNonActive(req, res, next) {
   return requireCatalogReadAll(req, res, next);
 }
 
-module.exports = { requireCatalogReadAllForNonActive, requireCatalogWriteForDraftList };
+/**
+ * The mobile app is the consumer surface: it always gets the public
+ * (published + active) catalog, even when a moderator or admin is signed in.
+ * The header only ever narrows the view; it grants nothing. Staff screens
+ * (admin web) do not send "mobile" and keep the full staff view.
+ */
+function canReadFullCatalog(req) {
+  if (req.get('X-WeCooked-Client') === 'mobile') return false;
+  return hasCapability(req.auth.role, CAPABILITIES.CATALOG_READ_ALL);
+}
+
+module.exports = { canReadFullCatalog, requireCatalogReadAllForNonActive, requireCatalogWriteForDraftList };
