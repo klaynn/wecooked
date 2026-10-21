@@ -36,3 +36,11 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Shown while a lazily loaded admin area downloads. */
+.wc-loading {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--text-muted, #5c665f);
+  font-size: 0.95rem;
+}

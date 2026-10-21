@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, lazy, useState, useEffect } from 'react';
 import {
   LayoutDashboard, ChefHat, Users, X, Menu, Search, Bell, Sun, Moon, Monitor,
   Leaf, Check, CheckCircle2, LogOut, Mail, Lock, Eye, EyeOff,
@@ -24,12 +24,12 @@ import CatalogHealth from './CatalogHealth.jsx';
 import CatalogActivityChart from './CatalogActivityChart.jsx';
 import { loadSubstitutionGaps, loadCatalogOverview, loadCatalogActivity } from './catalogInsightsApi.js';
 import RecipesTab from './RecipesTab.jsx';
-import UsersTab from './UsersTab.jsx';
-import StaffManagementTab from './StaffManagementTab.jsx';
-import CommunityTab from './CommunityTab.jsx';
+const UsersTab = lazy(() => import('./UsersTab.jsx'));
+const StaffManagementTab = lazy(() => import('./StaffManagementTab.jsx'));
+const CommunityTab = lazy(() => import('./CommunityTab.jsx'));
 import useStaffNotifications from './useStaffNotifications.js';
 import { notificationTab, relativeTime, repeatLabel, unreadBadge } from './staffNotifications.js';
-import AuditLogsTab from './AuditLogsTab.jsx';
+const AuditLogsTab = lazy(() => import('./AuditLogsTab.jsx'));
 import {
   ConsumerScreen,
   FieldErrors,
@@ -56,7 +56,7 @@ import { staffErrorMessage, staffFieldErrors } from './staffErrorMessage.js';
 import { retryModeratorApplication } from './staffOnboarding.js';
 import { MfaRecoveryCodesScreen, MfaRequiredScreen, MfaSettingsSection } from './StaffMfaScreens.jsx';
 import { mfaGateRequired } from './staffMfa.js';
-import RecipeReviewQueue from './RecipeReviewQueue.jsx';
+const RecipeReviewQueue = lazy(() => import('./RecipeReviewQueue.jsx'));
 import { listRecipeReviewQueue } from './recipeApi.js';
 import { ProbationContext, describeProbation, summarizeOwnRecipes, useProbation } from './moderatorProbation.js';
 import {
@@ -307,6 +307,15 @@ async function safeDelete(key, shared = false) {
   } catch (e) {
     return false;
   }
+}
+
+// Shown while a lazily loaded area (charts, admin-only tabs) downloads.
+function LazyArea({ children }) {
+  return (
+    <Suspense fallback={<div className="wc-loading" role="status" aria-live="polite">Loading…</div>}>
+      {children}
+    </Suspense>
+  );
 }
 
 function WeCookedAdminApp() {
@@ -1319,7 +1328,7 @@ function WeCookedAdminApp() {
 
             {tab === 'recipes' && (
               <>
-                <RecipeReviewQueue onCountChange={setPendingReviewCount} onAuthorityLost={refreshAuthority} />
+                <LazyArea><RecipeReviewQueue onCountChange={setPendingReviewCount} onAuthorityLost={refreshAuthority} /></LazyArea>
                 <RecipesTab
                   canWrite={catalogPolicy.canWriteCatalog}
                   canUploadRecipeImage={catalogPolicy.canUploadRecipeImage}
@@ -1344,18 +1353,20 @@ function WeCookedAdminApp() {
             )}
 
             {tab === 'users' && (
-              <UsersTab
-                currentUserId={backend.user?.id}
-                onAuthorityLost={refreshAuthority}
-                onNavigate={setTab}
-              />
+              <LazyArea>
+                <UsersTab
+                  currentUserId={backend.user?.id}
+                  onAuthorityLost={refreshAuthority}
+                  onNavigate={setTab}
+                />
+              </LazyArea>
             )}
 
-            {tab === 'staff' && <StaffManagementTab onAuthorityLost={refreshAuthority} onNavigate={setTab} />}
+            {tab === 'staff' && <LazyArea><StaffManagementTab onAuthorityLost={refreshAuthority} onNavigate={setTab} /></LazyArea>}
 
-            {tab === 'community' && <CommunityTab onAuthorityLost={refreshAuthority} />}
+            {tab === 'community' && <LazyArea><CommunityTab onAuthorityLost={refreshAuthority} /></LazyArea>}
 
-            {tab === 'audit-logs' && <AuditLogsTab onAuthorityLost={refreshAuthority} />}
+            {tab === 'audit-logs' && <LazyArea><AuditLogsTab onAuthorityLost={refreshAuthority} /></LazyArea>}
           </StaffShell>
 
           {settingsOpen && (
