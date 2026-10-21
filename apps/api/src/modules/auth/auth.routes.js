@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const { Router } = require('express');
 const authController = require('./auth.controller');
 const { validate } = require('../../middleware/validate.middleware');
@@ -42,6 +43,28 @@ const authRateLimiter = createRateLimiter({
   limit: 20,
 });
 
+// Per-account budgets sit beside the per-IP ones: a guesser who rotates IP
+// addresses still runs out of attempts against one account, and a victim's
+// inbox cannot be flooded with reset emails. Keys are hashes, never raw emails.
+function accountKey(req) {
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  return 'acct:' + crypto.createHash('sha256').update(email).digest('hex');
+}
+
+// Only failed sign-ins count (skipSuccessfulRequests), so normal use is never throttled.
+const loginAccountRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  keyGenerator: accountKey,
+});
+
+const forgotPasswordAccountRateLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  limit: 3,
+  keyGenerator: accountKey,
+});
+
 const forgotPasswordRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   limit: 5,
@@ -61,7 +84,7 @@ router.post(
   noStore,
   authController.register
 );
-router.post('/login', authRateLimiter, validate(loginSchema), noStore, authController.login);
+router.post('/login', authRateLimiter, validate(loginSchema), loginAccountRateLimiter, noStore, authController.login);
 // Distributed account/IP budgets and the one-use challenge attempt counter
 // execute in the coordinator transaction. Never replace them with local memory.
 router.post('/mfa/challenges/verify', noStore, validate(mfaChallengeVerifySchema), authController.verifyMfaChallenge);
@@ -119,6 +142,7 @@ router.post(
   '/forgot-password',
   forgotPasswordRateLimiter,
   validate(forgotPasswordSchema),
+  forgotPasswordAccountRateLimiter,
   authController.forgotPassword
 );
 router.post(
@@ -190,6 +214,9 @@ module.exports = router;
 // (v1.routes.js consumes the default router export).
 module.exports.authRateLimiter = authRateLimiter;
 module.exports.forgotPasswordRateLimiter = forgotPasswordRateLimiter;
+module.exports.loginAccountRateLimiter = loginAccountRateLimiter;
+module.exports.forgotPasswordAccountRateLimiter = forgotPasswordAccountRateLimiter;
+module.exports.accountKey = accountKey;
 module.exports.resendVerificationRateLimiter = resendVerificationRateLimiter;
 module.exports.socialChallengeRateLimiter = socialChallengeRateLimiter;
 module.exports.socialGoogleLoginRateLimiter = socialGoogleLoginRateLimiter;
