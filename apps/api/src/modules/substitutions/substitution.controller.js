@@ -3,6 +3,7 @@ const { toPublicSubstitution } = require('./substitution.serializer');
 const { sendSuccess } = require('../../shared/http/response');
 const { asyncHandler } = require('../../shared/http/async-handler');
 const { CAPABILITIES, hasCapability } = require('../../shared/security/capabilities');
+const lookupMiss = require('../catalog-insights/lookup-miss.service');
 
 function toPagination({ page, limit, total }) {
   return { page, limit, total, totalPages: Math.ceil(total / limit) };
@@ -23,6 +24,13 @@ const listSubstitutions = asyncHandler(async (req, res) => {
     sort,
     isAdmin: canReadAll,
   });
+
+  // Anonymous demand signal for the moderator gap list: a consumer asked what can
+  // replace one ingredient and nothing active exists. Fire-and-forget; never affects the response.
+  if (!canReadAll && total === 0 && sourceIngredientId && status === 'active' && page === 1
+    && !substituteIngredientId && !context) {
+    Promise.resolve().then(() => lookupMiss.recordMiss(sourceIngredientId)).catch(() => {});
+  }
 
   sendSuccess(res, {
     substitutions: items.map(toPublicSubstitution),

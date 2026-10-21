@@ -16,6 +16,8 @@ import { loadOverviewCounts, loadLatestSubstitutions } from './overviewData.js';
 import { categoryLabel, regionLabel } from './recipeOptions.js';
 import IngredientsTab from './IngredientsTab.jsx';
 import SubstitutionsTab from './SubstitutionsTab.jsx';
+import SubstitutionGaps from './SubstitutionGaps.jsx';
+import { loadSubstitutionGaps } from './catalogInsightsApi.js';
 import RecipesTab from './RecipesTab.jsx';
 import UsersTab from './UsersTab.jsx';
 import StaffManagementTab from './StaffManagementTab.jsx';
@@ -1397,6 +1399,14 @@ export function ModeratorWorkspace({
     loadRecipeDashboardData().then((result) => { if (!cancelled) setCatalog(result); });
     return () => { cancelled = true; };
   }, [tab, identity?.role, identity?.email]);
+  const [gaps, setGaps] = useState({ status: 'idle', data: null });
+  useEffect(() => {
+    if (tab !== 'moderator-home' || identity?.role !== 'moderator') return undefined;
+    let cancelled = false;
+    setGaps({ status: 'loading', data: null });
+    loadSubstitutionGaps().then((result) => { if (!cancelled) setGaps(result); });
+    return () => { cancelled = true; };
+  }, [tab, identity?.role, identity?.email]);
 
   return (
     <StaffShell identity={identity} theme={theme} onThemeChange={onThemeChange} onNavigate={setTab} activeTab={tab}
@@ -1496,6 +1506,7 @@ export function ModeratorWorkspace({
                 ))}
               </div>
             </section>
+            <SubstitutionGaps state={gaps} onOpenSubstitutions={() => setTab('substitutions')} />
             <section className="wc-dashboard-section wc-moderator-latest" aria-labelledby="moderator-latest-heading">
               <div className="wc-dashboard-section-heading"><h2 id="moderator-latest-heading">Latest recipes</h2>
                 <button className="wc-dashboard-text-action" onClick={() => setTab('recipes')}>Open recipes <ArrowRight size={15} /></button>
