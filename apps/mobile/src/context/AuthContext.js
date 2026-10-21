@@ -10,6 +10,7 @@ const AuthContext = createContext(null);
 // outcome is unknown they say so instead of claiming success or failure.
 export const AUTH_NOTICES = {
   expired: 'Your sign-in timed out. Please sign in again.',
+  staff_idle: 'You were signed out for security. Moderator and admin accounts sign out after 30 minutes of inactivity. Please sign in again.',
   restart: 'That sign-in could not be completed. Please sign in again.',
   uncertain: "We couldn't confirm your sign-in. Check your connection, then sign in again.",
   enrollment_uncertain: "We couldn't confirm whether two-factor was set up. Sign in again; if you're asked for a code, use your authenticator app.",
@@ -34,6 +35,7 @@ export function AuthProvider({ children }) {
   const authAttemptRef = useRef(0);
   const [authNotice, setAuthNotice] = useState(null);
   const authNoticeRef = useRef(null);
+  const userRoleRef = useRef(null);
   const [recoveryCodes, setRecoveryCodes] = useState(null); // Volatile: one-time codes, never persisted.
   const postNotice = useCallback((kind) => { authNoticeRef.current = kind; setAuthNotice(kind); }, []);
   const consumeAuthNotice = useCallback(() => {
@@ -67,6 +69,7 @@ export function AuthProvider({ children }) {
   ), [ownsAuthState]);
 
   const installAuthState = useCallback((nextUser, nextStatus) => {
+    userRoleRef.current = nextUser?.role || null;
     if (nextStatus !== 'mfa_required') setMfaChallenge(null);
     if (nextStatus === 'authenticated') postNotice(null);
     if (nextStatus !== 'unauthenticated') setRecoveryCodes(null); // one-time codes never outlive the logged-out state
@@ -98,9 +101,12 @@ export function AuthProvider({ children }) {
     mountedRef.current = true;
     authService.setOnSessionExpired(() => {
       if (!mountedRef.current) return;
+      // Read the role before the state is cleared: staff sessions end after idle time, so say why.
+      const wasStaff = userRoleRef.current === 'moderator' || userRoleRef.current === 'admin';
       authAttemptRef.current += 1;
       void runBeforePushLogout({ localOnly: true }).catch(() => {});
       installAuthState(null, 'unauthenticated');
+      if (wasStaff) postNotice('staff_idle');
     });
 
     (async () => {

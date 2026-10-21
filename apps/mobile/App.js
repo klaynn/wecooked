@@ -35,6 +35,8 @@ import { NotificationsProvider } from './src/context/NotificationsContext';
 import { NativePushProvider } from './src/context/NativePushContext';
 import { MealReminderProvider } from './src/context/MealReminderContext';
 import { ToastProvider } from './src/context/ToastContext';
+import StaffIdleGuard from './src/components/StaffIdleGuard';
+import { staffActivity } from './src/session/staffIdleMonitor';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -88,7 +90,11 @@ export default function App() {
                   <ShoppingListProvider>
                     <CookHistoryProvider>
                       <ToastProvider>
-                        <AppGate fontsLoaded={fontsLoaded} />
+                        {/* Touches keep a moderator/admin session alive; the guard only acts for those roles. */}
+                        <View style={{ flex: 1 }} onTouchStart={staffActivity.markActivity}>
+                          <AppGate fontsLoaded={fontsLoaded} />
+                        </View>
+                        <StaffIdleGuard />
                       </ToastProvider>
                     </CookHistoryProvider>
                   </ShoppingListProvider>

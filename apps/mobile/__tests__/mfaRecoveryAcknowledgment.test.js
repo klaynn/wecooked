@@ -20,6 +20,7 @@ jest.mock('../src/api/client', () => {
   return { api: { post: jest.fn(), get: jest.fn() }, ApiError, setAuthAdapter: jest.fn() };
 });
 jest.mock('../src/api/tokenStore');
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 jest.mock('../src/auth/googleAuthFlow', () => ({ signInWithGoogle: jest.fn(), clearNativeState: jest.fn(), linkGoogleAccount: jest.fn() }));
 jest.mock('../src/native/googleSignIn', () => ({ signIn: jest.fn(), isGoogleSignInAvailable: () => true }));
 jest.mock('../src/notifications/nativePushLifecycle', () => ({ runBeforePushLogout: jest.fn(async () => {}) }));

@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, TextInput, Pressable, StyleSheet, AppState, BackHandler } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../theme/ThemeContext';
+import { typography, spacing, radius } from '../theme/theme';
+import StatusBanner from '../components/StatusBanner';
 import MfaRecoveryCodesScreen from './MfaRecoveryCodesScreen';
 
 const EXHAUSTED = 'Too many incorrect codes. Cancel and sign in again.';
@@ -9,6 +11,7 @@ const EXHAUSTED = 'Too many incorrect codes. Cancel and sign in again.';
 export default function MfaChallengeScreen() {
   const { mfaChallenge, completeMfa, cancelMfa } = useAuth();
   const { colors } = useTheme();
+  const styles = React.useMemo(() => makeStyles(colors), [colors]);
   const [factor, setFactor] = useState('totp');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -48,22 +51,25 @@ export default function MfaChallengeScreen() {
               : 'Sign-in could not be completed. Try again.');
     } finally { running.current = false; if (alive.current) setBusy(false); }
   };
-  return <View style={[styles.page, { backgroundColor: colors.cream }]}>
-    <Text accessibilityRole="header" style={[styles.title, { color: colors.ink }]}>Verify your sign-in</Text>
-    <Text style={{ color: colors.ink }}>{factor === 'totp' ? 'Enter the code from your authenticator app.' : 'Enter one unused recovery code.'}</Text>
+  const message = exhausted ? EXHAUSTED : error;
+  const locked = busy || exhausted;
+  return <View style={styles.page}>
+    <Text accessibilityRole="header" style={styles.title}>Verify your sign-in</Text>
+    <Text style={styles.lede}>{factor === 'totp' ? 'Enter the code from your authenticator app.' : 'Enter one unused recovery code.'}</Text>
     <TextInput accessibilityLabel={factor === 'totp' ? 'Authenticator code' : 'Recovery code'} value={code} onChangeText={setCode}
       editable={!busy} maxLength={factor === 'totp' ? 6 : 64} secureTextEntry={factor === 'recovery'} autoCorrect={false}
       autoCapitalize="none" keyboardType={factor === 'totp' ? 'number-pad' : 'default'}
-      autoComplete="off" importantForAutofill="no" style={[styles.input, { color: colors.ink, borderColor: colors.hairline }]} />
-    {!!(exhausted ? EXHAUSTED : error) && <Text accessibilityRole="alert" style={{ color: colors.error }}>{exhausted ? EXHAUSTED : error}</Text>}
-    <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy || exhausted }} disabled={busy || exhausted} onPress={submit} style={styles.button}>
-      <Text style={{ color: colors.ink }}>{busy ? 'Verifying…' : 'Verify code'}</Text>
+      autoComplete="off" importantForAutofill="no" style={styles.input} />
+    {!!message && <StatusBanner tone="error" message={message} />}
+    <Pressable accessibilityRole="button" accessibilityState={{ disabled: locked }} disabled={locked} onPress={submit}
+      style={[styles.primary, locked && styles.dim]}>
+      <Text style={styles.primaryText}>{busy ? 'Verifying…' : 'Verify code'}</Text>
     </Pressable>
-    <Pressable accessibilityRole="button" disabled={busy} onPress={() => { setFactor(factor === 'totp' ? 'recovery' : 'totp'); setCode(''); setError(''); }} style={styles.button}>
-      <Text style={{ color: colors.ink }}>{factor === 'totp' ? 'Use a recovery code' : 'Use authenticator app'}</Text>
+    <Pressable accessibilityRole="button" disabled={busy} onPress={() => { setFactor(factor === 'totp' ? 'recovery' : 'totp'); setCode(''); setError(''); }} style={styles.link}>
+      <Text style={styles.linkText}>{factor === 'totp' ? 'Use a recovery code' : 'Use authenticator app'}</Text>
     </Pressable>
-    <Pressable accessibilityRole="button" onPress={() => { setCode(''); void cancelMfa().catch(() => {}); }} style={styles.button}>
-      <Text style={{ color: colors.ink }}>Cancel sign-in</Text>
+    <Pressable accessibilityRole="button" onPress={() => { setCode(''); void cancelMfa().catch(() => {}); }} style={styles.link}>
+      <Text style={styles.linkMuted}>Cancel sign-in</Text>
     </Pressable>
   </View>;
 }
@@ -82,6 +88,23 @@ function MfaGate({ children }) {
 export function MfaScreenLayout({ children }) {
   return <MfaGate>{children}</MfaGate>;
 }
-const styles = StyleSheet.create({ page: { flex: 1, padding: 28, paddingTop: 72, gap: 20 },
-  title: { fontSize: 26, fontWeight: '700' }, input: { padding: 16, borderWidth: 1, borderRadius: 12, fontSize: 20 },
-  button: { padding: 16, minHeight: 48 } });
+function makeStyles(colors) {
+  return StyleSheet.create({
+    page: { flex: 1, padding: spacing.xl, paddingTop: 72, gap: spacing.lg, backgroundColor: colors.cream },
+    title: { fontFamily: typography.display.fontFamily, fontSize: typography.sizes.xxl, color: colors.ink },
+    lede: { fontFamily: typography.body.fontFamily, fontSize: typography.sizes.base, color: colors.inkSoft },
+    input: {
+      paddingHorizontal: spacing.lg, paddingVertical: spacing.md, minHeight: 56, borderWidth: 1, borderColor: colors.hairline,
+      borderRadius: radius.md, backgroundColor: colors.paper, color: colors.ink, fontFamily: typography.body.fontFamily,
+      fontSize: typography.sizes.xl, letterSpacing: 2,
+    },
+    primary: {
+      minHeight: 48, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.sageDeep,
+    },
+    primaryText: { fontFamily: typography.body.semibold, fontSize: typography.sizes.base, color: colors.onAccent },
+    dim: { opacity: 0.55 },
+    link: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+    linkText: { fontFamily: typography.body.semibold, fontSize: typography.sizes.base, color: colors.sageDeep },
+    linkMuted: { fontFamily: typography.body.medium, fontSize: typography.sizes.base, color: colors.inkSoft },
+  });
+}
