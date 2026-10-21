@@ -23,7 +23,8 @@
     "migrate:notifications-v2": "node scripts/migrate-notifications-v2.js",
     "migrate:notifications-v3": "node scripts/migrate-notifications-v3.js",
     "migrate:recipe-ranking-index": "node scripts/migrate-recipe-ranking-index.js",
-    "provision:dev-comm7-indexes": "node scripts/provision-dev-comm7-indexes.js"
+    "provision:dev-comm7-indexes": "node scripts/provision-dev-comm7-indexes.js",
+    "provision:dev-extra-indexes": "node scripts/provision-dev-extra-indexes.js"
   },
   "dependencies": {
     "@js-temporal/polyfill": "0.5.1",
