@@ -167,7 +167,7 @@ test('Admin Overview presents only supported REST-backed totals and latest recip
   assert.match(markup, /Latest recipes/);
   assert.equal((markup.match(/class="wc-ov-stat"/g) || []).length, 4);
   assert.match(markup, /Active status/);
-  assert.match(markup, /Retained accounts and community posts/);
+  assert.match(markup, /Retained accounts, posts and catalog activity/);
   assert.match(markup, /Olive Oil/);
   assert.match(markup, />1 : 0.75</);
 });

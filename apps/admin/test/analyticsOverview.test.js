@@ -306,7 +306,7 @@ test('renders the retained account and post analytics card from a successful res
   assert.equal(state.status, 'ready');
   const html = markup(state);
   for (const label of [
-    'Retained accounts and community posts', 'Asia/Manila', 'Counts are retained records, not usage',
+    'Retained accounts, posts and catalog activity', 'Asia/Manila', 'Counts are retained records, not usage',
     'Community posts', 'New accounts', 'Daily average', 'Accounts by role',
     'Active status', 'Suspended', 'Retained posts', 'Today \\(partial day\\)',
   ]) assert.match(html, new RegExp(label));
@@ -461,4 +461,34 @@ test('with too little history no projected days are drawn', () => {
   assert.equal(points.length, 30);
   assert.ok(points.every((point) => !point.isProjected));
   assert.doesNotMatch(html, /Estimate, next/);
+});
+
+test('activity series appear as extra tabs only when that data covers the same days', () => {
+  const base = data();
+  const dates = base.daily.buckets.map((bucket) => bucket.localDate);
+  const buckets = dates.map((localDate) => ({
+    localDate, fromUtc: localDate, toUtc: localDate, firstPublications: 1, favoriteAdds: 2, cookFinishAccountDays: 3,
+  }));
+  const activity = { status: 'ready', data: { daily: { buckets } } };
+  const withActivity = renderToStaticMarkup(React.createElement(AnalyticsOverview, { state: { status: 'ready', data: base }, activity }));
+  for (const label of ['First publications', 'Favorite adds', 'Cook Finish account-days']) assert.ok(withActivity.includes(label), label);
+  const shifted = { status: 'ready', data: { daily: { buckets: buckets.map((bucket, index) => ({ ...bucket, localDate: index === 3 ? '2000-01-01' : bucket.localDate })) } } };
+  const mismatched = renderToStaticMarkup(React.createElement(AnalyticsOverview, { state: { status: 'ready', data: base }, activity: shifted }));
+  assert.ok(!mismatched.includes('Favorite adds'));
+  const loading = renderToStaticMarkup(React.createElement(AnalyticsOverview, { state: { status: 'ready', data: base }, activity: { status: 'loading', data: null } }));
+  assert.ok(!loading.includes('Favorite adds'));
+  assert.ok(loading.includes('Community posts') && loading.includes('New accounts'));
+});
+
+test('an activity series is totalled from its own daily counts (no NaN)', () => {
+  const base = data();
+  const buckets = base.daily.buckets.map((bucket) => ({
+    localDate: bucket.localDate, fromUtc: bucket.fromUtc, toUtc: bucket.toUtc, firstPublications: 0, favoriteAdds: 2, cookFinishAccountDays: 1,
+  }));
+  const html = renderToStaticMarkup(React.createElement(AnalyticsOverview, {
+    state: { status: 'ready', data: base }, activity: { status: 'ready', data: { daily: { buckets } } }, initialSeries: 'favoriteAdds',
+  }));
+  assert.ok(!html.includes('NaN'));
+  assert.ok(html.includes('<strong>60</strong><span>favorites in the last 30 days'));
+  assert.ok(html.includes('Daily average</span><strong>2.0</strong>') || html.includes('Daily average</span><strong>2</strong>'));
 });

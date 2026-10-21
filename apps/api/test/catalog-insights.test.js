@@ -203,3 +203,48 @@ test('overview route: 401, 403 for consumer, 400 for query, 200 for moderator an
     assert.equal(response.headers['cache-control'], 'no-store');
   }
 });
+
+test('getActivity returns 30 Manila days of created recipes, ingredients and substitutions', async (t) => {
+  t.mock.method(repository, 'createdByDay', async (kind) => ({
+    recipes: [{ _id: '2026-10-13', count: 2 }],
+    ingredients: null,
+    substitutions: [{ _id: '2026-09-14', count: 1 }],
+  }[kind]));
+  const result = await service.getActivity(new Date('2026-10-12T17:00:00Z')); // Manila 2026-10-13
+  assert.equal(result.daily.buckets.length, 30);
+  assert.equal(result.daily.buckets[0].localDate, '2026-09-14');
+  assert.equal(result.daily.buckets[29].localDate, '2026-10-13');
+  assert.deepEqual(Object.keys(result.daily.buckets[29]).sort(), ['fromUtc', 'ingredients', 'localDate', 'recipes', 'substitutions', 'toUtc']);
+  assert.equal(result.daily.buckets[29].recipes, 2);
+  assert.equal(result.daily.buckets[0].substitutions, 1);
+  assert.equal(result.daily.buckets.reduce((total, bucket) => total + bucket.ingredients, 0), 0);
+});
+
+test('getActivity rejects out-of-window dates and unsafe counts', async (t) => {
+  t.mock.method(repository, 'createdByDay', async () => [{ _id: '2020-01-01', count: 1 }]);
+  await assert.rejects(service.getActivity(new Date('2026-10-12T17:00:00Z')));
+  t.mock.restoreAll();
+  t.mock.method(repository, 'createdByDay', async () => [{ _id: '2026-10-13', count: -2 }]);
+  await assert.rejects(service.getActivity(new Date('2026-10-12T17:00:00Z')));
+});
+
+test('activity route: 401, 403 for consumer, 400 for query, 200 for moderator and admin', async (t) => {
+  const PATH_ACTIVITY = '/api/v1/catalog-insights/activity';
+  assert.equal((await request(app).get(PATH_ACTIVITY)).status, 401);
+  let role = 'user';
+  t.mock.method(sessions, 'findActiveById', async () => ({ _id: SESSION_ID, userId: USER_ID, securityGeneration: 0 }));
+  t.mock.method(users, 'findById', async () => ({ _id: USER_ID, role, status: 'active', sessionGeneration: 0 }));
+  const data = { daily: { buckets: [] } };
+  t.mock.method(service, 'getActivity', async () => data);
+  const call = (suffix = '') => request(app).get(PATH_ACTIVITY + suffix)
+    .set('Authorization', `Bearer ${signAccessToken({ userId: USER_ID, role, sessionId: SESSION_ID })}`);
+  assert.equal((await call()).status, 403);
+  role = 'moderator';
+  assert.equal((await call('?x=1')).status, 400);
+  for (role of ['moderator', 'admin']) {
+    const response = await call();
+    assert.equal(response.status, 200, role);
+    assert.deepEqual(response.body, { success: true, data });
+    assert.equal(response.headers['cache-control'], 'no-store');
+  }
+});

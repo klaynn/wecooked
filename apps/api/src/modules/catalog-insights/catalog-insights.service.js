@@ -1,5 +1,6 @@
 const repository = require('./catalog-insights.repository');
 const { manilaDay, DAY_MS } = require('./lookup-miss.service');
+const { dailySpine } = require('../analytics/analytics.service');
 
 const LIMIT = 100;
 const MISS_WINDOW_DAYS = 30;
@@ -77,4 +78,45 @@ async function getOverview(now = new Date()) {
   });
 }
 
-module.exports = { buildGapList, getSubstitutionGaps, buildOverview, getOverview, LIMIT, MIN_MISSES };
+const ACTIVITY_DAYS = 30;
+const ACTIVITY_KEYS = Object.freeze(['recipes', 'ingredients', 'substitutions']);
+
+function safeCount(value) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error('Invalid catalog activity count.');
+  return value;
+}
+
+function countsByDay(rows, dates) {
+  const result = new Map();
+  if (rows === null) return result;
+  if (!Array.isArray(rows)) throw new Error('Invalid catalog activity rows.');
+  for (const row of rows) {
+    if (!row || typeof row._id !== 'string' || !dates.has(row._id) || result.has(row._id)) {
+      throw new Error('Invalid catalog activity date.');
+    }
+    result.set(row._id, safeCount(row.count));
+  }
+  return result;
+}
+
+// Records created per Manila day over the last 30 days (the last day is partial), for the moderator chart.
+async function getActivity(now = new Date()) {
+  const spine = dailySpine(now).slice(-ACTIVITY_DAYS);
+  const dates = new Set(spine.map((bucket) => bucket.localDate));
+  const from = new Date(spine[0].fromUtc);
+  const rows = await Promise.all(ACTIVITY_KEYS.map((key) => repository.createdByDay(key, from, now)));
+  const counts = Object.fromEntries(ACTIVITY_KEYS.map((key, index) => [key, countsByDay(rows[index], dates)]));
+  return {
+    periodEndUtc: now.toISOString(),
+    generatedAtUtc: new Date().toISOString(),
+    timeZone: 'Asia/Manila',
+    daily: {
+      buckets: spine.map(({ localDate, fromUtc, toUtc }) => ({
+        localDate, fromUtc, toUtc,
+        ...Object.fromEntries(ACTIVITY_KEYS.map((key) => [key, counts[key].get(localDate) ?? 0])),
+      })),
+    },
+  };
+}
+
+module.exports = { buildGapList, getSubstitutionGaps, buildOverview, getOverview, getActivity, LIMIT, MIN_MISSES };

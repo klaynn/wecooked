@@ -10,4 +10,8 @@ const getOverview = asyncHandler(async (req, res) => {
   sendSuccess(res, await service.getOverview());
 });
 
-module.exports = { getSubstitutionGaps, getOverview };
+const getActivity = asyncHandler(async (req, res) => {
+  sendSuccess(res, await service.getActivity());
+});
+
+module.exports = { getSubstitutionGaps, getOverview, getActivity };

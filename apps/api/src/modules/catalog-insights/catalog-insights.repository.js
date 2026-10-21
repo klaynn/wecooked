@@ -94,7 +94,22 @@ async function createdSince(since) {
   return { recipes, ingredients, substitutions };
 }
 
+const CREATED_MODELS = { recipes: Recipe, ingredients: Ingredient, substitutions: Substitution };
+
+// Records created per Manila day in [from, to); null when there are none.
+async function createdByDay(kind, from, to) {
+  const rows = await CREATED_MODELS[kind].aggregate([
+    { $match: { createdAt: { $gte: from, $lt: to } } },
+    { $match: { $expr: { $eq: [{ $type: '$createdAt' }, 'date'] } } },
+    { $group: {
+      _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Manila' } },
+      count: { $sum: 1 },
+    } },
+  ]).option(OPTIONS);
+  return rows.length ? rows : null;
+}
+
 module.exports = {
   coveredSourceIds, activeIngredients, publishedRecipeUsage, missCounts,
-  recipeCounts, ingredientCounts, substitutionCounts, ingredientsWithSubstitute, createdSince,
+  recipeCounts, ingredientCounts, substitutionCounts, ingredientsWithSubstitute, createdSince, createdByDay,
 };

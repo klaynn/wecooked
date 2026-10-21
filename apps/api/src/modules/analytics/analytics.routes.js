@@ -29,6 +29,24 @@ router.get(
 );
 
 router.get(
+  '/activity',
+  noStore,
+  authenticate,
+  requireCapability(CAPABILITIES.MONITORING_READ),
+  rejectQuery,
+  controller.getActivity
+);
+
+router.get(
+  '/recipe-favorites',
+  noStore,
+  authenticate,
+  requireCapability(CAPABILITIES.MONITORING_READ),
+  rejectQuery,
+  controller.getRecipeFavorites
+);
+
+router.get(
   '/forecast',
   noStore,
   authenticate,

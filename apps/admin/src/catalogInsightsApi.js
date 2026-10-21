@@ -70,3 +70,31 @@ export async function loadSubstitutionGaps(request = getSubstitutionGaps) {
     return { status: 'error', data: null };
   }
 }
+
+// Moderator chart: records created per Manila day over the last 30 days.
+export const CATALOG_ACTIVITY_KEYS = ['recipes', 'ingredients', 'substitutions'];
+
+export function getCatalogActivity() {
+  return api.get('/catalog-insights/activity');
+}
+
+export function validCatalogActivity(data) {
+  const iso = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+  if (!hasKeys(data, ['periodEndUtc', 'generatedAtUtc', 'timeZone', 'daily']) || data.timeZone !== 'Asia/Manila'
+    || !iso(data.periodEndUtc) || !iso(data.generatedAtUtc) || !hasKeys(data.daily, ['buckets'])) return false;
+  const buckets = data.daily.buckets;
+  return Array.isArray(buckets) && buckets.length === 30 && buckets.every((bucket, index) => hasKeys(bucket, ['localDate', 'fromUtc', 'toUtc', ...CATALOG_ACTIVITY_KEYS])
+    && /^\d{4}-\d{2}-\d{2}$/.test(bucket.localDate) && iso(bucket.fromUtc) && iso(bucket.toUtc)
+    && CATALOG_ACTIVITY_KEYS.every((key) => isCount(bucket[key]))
+    && (index === 0 || buckets[index - 1].localDate < bucket.localDate));
+}
+
+export async function loadCatalogActivity(request = getCatalogActivity) {
+  try {
+    const data = await request();
+    return validCatalogActivity(data) ? { status: 'ready', data } : { status: 'error', data: null };
+  } catch (error) {
+    if (error?.status === 401 || error?.status === 403) return { status: 'denied', data: null };
+    return { status: 'error', data: null };
+  }
+}

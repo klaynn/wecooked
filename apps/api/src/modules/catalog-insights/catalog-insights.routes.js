@@ -20,6 +20,15 @@ function rejectQuery(req, res, next) {
 }
 
 router.get(
+  '/activity',
+  noStore,
+  authenticate,
+  requireCapability(CAPABILITIES.CATALOG_READ_ALL),
+  rejectQuery,
+  controller.getActivity
+);
+
+router.get(
   '/overview',
   noStore,
   authenticate,

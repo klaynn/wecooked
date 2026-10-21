@@ -12,13 +12,16 @@ import { useBackendAuth } from './backendAuth.js';
 import { listRecipes } from './recipeApi.js';
 import { loadAnalyticsOverview, validOverview, selectedDailyBuckets } from './AnalyticsOverview.jsx';
 import OverviewAnalytics from './OverviewAnalytics.jsx';
+import RecipeFavoritesForecast from './RecipeFavoritesForecast.jsx';
+import { loadActivity, loadRecipeFavorites } from './activityApi.js';
 import { loadOverviewCounts, loadLatestSubstitutions } from './overviewData.js';
 import { categoryLabel, regionLabel } from './recipeOptions.js';
 import IngredientsTab from './IngredientsTab.jsx';
 import SubstitutionsTab from './SubstitutionsTab.jsx';
 import SubstitutionGaps from './SubstitutionGaps.jsx';
 import CatalogHealth from './CatalogHealth.jsx';
-import { loadSubstitutionGaps, loadCatalogOverview } from './catalogInsightsApi.js';
+import CatalogActivityChart from './CatalogActivityChart.jsx';
+import { loadSubstitutionGaps, loadCatalogOverview, loadCatalogActivity } from './catalogInsightsApi.js';
 import RecipesTab from './RecipesTab.jsx';
 import UsersTab from './UsersTab.jsx';
 import StaffManagementTab from './StaffManagementTab.jsx';
@@ -323,6 +326,8 @@ function WeCookedAdminApp() {
   // (no existing recipe is classified yet).
   const [recipeStats, setRecipeStats] = useState({ status: 'idle', total: 0, latest: [] });
   const [analyticsState, setAnalyticsState] = useState({ status: 'idle', data: null });
+  const [activityState, setActivityState] = useState({ status: 'idle', data: null });
+  const [recipeFavoritesState, setRecipeFavoritesState] = useState({ status: 'idle', data: null });
   const [overviewCounts, setOverviewCounts] = useState(null);
   const navCounts = {
     recipes: recipeStats.status === 'ready' ? recipeStats.total : null,
@@ -424,14 +429,21 @@ function WeCookedAdminApp() {
   useEffect(() => {
     if (tab !== 'overview' || backend.status !== 'authenticated' || backend.user?.role !== 'admin') {
       setAnalyticsState({ status: 'idle', data: null });
+      setActivityState({ status: 'idle', data: null });
+      setRecipeFavoritesState({ status: 'idle', data: null });
       return undefined;
     }
     let cancelled = false;
     setAnalyticsState({ status: 'loading', data: null });
+    setActivityState({ status: 'loading', data: null });
+    setRecipeFavoritesState({ status: 'loading', data: null });
     (async () => {
       const nextState = await loadAnalyticsOverview();
       if (!cancelled) setAnalyticsState(nextState);
     })();
+    // The extra series and per-recipe favorites load independently: a failure there never hides the overview.
+    loadActivity().then((next) => { if (!cancelled) setActivityState(next); });
+    loadRecipeFavorites().then((next) => { if (!cancelled) setRecipeFavoritesState(next); });
     return () => { cancelled = true; };
   }, [tab, backend.status, backend.user?.role, backend.user?.id]);
 
@@ -1288,6 +1300,8 @@ function WeCookedAdminApp() {
                 adminName={identity?.name}
                 substitutions={latestSubstitutions}
                 analyticsState={analyticsState}
+                activityState={activityState}
+                recipeFavoritesState={recipeFavoritesState}
                 pendingReviewCount={pendingReviewCount}
                 onNavigate={setTab}
               />
@@ -1401,11 +1415,14 @@ export function ModeratorWorkspace({
     return () => { cancelled = true; };
   }, [tab, identity?.role, identity?.email]);
   const [health, setHealth] = useState({ status: 'idle', data: null });
+  const [catalogActivity, setCatalogActivity] = useState({ status: 'idle', data: null });
   const [gaps, setGaps] = useState({ status: 'idle', data: null });
   useEffect(() => {
     if (tab !== 'moderator-home' || identity?.role !== 'moderator') return undefined;
     let cancelled = false;
     setHealth({ status: 'loading', data: null });
+    setCatalogActivity({ status: 'loading', data: null });
+    loadCatalogActivity().then((result) => { if (!cancelled) setCatalogActivity(result); });
     loadCatalogOverview().then((result) => { if (!cancelled) setHealth(result); });
     setGaps({ status: 'loading', data: null });
     loadSubstitutionGaps().then((result) => { if (!cancelled) setGaps(result); });
@@ -1511,6 +1528,7 @@ export function ModeratorWorkspace({
               </div>
             </section>
             <CatalogHealth state={health} />
+            <CatalogActivityChart state={catalogActivity} />
             <SubstitutionGaps state={gaps} onOpenSubstitutions={() => setTab('substitutions')} />
             <section className="wc-dashboard-section wc-moderator-latest" aria-labelledby="moderator-latest-heading">
               <div className="wc-dashboard-section-heading"><h2 id="moderator-latest-heading">Latest recipes</h2>
@@ -1915,6 +1933,7 @@ function formatRatio(ratio) {
 export function OverviewTab({
   totalRecipes, latestRecipes = [], recipeStatus, counts, onNavigate, adminName = '', pendingReviewCount = 0,
   analyticsState = { status: 'idle', data: null }, substitutions = { status: 'idle', items: [] },
+  activityState = { status: 'idle', data: null }, recipeFavoritesState = { status: 'idle', data: null },
 }) {
   const firstName = (adminName || '').trim().split(/\s+/)[0];
   const recipeCount = recipeStatus === 'ready' ? totalRecipes : null;
@@ -1964,7 +1983,9 @@ export function OverviewTab({
       </button>)}
     </section>
 
-    <OverviewAnalytics state={analyticsState} />
+    <OverviewAnalytics state={analyticsState} activity={activityState} />
+
+    <RecipeFavoritesForecast state={recipeFavoritesState} />
 
     <div className="wc-ov-row">
       <section className="wc-ov-card wc-ov-recipes" aria-labelledby="latest-recipes-heading">

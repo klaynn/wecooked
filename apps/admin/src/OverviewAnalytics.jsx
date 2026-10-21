@@ -3,13 +3,18 @@ import {
   Area, Bar, CartesianGrid, Cell, ComposedChart, Line, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
-import { selectedDailyBuckets, validOverview } from './AnalyticsOverview.jsx';
+import { validOverview } from './AnalyticsOverview.jsx';
 import { forecastSeries } from './simpleForecast.js';
+import { ACTIVITY_KEYS } from './activityApi.js';
 
 const PERIODS = [7, 30, 90];
 const SERIES = {
   postsCreated: { label: 'Community posts', unit: 'posts' },
   accountsRegistered: { label: 'New accounts', unit: 'accounts' },
+  // Admin-only activity series (separate endpoint); shown once that data has loaded.
+  firstPublications: { label: 'First publications', unit: 'recipes published' },
+  favoriteAdds: { label: 'Favorite adds', unit: 'favorites' },
+  cookFinishAccountDays: { label: 'Cook Finish account-days', unit: 'account-days' },
 };
 const TREND_WINDOW = 7;
 
@@ -64,12 +69,21 @@ function Placeholder({ message }) {
   </section>;
 }
 
-export default function OverviewAnalytics({ state }) {
+export default function OverviewAnalytics({ state, activity = { status: 'idle', data: null }, initialSeries = 'postsCreated' }) {
   const [days, setDays] = useState(30);
-  const [series, setSeries] = useState('postsCreated');
+  const [selectedSeries, setSeries] = useState(initialSeries);
 
   const ready = state.status === 'ready' && validOverview(state.data);
-  const all = ready ? state.data.daily.buckets : [];
+  const baseBuckets = ready ? state.data.daily.buckets : [];
+  // Merge the activity series only when it covers exactly the same 90 Manila days.
+  const activityBuckets = activity.status === 'ready' ? activity.data.daily.buckets : null;
+  const merged = ready && activityBuckets && activityBuckets.length === baseBuckets.length
+    && activityBuckets.every((bucket, index) => bucket.localDate === baseBuckets[index].localDate);
+  const all = useMemo(() => (merged
+    ? baseBuckets.map((bucket, index) => ({ ...bucket, ...Object.fromEntries(ACTIVITY_KEYS.map((key) => [key, activityBuckets[index][key]])) }))
+    : baseBuckets), [merged, baseBuckets, activityBuckets]);
+  const available = Object.keys(SERIES).filter((key) => key === 'postsCreated' || key === 'accountsRegistered' || merged);
+  const series = available.includes(selectedSeries) ? selectedSeries : 'postsCreated';
 
   // Trailing 7-day average over the full 90-day history, so the trend line is
   // already warmed up on the first visible day of every window.
@@ -77,12 +91,9 @@ export default function OverviewAnalytics({ state }) {
     const slice = all.slice(Math.max(0, index - TREND_WINDOW + 1), index + 1);
     return {
       ...bucket,
-      trend: {
-        postsCreated: round1(sum(slice, 'postsCreated') / slice.length),
-        accountsRegistered: round1(sum(slice, 'accountsRegistered') / slice.length),
-      },
+      trend: Object.fromEntries(available.map((key) => [key, round1(sum(slice, key) / slice.length)])),
     };
-  }), [all]);
+  }), [all, available.length]);
 
   const forecast = useMemo(() => forecastSeries(all, series), [all, series]);
 
@@ -97,7 +108,8 @@ export default function OverviewAnalytics({ state }) {
   }
 
   const { accounts, communityPosts, generatedAtUtc } = state.data;
-  const selected = selectedDailyBuckets(state.data, days);
+  // Totals come from the merged buckets so the activity series (not in the overview payload) are counted too.
+  const selected = PERIODS.includes(days) ? all.slice(-days) : [];
   const history = withTrend.slice(-days).map((bucket) => ({ ...bucket, trend: bucket.trend[series] }));
   // Projected days continue the chart to the right: next 7 days in the 7-day view, next 30 otherwise.
   const horizon = days === 7 ? 'next7' : 'next30';
@@ -115,7 +127,7 @@ export default function OverviewAnalytics({ state }) {
   const peak = selected.reduce((best, bucket) => (bucket[series] > best[series] ? bucket : best), selected[0]);
   const hasData = total > 0;
   const lastIndex = history.length - 1;
-  const other = series === 'postsCreated' ? 'accountsRegistered' : 'postsCreated';
+  const other = series === 'accountsRegistered' ? 'postsCreated' : 'accountsRegistered';
   const roles = [
     ['User', accounts.byRole.user, 'user'],
     ['Moderator', accounts.byRole.moderator, 'moderator'],
@@ -126,7 +138,7 @@ export default function OverviewAnalytics({ state }) {
 
   return <section className="wc-ov-card wc-ov-analytics" aria-label="Analytics">
     <header className="wc-ov-card-head">
-      <div><h2>Analytics</h2><p>Retained accounts and community posts · Asia/Manila · updated {updated}. Counts are retained records, not usage; the current day is partial.</p></div>
+      <div><h2>Analytics</h2><p>Retained accounts, posts and catalog activity · Asia/Manila · updated {updated}. Counts are retained records, not usage; the current day is partial.</p></div>
       <div className="wc-ov-segment" role="group" aria-label="Reporting period">
         {PERIODS.map((value) => <button key={value} type="button" aria-pressed={days === value}
           onClick={() => setDays(value)}>{value} days</button>)}
@@ -136,7 +148,7 @@ export default function OverviewAnalytics({ state }) {
     <div className="wc-ov-analytics-body">
       <div className="wc-ov-analytics-main">
         <div className="wc-ov-series-tabs" role="group" aria-label="Chart series">
-          {Object.entries(SERIES).map(([key, meta]) => <button key={key} type="button" aria-pressed={series === key}
+          {available.map((key) => [key, SERIES[key]]).map(([key, meta]) => <button key={key} type="button" aria-pressed={series === key}
             onClick={() => setSeries(key)}>{meta.label}</button>)}
         </div>
         <div className="wc-ov-bignum">
