@@ -21,6 +21,46 @@ export function validGapList(data) {
     && Number.isSafeInteger(data.limit) && data.limit > 0;
 }
 
+export function getCatalogOverview() {
+  return api.get('/catalog-insights/overview');
+}
+
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+const hasKeys = (value, keys) => value && typeof value === 'object' && !Array.isArray(value)
+  && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+const allCounts = (value, keys) => hasKeys(value, keys) && keys.every((key) => isCount(value[key]));
+const ADDED = ['recipes', 'ingredients', 'substitutions'];
+
+export function validCatalogOverview(data) {
+  if (!hasKeys(data, ['generatedAtUtc', 'recipes', 'reviewQueue', 'ingredients', 'substitutions', 'recent'])) return false;
+  const queue = data.reviewQueue;
+  const queueOk = hasKeys(queue, ['waiting', 'oldestSubmittedAt']) && isCount(queue.waiting)
+    && (queue.oldestSubmittedAt === null
+      || (typeof queue.oldestSubmittedAt === 'string' && new Date(queue.oldestSubmittedAt).toISOString() === queue.oldestSubmittedAt));
+  return Number.isFinite(Date.parse(data.generatedAtUtc))
+    && allCounts(data.recipes, ['published', 'draft', 'pendingReview', 'sentBack', 'archived'])
+    && queueOk && queue.waiting === data.recipes.pendingReview
+    && (queue.waiting > 0 || queue.oldestSubmittedAt === null)
+    && allCounts(data.ingredients, ['active', 'inactive', 'activeWithoutAliases'])
+    && data.ingredients.activeWithoutAliases <= data.ingredients.active
+    && allCounts(data.substitutions, ['active', 'inactive', 'activeIngredients', 'ingredientsWithSubstitute'])
+    && data.substitutions.activeIngredients === data.ingredients.active
+    && data.substitutions.ingredientsWithSubstitute <= data.substitutions.activeIngredients
+    && hasKeys(data.recent, ['days7', 'days30'])
+    && allCounts(data.recent.days7, ADDED) && allCounts(data.recent.days30, ADDED)
+    && ADDED.every((key) => data.recent.days7[key] <= data.recent.days30[key]);
+}
+
+export async function loadCatalogOverview(request = getCatalogOverview) {
+  try {
+    const data = await request();
+    return validCatalogOverview(data) ? { status: 'ready', data } : { status: 'error', data: null };
+  } catch (error) {
+    if (error?.status === 401 || error?.status === 403) return { status: 'denied', data: null };
+    return { status: 'error', data: null };
+  }
+}
+
 export async function loadSubstitutionGaps(request = getSubstitutionGaps) {
   try {
     const data = await request();

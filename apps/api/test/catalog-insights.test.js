@@ -129,3 +129,77 @@ test('moderator and admin both receive the fixed envelope, no-store', async (t) 
     assert.equal(response.headers['cache-control'], 'no-store');
   }
 });
+
+const OVERVIEW = '/api/v1/catalog-insights/overview';
+
+test('buildOverview shapes counts, coverage and the review queue', () => {
+  const result = service.buildOverview({
+    recipes: { published: 10, draft: 3, pendingReview: 2, sentBack: 1, archived: 4, oldestPendingSubmittedAt: new Date('2026-10-10T00:00:00Z') },
+    ingredients: { active: 50, inactive: 5, activeWithoutAliases: 7 },
+    substitutions: { active: 20, inactive: 2 },
+    ingredientsWithSubstitute: 12,
+    recent: { days7: { recipes: 1, ingredients: 2, substitutions: 3 }, days30: { recipes: 4, ingredients: 5, substitutions: 6 } },
+    now: new Date('2026-10-21T00:00:00Z'),
+  });
+  assert.deepEqual(result.recipes, { published: 10, draft: 3, pendingReview: 2, sentBack: 1, archived: 4 });
+  assert.deepEqual(result.reviewQueue, { waiting: 2, oldestSubmittedAt: '2026-10-10T00:00:00.000Z' });
+  assert.deepEqual(result.substitutions, { active: 20, inactive: 2, activeIngredients: 50, ingredientsWithSubstitute: 12 });
+  assert.equal(result.generatedAtUtc, '2026-10-21T00:00:00.000Z');
+  assert.deepEqual(result.recent.days30, { recipes: 4, ingredients: 5, substitutions: 6 });
+});
+
+test('empty review queue reports null oldest; coverage never exceeds active ingredients', () => {
+  const result = service.buildOverview({
+    recipes: { published: 0, draft: 0, pendingReview: 0, sentBack: 0, archived: 0, oldestPendingSubmittedAt: null },
+    ingredients: { active: 3, inactive: 0, activeWithoutAliases: 0 },
+    substitutions: { active: 0, inactive: 0 }, ingredientsWithSubstitute: 9,
+    recent: { days7: { recipes: 0, ingredients: 0, substitutions: 0 }, days30: { recipes: 0, ingredients: 0, substitutions: 0 } },
+    now: new Date('2026-10-21T00:00:00Z'),
+  });
+  assert.equal(result.reviewQueue.oldestSubmittedAt, null);
+  assert.equal(result.substitutions.ingredientsWithSubstitute, 3);
+});
+
+test('getOverview joins the repository reads and uses Manila 7/30 day starts', async (t) => {
+  const starts = [];
+  t.mock.method(repository, 'recipeCounts', async () => ({ published: 1, draft: 0, pendingReview: 0, sentBack: 0, archived: 0, oldestPendingSubmittedAt: null }));
+  t.mock.method(repository, 'ingredientCounts', async () => ({ active: 2, inactive: 0, activeWithoutAliases: 1 }));
+  t.mock.method(repository, 'substitutionCounts', async () => ({ active: 1, inactive: 0 }));
+  t.mock.method(repository, 'ingredientsWithSubstitute', async () => 1);
+  t.mock.method(repository, 'createdSince', async (since) => { starts.push(since.toISOString()); return { recipes: 0, ingredients: 0, substitutions: 0 }; });
+  const result = await service.getOverview(new Date('2026-10-12T17:00:00Z')); // Manila 2026-10-13
+  assert.deepEqual(starts, ['2026-10-06T16:00:00.000Z', '2026-09-13T16:00:00.000Z']); // Manila 10-07 and 09-14
+  assert.equal(result.substitutions.ingredientsWithSubstitute, 1);
+});
+
+test('7-day counts never exceed 30-day counts when the two reads race', async (t) => {
+  const reads = [{ recipes: 5, ingredients: 0, substitutions: 2 }, { recipes: 4, ingredients: 0, substitutions: 2 }];
+  t.mock.method(repository, 'recipeCounts', async () => ({ published: 0, draft: 0, pendingReview: 0, sentBack: 0, archived: 0, oldestPendingSubmittedAt: null }));
+  t.mock.method(repository, 'ingredientCounts', async () => ({ active: 0, inactive: 0, activeWithoutAliases: 0 }));
+  t.mock.method(repository, 'substitutionCounts', async () => ({ active: 0, inactive: 0 }));
+  t.mock.method(repository, 'ingredientsWithSubstitute', async () => 0);
+  t.mock.method(repository, 'createdSince', async () => reads.shift());
+  const result = await service.getOverview(new Date('2026-10-12T17:00:00Z'));
+  assert.equal(result.recent.days7.recipes, 4);
+  assert.equal(result.recent.days30.recipes, 4);
+});
+
+test('overview route: 401, 403 for consumer, 400 for query, 200 for moderator and admin', async (t) => {
+  assert.equal((await request(app).get(OVERVIEW)).status, 401);
+  let role = 'user';
+  t.mock.method(sessions, 'findActiveById', async () => ({ _id: SESSION_ID, userId: USER_ID, securityGeneration: 0 }));
+  t.mock.method(users, 'findById', async () => ({ _id: USER_ID, role, status: 'active', sessionGeneration: 0 }));
+  const data = { generatedAtUtc: 'x' };
+  t.mock.method(service, 'getOverview', async () => data);
+  const call = (suffix = '') => request(app).get(OVERVIEW + suffix)
+    .set('Authorization', `Bearer ${signAccessToken({ userId: USER_ID, role, sessionId: SESSION_ID })}`);
+  assert.equal((await call()).status, 403);
+  role = 'moderator';
+  assert.equal((await call('?x=1')).status, 400);
+  for (role of ['moderator', 'admin']) {
+    const response = await call();
+    assert.equal(response.status, 200, role);
+    assert.deepEqual(response.body, { success: true, data });
+    assert.equal(response.headers['cache-control'], 'no-store');
+  }
+});

@@ -6,4 +6,8 @@ const getSubstitutionGaps = asyncHandler(async (req, res) => {
   sendSuccess(res, await service.getSubstitutionGaps());
 });
 
-module.exports = { getSubstitutionGaps };
+const getOverview = asyncHandler(async (req, res) => {
+  sendSuccess(res, await service.getOverview());
+});
+
+module.exports = { getSubstitutionGaps, getOverview };

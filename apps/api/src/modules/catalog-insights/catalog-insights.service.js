@@ -38,4 +38,43 @@ async function getSubstitutionGaps(now = new Date()) {
   return buildGapList({ ingredients, coveredIds, usage, misses });
 }
 
-module.exports = { buildGapList, getSubstitutionGaps, LIMIT, MIN_MISSES };
+function buildOverview({ recipes, ingredients, substitutions, ingredientsWithSubstitute, recent, now }) {
+  const { oldestPendingSubmittedAt, ...recipeCounts } = recipes;
+  return {
+    generatedAtUtc: now.toISOString(),
+    recipes: recipeCounts,
+    reviewQueue: {
+      waiting: recipeCounts.pendingReview,
+      oldestSubmittedAt: oldestPendingSubmittedAt ? new Date(oldestPendingSubmittedAt).toISOString() : null,
+    },
+    ingredients,
+    substitutions: {
+      ...substitutions,
+      activeIngredients: ingredients.active,
+      ingredientsWithSubstitute: Math.min(ingredientsWithSubstitute, ingredients.active),
+    },
+    recent,
+  };
+}
+
+// The 7- and 30-day counts are separate reads; keep the shorter window from exceeding the longer.
+function clampWindow(shorter, longer) {
+  return Object.fromEntries(Object.entries(shorter).map(([key, value]) => [key, Math.min(value, longer[key])]));
+}
+
+async function getOverview(now = new Date()) {
+  const today = manilaDay(now).getTime();
+  const [recipes, ingredients, substitutions, withSubstitute, days7, days30] = await Promise.all([
+    repository.recipeCounts(),
+    repository.ingredientCounts(),
+    repository.substitutionCounts(),
+    repository.ingredientsWithSubstitute(),
+    repository.createdSince(new Date(today - 6 * DAY_MS)),
+    repository.createdSince(new Date(today - 29 * DAY_MS)),
+  ]);
+  return buildOverview({
+    recipes, ingredients, substitutions, ingredientsWithSubstitute: withSubstitute, recent: { days7: clampWindow(days7, days30), days30 }, now,
+  });
+}
+
+module.exports = { buildGapList, getSubstitutionGaps, buildOverview, getOverview, LIMIT, MIN_MISSES };

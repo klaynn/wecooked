@@ -20,6 +20,15 @@ function rejectQuery(req, res, next) {
 }
 
 router.get(
+  '/overview',
+  noStore,
+  authenticate,
+  requireCapability(CAPABILITIES.CATALOG_READ_ALL),
+  rejectQuery,
+  controller.getOverview
+);
+
+router.get(
   '/substitution-gaps',
   noStore,
   authenticate,
