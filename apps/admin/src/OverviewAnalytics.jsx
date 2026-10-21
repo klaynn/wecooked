@@ -4,6 +4,7 @@ import {
 } from 'recharts';
 import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
 import { selectedDailyBuckets, validOverview } from './AnalyticsOverview.jsx';
+import { forecastSeries } from './simpleForecast.js';
 
 const PERIODS = [7, 30, 90];
 const SERIES = {
@@ -70,6 +71,8 @@ export default function OverviewAnalytics({ state }) {
       },
     };
   }), [all]);
+
+  const forecast = useMemo(() => forecastSeries(all, series), [all, series]);
 
   if (!ready) {
     return <Placeholder message={{
@@ -159,6 +162,18 @@ export default function OverviewAnalytics({ state }) {
           <span className="wc-ov-rail-label">Daily average</span>
           <strong>{average >= 10 ? Math.round(average) : average.toFixed(1)}</strong>
           <small>{hasData ? `Best day: ${peak[series]} on ${dayFormat.format(parseLocalDate(peak.localDate))}` : 'No activity in this window'}</small>
+        </div>
+        <div className="wc-ov-rail-card" aria-label="Estimate">
+          <span className="wc-ov-rail-label">Estimate · {SERIES[series].label}</span>
+          {[['next7', 'Next 7 days'], ['next30', 'Next 30 days']].map(([key, label]) => {
+            const result = forecast[key];
+            return <p key={key}><small>{label}</small>{' '}
+              {result.status === 'ok'
+                ? <><strong>≈ {result.expected}</strong> <small>(likely {result.low}–{result.high})</small></>
+                : <small>{result.status === 'insufficient_history' ? 'Not enough history yet' : 'No reliable estimate'}</small>}
+            </p>;
+          })}
+          <small>Based on retained records; shown only when the weekly estimate is at least as good as “same as last week” over the last 4 weeks. The 30-day figure reuses that check.</small>
         </div>
         <div className="wc-ov-rail-card">
           <span className="wc-ov-rail-label">{SERIES[other].label}</span>
