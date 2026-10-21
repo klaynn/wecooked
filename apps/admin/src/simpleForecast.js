@@ -15,17 +15,24 @@ function sameWeekday(history, target) {
   return picked;
 }
 
-function project(history, days) {
+const round1 = (value) => Math.round(value * 10) / 10;
+
+// `daily` is one entry per future day for the chart; the totals feed the card. `skip` days are left out after the
+// history ends (the live forecast skips today, which is still partial; the backtest skips none).
+function project(history, days, skip = 0) {
   let expected = 0;
   let low = 0;
   let high = 0;
+  const daily = [];
   for (let step = 1; step <= days; step += 1) {
-    const samples = sameWeekday(history, history.length - 1 + step);
-    expected += samples.reduce((sum, value) => sum + value, 0) / samples.length;
+    const samples = sameWeekday(history, history.length - 1 + skip + step);
+    const mean = samples.reduce((sum, value) => sum + value, 0) / samples.length;
+    expected += mean;
     low += Math.min(...samples);
     high += Math.max(...samples);
+    daily.push({ expected: round1(mean), low: Math.min(...samples), high: Math.max(...samples) });
   }
-  return { expected: Math.round(expected), low, high };
+  return { expected: Math.round(expected), low, high, daily };
 }
 
 function beatsLastWeek(history) {
@@ -51,7 +58,7 @@ export function forecastSeries(buckets, field) {
     let result;
     if (history.length < MIN_HISTORY_DAYS[days]) result = { status: 'insufficient_history' };
     else if (!reliable) result = { status: 'no_reliable_estimate' };
-    else result = { status: 'ok', ...project(history, days) };
+    else result = { status: 'ok', ...project(history, days, 1) };
     return [`next${days}`, result];
   }));
 }

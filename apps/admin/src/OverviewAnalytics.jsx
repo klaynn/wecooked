@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Bar, CartesianGrid, Cell, ComposedChart, Line, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area, Bar, CartesianGrid, Cell, ComposedChart, Line, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
 import { selectedDailyBuckets, validOverview } from './AnalyticsOverview.jsx';
@@ -21,6 +21,11 @@ const parseLocalDate = (localDate) => new Date(`${localDate}T00:00:00.000Z`);
 const tickLabel = (localDate, days) => (days <= 7 ? weekdayFormat : dayFormat).format(parseLocalDate(localDate));
 const sum = (buckets, field) => buckets.reduce((total, bucket) => total + bucket[field], 0);
 const round1 = (value) => Math.round(value * 10) / 10;
+const addDays = (localDate, count) => {
+  const next = parseLocalDate(localDate);
+  next.setUTCDate(next.getUTCDate() + count);
+  return next.toISOString().slice(0, 10);
+};
 
 function Delta({ current, previous }) {
   if (previous == null) return <span className="wc-ov-delta flat">No earlier window to compare</span>;
@@ -38,6 +43,13 @@ function Delta({ current, previous }) {
 function ChartTooltip({ active, payload, series }) {
   if (!active || !payload?.length) return null;
   const row = payload[0].payload;
+  if (row.isProjected) {
+    return <div className="wc-ov-tooltip">
+      <span>{longDayFormat.format(parseLocalDate(row.localDate))} · estimate</span>
+      <strong>≈ {row.projected} <small>{SERIES[series].unit}</small></strong>
+      <em>likely {row.low}–{row.high}</em>
+    </div>;
+  }
   return <div className="wc-ov-tooltip">
     <span>{longDayFormat.format(parseLocalDate(row.localDate))}</span>
     <strong>{row[series]} <small>{SERIES[series].unit}</small></strong>
@@ -86,13 +98,23 @@ export default function OverviewAnalytics({ state }) {
 
   const { accounts, communityPosts, generatedAtUtc } = state.data;
   const selected = selectedDailyBuckets(state.data, days);
-  const chartData = withTrend.slice(-days).map((bucket) => ({ ...bucket, trend: bucket.trend[series] }));
+  const history = withTrend.slice(-days).map((bucket) => ({ ...bucket, trend: bucket.trend[series] }));
+  // Projected days continue the chart to the right: next 7 days in the 7-day view, next 30 otherwise.
+  const horizon = days === 7 ? 'next7' : 'next30';
+  const estimate = forecast[horizon];
+  const projected = estimate.status === 'ok'
+    ? estimate.daily.map((day, index) => ({
+      localDate: addDays(all[all.length - 1].localDate, index + 1),
+      isProjected: true, projected: day.expected, low: day.low, high: day.high, range: [day.low, day.high],
+    }))
+    : [];
+  const chartData = [...history, ...projected];
   const previous = days * 2 <= all.length ? all.slice(-days * 2, -days) : null;
   const total = sum(selected, series);
   const average = total / selected.length;
   const peak = selected.reduce((best, bucket) => (bucket[series] > best[series] ? bucket : best), selected[0]);
   const hasData = total > 0;
-  const lastIndex = chartData.length - 1;
+  const lastIndex = history.length - 1;
   const other = series === 'postsCreated' ? 'accountsRegistered' : 'postsCreated';
   const roles = [
     ['User', accounts.byRole.user, 'user'],
@@ -131,11 +153,16 @@ export default function OverviewAnalytics({ state }) {
                 minTickGap={days <= 7 ? 4 : 40} tickMargin={10} tickFormatter={(value) => tickLabel(value, days)} />
               <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={44}
                 domain={[0, (max) => Math.max(max, 3)]} tickCount={4} />
+              {projected.length > 0 && <ReferenceLine x={history[lastIndex].localDate} stroke="var(--text-muted)" strokeDasharray="2 4"
+                label={{ value: 'Estimate →', position: 'insideTopRight', fill: 'var(--text-muted)', fontSize: 11 }} />}
               <Tooltip content={<ChartTooltip series={series} />} cursor={{ fill: 'var(--ov-wash)', radius: 6 }} />
-              <Bar dataKey={series} radius={[6, 6, 0, 0]} isAnimationActive={false}>
+              {projected.length > 0 && <Area type="monotone" dataKey="range" stroke="none" fill="var(--ov-sage)" fillOpacity={0.1} isAnimationActive={false} />}
+              <Bar dataKey={series} stackId="day" radius={[6, 6, 0, 0]} isAnimationActive={false}>
                 {chartData.map((bucket, index) => <Cell key={bucket.localDate}
                   fill={index === lastIndex ? 'var(--ov-gold)' : 'var(--ov-bar)'} />)}
               </Bar>
+              {projected.length > 0 && <Bar dataKey="projected" stackId="day" radius={[6, 6, 0, 0]} isAnimationActive={false}
+                fill="var(--ov-sage)" fillOpacity={0.45} />}
               <Line type="monotone" dataKey="trend" stroke="var(--primary)" strokeWidth={2.75} dot={false}
                 activeDot={{ r: 5, stroke: 'var(--surface)', strokeWidth: 2, fill: 'var(--primary)' }} isAnimationActive={false} />
             </ComposedChart>
@@ -145,6 +172,7 @@ export default function OverviewAnalytics({ state }) {
           <span><i className="bar" /> Daily {SERIES[series].unit}</span>
           <span><i className="trend" /> {TREND_WINDOW}-day average</span>
           <span><i className="today" /> Today (partial day)</span>
+          {projected.length > 0 && <span><i className="projected" /> Estimate, next {projected.length} days (shaded: likely range)</span>}
         </div>
 
         <details className="wc-ov-data">
@@ -152,7 +180,8 @@ export default function OverviewAnalytics({ state }) {
           <div className="wc-ov-data-wrap"><table>
             <caption>{SERIES[series].label}, last {days} Manila calendar days</caption>
             <thead><tr><th scope="col">Manila date</th><th scope="col">Count</th></tr></thead>
-            <tbody>{selected.map((bucket) => <tr key={bucket.localDate}><th scope="row">{bucket.localDate}</th><td>{bucket[series]}</td></tr>)}</tbody>
+            <tbody>{selected.map((bucket) => <tr key={bucket.localDate}><th scope="row">{bucket.localDate}</th><td>{bucket[series]}</td></tr>)}
+              {projected.map((day) => <tr key={day.localDate}><th scope="row">{day.localDate} (estimate)</th><td>≈ {day.projected} (likely {day.low}–{day.high})</td></tr>)}</tbody>
           </table></div>
         </details>
       </div>

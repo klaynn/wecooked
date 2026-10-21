@@ -30,6 +30,7 @@ const rechartsMock = {
       export const BarChart = chart('bar');
       export const PieChart = chart('pie');
       export const Line = series('line');
+      export const Area = series('area');
       export const Bar = series('bar');
       export const Pie = ({ data, dataKey, nameKey }) => React.createElement('span', {
         'data-series-kind': 'pie', 'data-points': JSON.stringify(data),
@@ -378,14 +379,16 @@ test('mounted selectors change the period, series, chart data and table without 
       }
       const chart = first(mounted.container,
         (node) => node.getAttribute?.('data-chart-kind') === 'composed', 'composed chart');
-      const points = JSON.parse(chart.getAttribute('data-points'));
+      // Projected estimate days (if any) continue the chart to the right; this test is about the selected history.
+      const points = JSON.parse(chart.getAttribute('data-points')).filter((point) => !point.isProjected);
       assert.deepEqual(points.map((point) => point.localDate), selected.map((bucket) => bucket.localDate));
       assert.deepEqual(points.map((point) => point[field]), selected.map((bucket) => bucket[field]));
       const bar = first(chart, (node) => node.getAttribute?.('data-series-kind') === 'bar', 'bar series');
       assert.equal(bar.getAttribute('data-series-key'), field);
       const table = first(mounted.container, (node) => node.tagName === 'TABLE', 'data table');
       const rows = descendants(table, (node) => node.tagName === 'TR');
-      assert.equal(rows.length, days + 1);
+      const historyRows = rows.filter((row) => !/(estimate)/.test(row.textContent));
+      assert.equal(historyRows.length, days + 1);
       for (let index = 0; index < selected.length; index += 1) {
         const cells = descendants(rows[index + 1],
           (node) => node.tagName === 'TH' || node.tagName === 'TD');
@@ -427,4 +430,35 @@ test('a missing daily response clears prior numbers instead of keeping them', as
   } finally {
     await mounted.unmount();
   }
+});
+
+test('a reliable estimate continues the chart with projected days, a range, a legend entry and table rows', () => {
+  const base = data();
+  const pattern = [1, 4, 4, 4, 4, 4, 1];
+  const buckets = base.daily.buckets.map((bucket) => ({
+    ...bucket, postsCreated: pattern[new Date(bucket.localDate + 'T00:00:00.000Z').getUTCDay()],
+  }));
+  buckets[89].postsCreated = 0;
+  const periods = Object.fromEntries([7, 30, 90].map((days) => [`days${days}`, {
+    ...base.periods[`days${days}`],
+    postsCreated: buckets.slice(-days).reduce((total, bucket) => total + bucket.postsCreated, 0),
+  }]));
+  const html = markup({ status: 'ready', data: { ...base, daily: { buckets }, periods } });
+  const points = JSON.parse(/data-chart-kind="composed" data-points="([^"]*)"/.exec(html)[1].replace(/&quot;/g, '"'));
+  const projected = points.filter((point) => point.isProjected);
+  assert.equal(points.length, 60);
+  assert.equal(projected.length, 30);
+  assert.equal(projected[0].localDate, '2026-10-13'); // the day after the partial "today"
+  assert.ok(projected.every((point) => point.low <= point.projected && point.projected <= point.high));
+  assert.match(html, /Estimate, next 30 days/);
+  assert.ok(html.includes('2026-10-13 (estimate)'));
+  assert.match(html, /data-series-key="range"/);
+});
+
+test('with too little history no projected days are drawn', () => {
+  const html = markup({ status: 'ready', data: data() });
+  const points = JSON.parse(/data-chart-kind="composed" data-points="([^"]*)"/.exec(html)[1].replace(/&quot;/g, '"'));
+  assert.equal(points.length, 30);
+  assert.ok(points.every((point) => !point.isProjected));
+  assert.doesNotMatch(html, /Estimate, next/);
 });

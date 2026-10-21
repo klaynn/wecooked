@@ -106,6 +106,7 @@
 .wc-admin .wc-ov-legend .bar { width: 10px; height: 12px; border-radius: 3px 3px 0 0; background: var(--ov-bar); }
 .wc-admin .wc-ov-legend .trend { width: 18px; height: 3px; border-radius: 2px; background: var(--primary); }
 .wc-admin .wc-ov-legend .today { width: 10px; height: 12px; border-radius: 3px 3px 0 0; background: var(--ov-gold); }
+.wc-admin .wc-ov-legend .projected { width: 10px; height: 12px; border-radius: 3px 3px 0 0; background: color-mix(in srgb, var(--ov-sage) 45%, transparent); }
 .wc-admin .wc-ov-data { margin-top: 8px; }
 .wc-admin .wc-ov-data summary { padding: 6px 0; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
 .wc-admin .wc-ov-data-wrap { max-height: 220px; overflow: auto; }

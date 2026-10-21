@@ -78,3 +78,20 @@ test('a tie with last week (perfectly repeating pattern) is shown, not withheld'
   assert.equal(out.next7.status, 'ok');
   assert.equal(out.next7.expected, 28);
 });
+
+test('ok results carry one value per future day that add up to the total', () => {
+  const pattern = [2, 5, 5, 5, 5, 5, 2]; // Sun..Sat
+  const rows = buckets((_, dow) => pattern[dow]);
+  const out = f(rows);
+  assert.equal(out.next7.daily.length, 7);
+  assert.equal(out.next30.daily.length, 30);
+  // Last bucket is a Monday (today); the first projected day is Tuesday.
+  assert.deepEqual(out.next7.daily.map((day) => day.expected), [5, 5, 5, 5, 2, 2, 5]);
+  assert.equal(out.next7.daily.reduce((total, day) => total + day.expected, 0), out.next7.expected);
+  for (const day of out.next30.daily) assert.ok(day.low <= day.expected && day.expected <= day.high);
+});
+
+test('withheld results carry no daily values', () => {
+  const out = f(buckets(() => 0));
+  assert.equal(out.next7.daily, undefined);
+});
