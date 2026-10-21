@@ -17,7 +17,7 @@ function runSavedPipeline(pipeline, bookmarkRows, postRows) {
   for (const stage of pipeline) {
     if (stage.$match) {
       rows = rows.filter((row) => Object.entries(stage.$match)
-        .every(([key, value]) => String(row[key]) === String(value)));
+        .every(([key, value]) => (value === null ? row[key] == null : String(row[key]) === String(value))));
     } else if (stage.$lookup) {
       rows = rows.map((row) => ({
         ...row,
@@ -89,7 +89,7 @@ test('feed repository applies deterministic newest-first sort and bounded pagina
 
   assert.equal(communityRepository.findMany({ skip: 20, limit: 10 }), query);
   assert.deepEqual(calls, [
-    ['find', {}],
+    ['find', { removedAt: null }],
     ['sort', { createdAt: -1, _id: -1 }],
     ['skip', 20],
     ['limit', 10],
@@ -103,7 +103,7 @@ test('delete repository scopes the atomic query by both post and author', (t) =>
     return null;
   });
   communityRepository.deleteOwnedById('post', 'author');
-  assert.deepEqual(filter, { _id: 'post', authorId: 'author' });
+  assert.deepEqual(filter, { _id: 'post', authorId: 'author', removedAt: null });
 });
 
 test('Following repository scopes deterministic post reads and counts to authoritative authors', (t) => {
@@ -119,11 +119,11 @@ test('Following repository scopes deterministic post reads and counts to authori
   assert.equal(communityRepository.findManyByAuthorIds(authorIds, { skip: 10, limit: 5 }), query);
   assert.equal(communityRepository.countPostsByAuthorIds(authorIds), 2);
   assert.deepEqual(calls, [
-    ['find', { authorId: { $in: authorIds } }],
+    ['find', { authorId: { $in: authorIds }, removedAt: null }],
     ['sort', { createdAt: -1, _id: -1 }],
     ['skip', 10],
     ['limit', 5],
-    ['count', { authorId: { $in: authorIds } }],
+    ['count', { authorId: { $in: authorIds }, removedAt: null }],
   ]);
 });
 
@@ -200,9 +200,10 @@ test('Saved repository joins existing posts, sorts by post chronology, then pagi
   assert.equal(pipeline[1].$lookup.localField, 'postId');
   assert.equal(pipeline[1].$lookup.foreignField, '_id');
   assert.deepEqual(pipeline[3], { $replaceRoot: { newRoot: '$post' } });
-  assert.deepEqual(pipeline[4], { $sort: { createdAt: -1, _id: -1 } });
-  assert.equal(JSON.stringify(pipeline[4]).includes('bookmark'), false);
-  assert.deepEqual(pipeline[5], {
+  assert.deepEqual(pipeline[4], { $match: { removedAt: null } });
+  assert.deepEqual(pipeline[5], { $sort: { createdAt: -1, _id: -1 } });
+  assert.equal(JSON.stringify(pipeline[5]).includes('bookmark'), false);
+  assert.deepEqual(pipeline[6], {
     $facet: { items: [{ $skip: 2 }, { $limit: 1 }], metadata: [{ $count: 'total' }] },
   });
 });
@@ -253,7 +254,7 @@ test('comment repository delegates bounded creation and deterministic post pagin
   assert.equal(created, document);
   assert.equal(communityCommentRepository.findManyByPostId('post', { skip: 20, limit: 10 }), query);
   assert.deepEqual(calls, [
-    ['find', { postId: 'post' }],
+    ['find', { postId: 'post', removedAt: null }],
     ['sort', { createdAt: -1, _id: -1 }],
     ['skip', 20],
     ['limit', 10],
@@ -270,10 +271,10 @@ test('comment repository keeps ownership atomic and cleanup scopes exact', (t) =
   communityCommentRepository.deleteByPostId('post');
   communityCommentRepository.countByPostId('post');
   assert.deepEqual(calls, [
-    ['one', { _id: 'comment', authorId: 'author' }],
+    ['one', { _id: 'comment', authorId: 'author', removedAt: null }],
     ['one', { _id: 'comment' }],
     ['many', { postId: 'post' }],
-    ['count', { postId: 'post' }],
+    ['count', { postId: 'post', removedAt: null }],
   ]);
 });
 

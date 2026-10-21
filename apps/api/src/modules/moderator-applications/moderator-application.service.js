@@ -4,6 +4,7 @@ const { runPrivilegedAuditTransaction } = require('../users/user.service');
 const { AppError } = require('../../shared/errors/app-error');
 const auditService = require('../audit/audit.service');
 const envConfig = require('../../config/env');
+const staffNotifications = require('../notifications/staff-notification.service');
 const { moderatorProbationState } = require('../users/moderator-probation');
 const {
   MODERATOR_GUIDELINES_VERSION,
@@ -113,11 +114,19 @@ async function apply(userId, { statement, guidelinesAccepted, now = new Date() }
   }
 
   try {
-    return await applicationRepository.createPending(userId, {
+    const created = await applicationRepository.createPending(userId, {
       statement: normalizedStatement,
       guidelinesAcceptedAt: now,
       guidelinesVersion: MODERATOR_GUIDELINES_VERSION,
     });
+    staffNotifications.notifyAdmins({
+      type: 'applicationSubmitted',
+      eventKey: `applicationSubmitted:${created?._id ?? userId}`,
+      title: 'New moderator application',
+      body: `${user.name || 'Someone'} applied to become a moderator.`,
+      action: { kind: 'tab', tab: 'staff' },
+    });
+    return created;
   } catch (error) {
     // The unique partial index is authoritative for concurrent requests. Do
     // not expose Mongo's index name/key payload.

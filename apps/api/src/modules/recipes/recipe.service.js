@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const { createHash } = require('node:crypto');
 const ingredientService = require('../ingredients/ingredient.service');
 const userService = require('../users/user.service');
+const staffNotifications = require('../notifications/staff-notification.service');
 const { AppError } = require('../../shared/errors/app-error');
 const imageProvider = require('../uploads/cloudinary-image.provider');
 const { toDuplicateCandidateRecipe, toPublicNutrition } = require('./recipe.serializer');
@@ -1335,6 +1336,9 @@ async function updateRecipe(id, patch, { actorId, actorSessionId, now = new Date
   // compatibility handling below.
   if (existing.publicationStatus === 'published') {
     assertLegacyPublishedComplete(merged);
+    if (existing.imageUrl && !merged.imageUrl) {
+      throw incompleteRecipeError([{ path: ['imageUrl'], message: 'A photo is required before this recipe can be published.' }]);
+    }
   } else if (effectivePublicationStatus(existing) === 'published') {
     // Legacy records were created under the complete contract. Prevent the
     // only structurally-valid PATCH operations that could make one
@@ -1631,6 +1635,16 @@ async function submitRecipeForReview(id, { expectedUpdatedAt, duplicateReview } 
       return { winner: true, recipe: submitted };
     },
   });
+  staffNotifications.notifyAdmins(async () => {
+    const [submitter] = await userService.getPublicUsersByIds([actorId]);
+    return {
+      type: 'recipeSubmitted',
+      eventKey: 'recipeSubmitted:' + String(existing._id) + ':' + now.getTime(),
+      title: 'Recipe awaiting review',
+      body: existing.title + ' was submitted by ' + (submitter?.name || 'a moderator') + '.',
+      action: { kind: 'tab', tab: 'recipes' },
+    };
+  });
   return outcome.recipe;
 }
 
@@ -1682,6 +1696,38 @@ async function approveRecipeReview(id, { expectedUpdatedAt }, { actorId, actorSe
       return { winner: true, recipe: published };
     },
   });
+  const submitterId = existing.review.submittedBy;
+  const reviewedAt = now.getTime();
+  staffNotifications.notifyUser(submitterId, {
+    type: 'recipeApproved',
+    eventKey: 'recipeApproved:' + String(existing._id) + ':' + reviewedAt,
+    title: 'Your recipe was approved',
+    body: existing.title + ' was approved and published.',
+    action: { kind: 'recipe', recipeId: existing._id },
+  });
+  // One progress row per moderator that keeps updating; a separate message when probation ends.
+  staffNotifications.notifyUser(submitterId, async () => {
+    const probation = await userService.getModeratorProbation(submitterId);
+    if (!probation.active) return null;
+    return {
+      type: 'probationProgress',
+      eventKey: 'probationProgress:' + String(submitterId),
+      title: 'Probation progress',
+      body: probation.approvedRecipes + ' of ' + probation.required + ' recipes approved. Keep going!',
+      action: { kind: 'tab', tab: 'recipes' },
+    };
+  });
+  staffNotifications.notifyUser(submitterId, async () => {
+    const probation = await userService.getModeratorProbation(submitterId);
+    if (probation.active) return null;
+    return {
+      type: 'probationComplete',
+      eventKey: 'probationComplete:' + String(submitterId),
+      title: 'Probation complete',
+      body: 'You can now publish recipes directly and edit ingredients and substitutions.',
+      action: { kind: 'tab', tab: 'recipes' },
+    };
+  });
   return outcome.recipe;
 }
 
@@ -1708,6 +1754,13 @@ async function rejectRecipeReview(id, { expectedUpdatedAt, reason }, { actorId, 
       if (!rejected) throw conflictError();
       return { winner: true, recipe: rejected };
     },
+  });
+  staffNotifications.notifyUser(existing.review?.submittedBy || existing.createdBy, {
+    type: 'recipeChangesRequested',
+    eventKey: 'recipeChangesRequested:' + String(existing._id) + ':' + now.getTime(),
+    title: 'Changes requested',
+    body: existing.title + ': ' + reason,
+    action: { kind: 'recipe', recipeId: existing._id },
   });
   return outcome.recipe;
 }

@@ -181,6 +181,7 @@ const MODERATOR_STATEMENT_ERROR_MESSAGES = Object.freeze({
   MARKUP: 'Remove the < and > characters. Plain text only.',
   LINKS: 'Remove links. Describe your experience in your own words.',
   CONTROL: 'Remove unsupported characters.',
+  QUALITY: 'Write a real answer in your own words, without repeated characters or random keystrokes.',
 });
 
 // Normalises line endings, trims, trims each line's trailing spaces and
@@ -225,10 +226,91 @@ function validateModeratorStatement(value) {
     errors.push(MODERATOR_STATEMENT_ERROR_MESSAGES.LINKS);
   }
   if (hasUnsupportedStatementCharacter(text)) errors.push(MODERATOR_STATEMENT_ERROR_MESSAGES.CONTROL);
+  // Filler such as "--00000000" or keyboard mashing is not an answer. Long words are fine here.
+  if (errors.length === 0 && textQualityProblems(text, { maxWord: 45 }).length > 0) {
+    errors.push(MODERATOR_STATEMENT_ERROR_MESSAGES.QUALITY);
+  }
+  return errors;
+}
+
+// Shared free-text rules for staff-authored text (titles, descriptions, ingredient
+// names, notes, rejection reasons). Refuses control characters, invisible and
+// bidi-override characters and lone surrogates; optionally requires a letter and
+// forbids line breaks. Returns a list of messages (empty list means acceptable).
+// Minimum lengths (after trimming) for free text; maxima live with each model.
+const FREE_TEXT_MIN = Object.freeze({
+  title: 3, description: 20, ingredientName: 2, alias: 2, context: 2, note: 3, rejectionReason: 5,
+});
+
+const FREE_TEXT_ERROR_MESSAGES = Object.freeze({
+  CONTROL: 'Remove unsupported characters.',
+  LETTER: 'Include at least one letter.',
+  NEWLINE: 'Use a single line.',
+  REPEAT: 'Avoid repeating the same character many times in a row.',
+  LONG_WORD: 'Break up very long strings of characters with spaces.',
+  NO_VOWELS: 'That doesn’t look like a real word. Check the spelling.',
+});
+
+// Looks-like-real-text checks for titles, names and descriptions. These are heuristics for
+// catching keyboard mashing and filler, not a spell check; a person still reviews content.
+//  - the same non-digit character more than three times in a row ("hddddd", ")))))")
+//  - one unbroken run of characters longer than `maxWord` (descriptions allow longer, for links)
+//  - an ASCII word of five or more letters with no vowel ("hdfkgjs")
+function textQualityProblems(text, { maxWord = 30, social = false } = {}) {
+  const problems = [];
+  // Digits may legitimately repeat a few times ("1000", "10000"); five or more in a row ("00000000")
+  // is filler. Social text (captions, comments) may repeat emoji and letters ("sooo good 😂😂😂😂"),
+  // so there only ASCII punctuation and digit runs count.
+  const repeated = social
+    ? /([!-/:-@[-`{-~])\1{3,}|(\d)\2{4,}/u.test(text)
+    : /([^\d\s])\1{3,}|(\d)\2{4,}/iu.test(text);
+  if (repeated) problems.push(FREE_TEXT_ERROR_MESSAGES.REPEAT);
+  if (social) return problems;
+  const words = text.split(/\s+/u).filter(Boolean);
+  if (words.some((word) => [...word].length > maxWord)) problems.push(FREE_TEXT_ERROR_MESSAGES.LONG_WORD);
+  if (words.some((word) => /^[A-Za-z]{5,}$/.test(word) && !/[aeiouy]/i.test(word))) {
+    problems.push(FREE_TEXT_ERROR_MESSAGES.NO_VOWELS);
+  }
+  return problems;
+}
+
+function hasUnsupportedFreeTextCharacter(text, { allowNewlines = false } = {}) {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.codePointAt(index);
+    if (code > 0xffff) { index += 1; continue; }
+    if (code >= 0xd800 && code <= 0xdfff) return true; // lone surrogate
+    if (allowNewlines && (code === 9 || code === 10 || code === 13)) continue;
+    if (code < 32 || (code >= 127 && code <= 159)) return true;
+    if (
+      code === 0xad || (code >= 0x200b && code <= 0x200f) || code === 0x2028 || code === 0x2029 ||
+      (code >= 0x202a && code <= 0x202e) || (code >= 0x2060 && code <= 0x206f) || code === 0xfeff
+    ) return true;
+  }
+  return false;
+}
+
+function validateFreeText(value, { requireLetter = false, allowNewlines = false, quality = false, maxWord } = {}) {
+  const text = typeof value === 'string' ? value : '';
+  const errors = [];
+  if (hasUnsupportedFreeTextCharacter(text, { allowNewlines })) {
+    errors.push(FREE_TEXT_ERROR_MESSAGES.CONTROL);
+  } else if (!allowNewlines && /[\r\n\t]/.test(text)) {
+    errors.push(FREE_TEXT_ERROR_MESSAGES.NEWLINE);
+  }
+  if (requireLetter && !/\p{L}/u.test(text)) errors.push(FREE_TEXT_ERROR_MESSAGES.LETTER);
+  // quality: true = titles/names/prose; 'social' = captions and comments (only mashing is checked).
+  if (quality && errors.length === 0) {
+    errors.push(...textQualityProblems(text, { maxWord, social: quality === 'social' }));
+  }
   return errors;
 }
 
 module.exports = {
+  textQualityProblems,
+  FREE_TEXT_MIN,
+  FREE_TEXT_ERROR_MESSAGES,
+  hasUnsupportedFreeTextCharacter,
+  validateFreeText,
   PASSWORD_MIN_CHARS,
   PASSWORD_MAX_UTF8_BYTES,
   PASSWORD_ALLOWED_SPECIAL_CHARS,

@@ -13,6 +13,12 @@ const communityCommentSchema = new mongoose.Schema(
       minlength: 1,
       maxlength: COMMENT_MAX_LENGTH,
     },
+    // Moderator removal is soft: the content is hidden from every user-facing read
+    // but kept as evidence and can be restored. `removedAt: null` also matches
+    // documents written before this field existed.
+    removedAt: { type: Date, default: null },
+    removedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    removalReason: { type: String, trim: true, maxlength: 500, default: null },
   },
   { timestamps: { createdAt: true, updatedAt: false } }
 );

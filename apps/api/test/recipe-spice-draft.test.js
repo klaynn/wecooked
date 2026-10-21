@@ -56,6 +56,7 @@ function setup(t) {
     if (store.failRecipe || options.expectedRevision !== store.recipe.__v || Date.parse(options.expectedUpdatedAt) !== new Date(store.recipe.updatedAt).getTime()) return null;
     store.writes++; store.recipe = populate({ ...store.recipe, ...ops.$set, __v: store.recipe.__v + 1, updatedAt: options.nextUpdatedAt }); return clone(store.recipe);
   });
+  t.mock.method(userService, 'getPublicUsersByIds', async () => []);
   t.mock.method(userService, 'buildPrivilegedAuditRow', (event, operation) => ({ _id: 'signed-row', event, operation }));
   t.mock.method(userService, 'runPrivilegedAuditInSession', async (args) => {
     store.auditCalls.push({ session: args.session, actorUserId: args.actorUserId,

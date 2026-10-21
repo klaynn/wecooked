@@ -21,6 +21,8 @@ const app = createApp();
 
 test.beforeEach((t) => {
   t.mock.method(userService, 'runPrivilegedAuditTransaction', async ({ mutate }) => mutate({}));
+  // Staff recipe responses look up creator/editor names; no database in these tests.
+  t.mock.method(userService, 'getPublicUsersByIds', async (ids) => ids.map((id) => ({ id: String(id), name: `Staff ${String(id).slice(-2)}` })));
 });
 
 const MODERATOR_ID = '507f1f77bcf86cd799439001';
@@ -67,7 +69,7 @@ function fakeRecipeDoc(overrides = {}) {
       'Simmer until the chicken is cooked through.',
     ],
     dietaryTags: [],
-    imageUrl: null,
+    imageUrl: 'https://images.example.com/recipe.jpg',
     isActive: true,
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -95,7 +97,7 @@ function validCreatePayload(overrides = {}) {
       'Add vinegar and reduce the sauce.',
     ],
     dietaryTags: [],
-    imageUrl: null,
+    imageUrl: 'https://images.example.com/recipe.jpg',
     ...overrides,
   };
 }
@@ -911,7 +913,7 @@ test('POST /api/v1/recipes creates a recipe for a moderator when every ingredien
   assert.equal(response.body.data.recipe.title, 'Chicken Adobo');
   assert.equal(response.body.data.recipe.ingredients[0].ingredient.name, 'Chicken');
   assert.equal(capturedData.publicationStatus, 'published');
-  assert.equal(capturedData.imageUrlIsPublicHttps, false);
+  assert.equal(capturedData.imageUrlIsPublicHttps, true);
   assert.equal(capturedData.publishedBy, MODERATOR_ID);
   assert.ok(capturedData.publishedAt instanceof Date);
   assert.equal('confirmFilipinoCuisine' in capturedData, false);
@@ -1620,7 +1622,7 @@ test('publish requires Filipino confirmation and a Moderator can publish a compl
   assert.equal(published.body.data.recipe.publicationStatus, 'published');
   assert.equal(transition.actorId, MODERATOR_ID);
   assert.ok(transition.publishedAt instanceof Date);
-  assert.equal(transition.imageUrlIsPublicHttps, false);
+  assert.equal(transition.imageUrlIsPublicHttps, true);
 });
 
 test('PATCH rejects state/actor mass assignment and returns 409 for a stale precondition', async (t) => {
@@ -1744,4 +1746,28 @@ test('normal User is denied publish, archive, and restore commands', async (t) =
     assert.equal(response.status, 403);
     assert.equal(response.body.error.code, 'FORBIDDEN');
   }
+});
+
+test('staff recipe detail names who created, last edited and published it; consumers get no attribution', async (t) => {
+  const OTHER_MODERATOR = '507f1f77bcf86cd799439007';
+  t.mock.method(userService, 'getPublicUsersByIds', async (ids) => ids.map((id) => ({
+    id: String(id), name: String(id) === MODERATOR_ID ? 'Maria Creator' : 'Juan Editor',
+  })));
+  const recipe = fakeRecipeDoc({ createdBy: MODERATOR_ID, updatedBy: OTHER_MODERATOR, publishedBy: OTHER_MODERATOR });
+  t.mock.method(recipeRepository, 'findByIdWithIngredients', async () => recipe);
+
+  mockAuth(t, { id: MODERATOR_ID, role: 'moderator', sessionId: MODERATOR_SESSION_ID });
+  const staff = await request(app).get(`/api/v1/recipes/${RECIPE_ID}`)
+    .set('Authorization', `Bearer ${tokenFor({ id: MODERATOR_ID, role: 'moderator', sessionId: MODERATOR_SESSION_ID })}`);
+  assert.equal(staff.status, 200);
+  assert.equal(staff.body.data.recipe.createdByName, 'Maria Creator');
+  assert.equal(staff.body.data.recipe.updatedByName, 'Juan Editor');
+  assert.equal(staff.body.data.recipe.publishedByName, 'Juan Editor');
+
+  mockAuth(t, { id: USER_ID, role: 'user', sessionId: USER_SESSION_ID });
+  const consumer = await request(app).get(`/api/v1/recipes/${RECIPE_ID}`)
+    .set('Authorization', `Bearer ${tokenFor({ id: USER_ID, role: 'user', sessionId: USER_SESSION_ID })}`);
+  assert.equal(consumer.status, 200);
+  assert.equal('createdByName' in consumer.body.data.recipe, false);
+  assert.equal('createdBy' in consumer.body.data.recipe, false);
 });

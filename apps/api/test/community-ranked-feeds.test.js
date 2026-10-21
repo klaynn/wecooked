@@ -331,7 +331,7 @@ test('ranking aggregation uses the selected time window, current likes/comments,
 
   await communityRepository.findRankedCandidates({ since, until });
 
-  assert.deepEqual(pipeline[0], { $match: { createdAt: { $gte: since, $lte: until } } });
+  assert.deepEqual(pipeline[0], { $match: { createdAt: { $gte: since, $lte: until }, removedAt: null } });
   assert.equal(pipeline[1].$lookup.from, require('../src/modules/community/community-post-like.model').collection.name);
   assert.equal(pipeline[2].$lookup.from, require('../src/modules/community/community-comment.model').collection.name);
   const authorLookup = pipeline.find((stage) => stage.$lookup?.as === 'eligibleAuthor').$lookup;

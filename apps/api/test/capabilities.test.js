@@ -39,6 +39,7 @@ test('admin has target management capabilities but no catalog-write or image-upl
     CAPABILITIES.USERS_MANAGE,
     CAPABILITIES.STAFF_MANAGE,
     CAPABILITIES.MONITORING_READ,
+    CAPABILITIES.COMMUNITY_MODERATE,
   ]);
   assert.equal(hasCapability('admin', CAPABILITIES.CATALOG_WRITE), false);
   // Review is a decision on someone else's recipe, not authoring: moderators cannot review.

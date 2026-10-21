@@ -44,7 +44,7 @@ function validRecipe(overrides = {}) {
     ingredients: [{ ingredientId: INGREDIENT_ID, quantity: 1, unit: 'kg', optional: false }],
     instructions: ['Cook until tender.'],
     dietaryTags: [],
-    imageUrl: null,
+    imageUrl: 'https://images.example.com/recipe.jpg',
     imageAssetId: null,
     isActive: true,
     publicationStatus: 'published',

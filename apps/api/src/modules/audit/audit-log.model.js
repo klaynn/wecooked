@@ -13,6 +13,8 @@ const EVENT_TYPES = Object.freeze([
   'account.deactivated', 'account.password_reset_requested',
   'community.post.created', 'community.post.deleted',
   'community.comment.created', 'community.comment.deleted',
+  'community.post.removed', 'community.post.restored', 'community.reports.dismissed',
+  'community.comment.removed', 'community.comment.restored',
   'catalog.recipe.created', 'catalog.recipe.draft_created', 'catalog.recipe.updated',
   'catalog.recipe.published', 'catalog.recipe.archived', 'catalog.recipe.restored',
   'catalog.recipe_image.uploaded',

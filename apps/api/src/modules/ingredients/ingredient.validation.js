@@ -1,5 +1,7 @@
 const { z } = require('zod');
 const { objectIdSchema } = require('../../shared/validation/object-id');
+const { freeTextRefinement } = require('../../shared/validation/free-text');
+const { FREE_TEXT_MIN } = require('@wecooked/contracts');
 const {
   CATEGORIES,
   ALLERGEN_TAGS,
@@ -11,14 +13,16 @@ const {
 const nameSchema = z
   .string()
   .trim()
-  .min(1, 'Name is required.')
-  .max(MAX_NAME_LENGTH, `Name must be ${MAX_NAME_LENGTH} characters or fewer.`);
+  .min(FREE_TEXT_MIN.ingredientName, `Name must be at least ${FREE_TEXT_MIN.ingredientName} characters.`)
+  .max(MAX_NAME_LENGTH, `Name must be ${MAX_NAME_LENGTH} characters or fewer.`)
+  .superRefine(freeTextRefinement({ requireLetter: true, quality: true }));
 
 const aliasItemSchema = z
   .string()
   .trim()
-  .min(1, 'Alias cannot be empty.')
-  .max(MAX_ALIAS_LENGTH, `Each alias must be ${MAX_ALIAS_LENGTH} characters or fewer.`);
+  .min(FREE_TEXT_MIN.alias, `Each alias must be at least ${FREE_TEXT_MIN.alias} characters.`)
+  .max(MAX_ALIAS_LENGTH, `Each alias must be ${MAX_ALIAS_LENGTH} characters or fewer.`)
+  .superRefine(freeTextRefinement({ requireLetter: true, quality: true }));
 
 // No .default([]) here — this base is reused by both create (where an
 // omitted key should become []) and patch (where an omitted key must leave

@@ -28,6 +28,8 @@ define('account.password_reset account.email_change_completed', 'user');
 define('account.password_reset_requested', null, [], { actor: 'anonymous' });
 define('community.post.created community.post.deleted', 'community_post', [], { session: true });
 define('community.comment.created community.comment.deleted', 'community_comment', ['postId'], { session: true });
+define('community.post.removed community.post.restored community.reports.dismissed', 'community_post', [], { role: 'admin', session: true });
+define('community.comment.removed community.comment.restored', 'community_comment', ['postId'], { role: 'admin', session: true });
 define('catalog.recipe.created catalog.recipe.draft_created catalog.recipe.updated catalog.recipe.published catalog.recipe.archived catalog.recipe.restored', 'recipe', [], { role: 'moderator', session: true });
 // An uploaded image has no database row to point at, so the row carries no target;
 // the provider asset id and size are the trace back to the uploader.
@@ -84,6 +86,8 @@ function validMetadata(type, metadata, targetId) {
       return Number.isSafeInteger(metadata.securityGeneration) && metadata.securityGeneration >= 0;
     case 'community.comment.created':
     case 'community.comment.deleted':
+    case 'community.comment.removed':
+    case 'community.comment.restored':
       return objectId(metadata.postId);
     case 'catalog.recipe_image.uploaded':
       return typeof metadata.assetId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(metadata.assetId)

@@ -4,6 +4,8 @@ const {
   validateModeratorStatement,
 } = require('@wecooked/contracts');
 const { objectIdSchema } = require('../../shared/validation/object-id');
+const { freeTextRefinement } = require('../../shared/validation/free-text');
+const { FREE_TEXT_MIN } = require('@wecooked/contracts');
 const {
   APPLICATION_STATUSES,
   REJECTION_REASON_MAX_LENGTH,
@@ -54,11 +56,12 @@ const rejectionSchema = z.object({
       reason: z
         .string()
         .trim()
-        .min(1, 'Rejection reason is required.')
+        .min(FREE_TEXT_MIN.rejectionReason, `Rejection reason must be at least ${FREE_TEXT_MIN.rejectionReason} characters.`)
         .max(
           REJECTION_REASON_MAX_LENGTH,
           `Rejection reason must be ${REJECTION_REASON_MAX_LENGTH} characters or fewer.`
-        ),
+        )
+        .superRefine(freeTextRefinement({ requireLetter: true, allowNewlines: true, quality: true, maxWord: 45 })),
     })
     .strict(),
 });

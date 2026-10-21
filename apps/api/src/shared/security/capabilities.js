@@ -8,6 +8,8 @@ const CAPABILITIES = Object.freeze({
   USERS_MANAGE: 'users.manage',
   STAFF_MANAGE: 'staff.manage',
   MONITORING_READ: 'monitoring.read',
+  // Review reported Community posts and comments; remove or restore them.
+  COMMUNITY_MODERATE: 'community.moderate',
 });
 
 // This map is the authority source for staff capabilities. Routes must gate
@@ -27,6 +29,7 @@ const ROLE_CAPABILITIES = Object.freeze({
     CAPABILITIES.USERS_MANAGE,
     CAPABILITIES.STAFF_MANAGE,
     CAPABILITIES.MONITORING_READ,
+    CAPABILITIES.COMMUNITY_MODERATE,
   ]),
 });
 

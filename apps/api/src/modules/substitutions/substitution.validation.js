@@ -1,5 +1,7 @@
 const { z } = require('zod');
 const { objectIdSchema } = require('../../shared/validation/object-id');
+const { freeTextRefinement, optionalFreeTextRefinement } = require('../../shared/validation/free-text');
+const { FREE_TEXT_MIN } = require('@wecooked/contracts');
 const { MAX_CONTEXTS, MAX_CONTEXT_LENGTH, MAX_NOTES_LENGTH } = require('./substitution.model');
 
 const ratioAmountSchema = z
@@ -17,8 +19,9 @@ const ratioBodySchema = z
 const contextItemSchema = z
   .string()
   .trim()
-  .min(1, 'Context cannot be empty.')
-  .max(MAX_CONTEXT_LENGTH, `Each context must be ${MAX_CONTEXT_LENGTH} characters or fewer.`);
+  .min(FREE_TEXT_MIN.context, `Each context must be at least ${FREE_TEXT_MIN.context} characters.`)
+  .max(MAX_CONTEXT_LENGTH, `Each context must be ${MAX_CONTEXT_LENGTH} characters or fewer.`)
+  .superRefine(freeTextRefinement({ requireLetter: true, quality: true }));
 
 // No .default([]) — see the identical note in ingredient.validation.js;
 // create opts into the default, patch does not so an omitted key never
@@ -30,7 +33,9 @@ const contextsArraySchema = z
 const notesSchema = z
   .string()
   .trim()
-  .max(MAX_NOTES_LENGTH, `Notes must be ${MAX_NOTES_LENGTH} characters or fewer.`);
+  .max(MAX_NOTES_LENGTH, `Notes must be ${MAX_NOTES_LENGTH} characters or fewer.`)
+  .refine((value) => value === '' || value.length >= FREE_TEXT_MIN.note, `Notes must be at least ${FREE_TEXT_MIN.note} characters when provided.`)
+  .superRefine(optionalFreeTextRefinement({ requireLetter: true, allowNewlines: true, quality: true, maxWord: 45 }));
 
 const statusSchema = z.enum(['active', 'inactive', 'all'], 'Invalid status.').default('active');
 const sortSchema = z.enum(['newest', 'oldest'], 'Invalid sort value.').default('newest');

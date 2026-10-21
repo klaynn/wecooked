@@ -29,16 +29,20 @@ function unicodeLetterCount(value) {
   return (value.match(/\p{L}/gu) || []).length;
 }
 
+const { freeTextRefinement, optionalFreeTextRefinement } = require('../../shared/validation/free-text');
+const { FREE_TEXT_MIN } = require('@wecooked/contracts');
+
 const titleSchema = z
   .string('Title must be a string.')
   .transform(collapseWhitespace)
   .pipe(
     z
       .string()
-      .min(2, 'Title must be at least 2 characters.')
+      .min(FREE_TEXT_MIN.title, `Title must be at least ${FREE_TEXT_MIN.title} characters.`)
       .max(MAX_TITLE_LENGTH, `Title must be ${MAX_TITLE_LENGTH} characters or fewer.`)
   )
-  .refine((value) => unicodeLetterCount(value) >= 2, 'Title must contain at least 2 letters.');
+  .refine((value) => unicodeLetterCount(value) >= FREE_TEXT_MIN.title, `Title must contain at least ${FREE_TEXT_MIN.title} letters.`)
+  .superRefine(freeTextRefinement({ quality: true }));
 
 // Existing stored recipes were accepted with any non-empty title. Keep that
 // historical completeness rule for consumer visibility, restore, and audit
@@ -52,8 +56,9 @@ const legacyTitleSchema = z
 const descriptionSchema = z
   .string()
   .trim()
-  .min(1, 'Description is required.')
-  .max(MAX_DESCRIPTION_LENGTH, `Description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer.`);
+  .min(FREE_TEXT_MIN.description, `Description must be at least ${FREE_TEXT_MIN.description} characters.`)
+  .max(MAX_DESCRIPTION_LENGTH, `Description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer.`)
+  .superRefine(freeTextRefinement({ requireLetter: true, allowNewlines: true, quality: true, maxWord: 60 }));
 
 // Exact shared enums: legacy aliases belong only in the one-time migration.
 const regionSchema = z.enum(RECIPE_REGIONS, 'Invalid recipe region.');
@@ -112,7 +117,9 @@ const servingsSchema = z
 const nutritionNumberSchema = z
   .number('Nutrition values must be numbers.')
   .finite('Nutrition values must be finite numbers.')
-  .nonnegative('Nutrition values must be nonnegative.');
+  .nonnegative('Nutrition values must be nonnegative.')
+  // JSON can carry -0, which passes "nonnegative" but is still a negative entry.
+  .refine((value) => !Object.is(value, -0), 'Nutrition values must be nonnegative.');
 
 const servingTimePolicySchema = z.discriminatedUnion('mode', [
   z.object({ schemaVersion: z.literal(1), mode: z.literal('heuristic') }).strict(),
@@ -165,7 +172,8 @@ const instructionItemSchema = z
       .min(3, 'Instruction must be at least 3 characters.')
       .max(MAX_INSTRUCTION_LENGTH, `Instruction must be ${MAX_INSTRUCTION_LENGTH} characters or fewer.`)
   )
-  .refine((value) => /\p{L}/u.test(value), 'Instruction must contain text.');
+  .refine((value) => /\p{L}/u.test(value), 'Instruction must contain text.')
+  .superRefine(freeTextRefinement({ allowNewlines: true, quality: true, maxWord: 60 }));
 
 const legacyInstructionItemSchema = z
   .string()
@@ -287,7 +295,9 @@ const dietaryTagsArraySchema = z
 const ingredientNoteSchema = z
   .string()
   .trim()
-  .max(MAX_INGREDIENT_NOTE_LENGTH, `note must be ${MAX_INGREDIENT_NOTE_LENGTH} characters or fewer.`);
+  .max(MAX_INGREDIENT_NOTE_LENGTH, `note must be ${MAX_INGREDIENT_NOTE_LENGTH} characters or fewer.`)
+  .refine((value) => value === '' || value.length >= FREE_TEXT_MIN.note, `note must be at least ${FREE_TEXT_MIN.note} characters when provided.`)
+  .superRefine(optionalFreeTextRefinement({ requireLetter: true, quality: true, maxWord: 60 }));
 
 // quantity/note both accept an explicit null as equivalent to omitted —
 // the create payload convention elsewhere in this module (e.g. imageUrl)
@@ -578,13 +588,21 @@ function refinePublishedRecipe(body, ctx) {
   refineCookingContext(body, ctx);
 }
 
+// New publications need a photo. Not part of refinePublishedRecipe because the
+// legacy read-time contract must keep already-published photoless recipes visible.
+const PHOTO_REQUIRED_MESSAGE = 'A photo is required before this recipe can be published.';
+function refinePhotoRequired(body, ctx) {
+  if (!body.imageUrl) ctx.addIssue({ code: 'custom', path: ['imageUrl'], message: PHOTO_REQUIRED_MESSAGE });
+}
+
 // Authoritative completeness contract reused by Publish, Published edits,
 // migration assessment, and consumer eligibility. Policy acknowledgement is
 // deliberately not part of persisted recipe structure.
 const publishedRecipeBodySchema = z
   .object(publishedRecipeFields)
   .strict()
-  .superRefine(refinePublishedRecipe);
+  .superRefine(refinePublishedRecipe)
+  .superRefine(refinePhotoRequired);
 
 const legacyPublishedRecipeBodySchema = z
   .object({
@@ -614,7 +632,8 @@ const createRecipeSchema = z.object({
       duplicateReview: duplicateReviewAcknowledgementSchema.optional(),
     })
     .strict()
-    .superRefine(refinePublishedRecipe),
+    .superRefine(refinePublishedRecipe)
+    .superRefine(refinePhotoRequired),
 });
 
 const createDraftSchema = z.object({
@@ -747,8 +766,9 @@ const reviewRejectSchema = z.object({
   params: z.object({ recipeId: objectIdSchema }).strict(),
   body: z.object({
     expectedUpdatedAt: expectedUpdatedAtSchema,
-    reason: z.string().trim().min(1, 'A reason is required.')
-      .max(RECIPE_REVIEW_REJECTION_MAX_CHARS, `Keep the reason to ${RECIPE_REVIEW_REJECTION_MAX_CHARS} characters or fewer.`),
+    reason: z.string().trim().min(FREE_TEXT_MIN.rejectionReason, `Reason must be at least ${FREE_TEXT_MIN.rejectionReason} characters.`)
+      .max(RECIPE_REVIEW_REJECTION_MAX_CHARS, `Keep the reason to ${RECIPE_REVIEW_REJECTION_MAX_CHARS} characters or fewer.`)
+        .superRefine(freeTextRefinement({ requireLetter: true, allowNewlines: true, quality: true, maxWord: 45 })),
   }).strict(),
 });
 

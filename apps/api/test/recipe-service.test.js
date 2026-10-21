@@ -124,6 +124,7 @@ function adoboPayload(overrides = {}) {
     description: 'A classic Filipino chicken dish braised in soy sauce, vinegar, garlic, and spices.',
     difficulty: 'easy',
     prepTimeMinutes: 15,
+    imageUrl: 'https://images.example.com/recipe.jpg',
     cookTimeMinutes: 40,
     servings: 4,
     ingredients: [
@@ -151,7 +152,7 @@ function completeStoredRecipe(overrides = {}) {
     servings: 4,
     instructions: ['Cook until done.'],
     dietaryTags: [],
-    imageUrl: null,
+    imageUrl: 'https://images.example.com/recipe.jpg',
     imageUrlIsPublicHttps: false,
     imageAssetId: null,
     isActive: true,
@@ -447,7 +448,7 @@ test('createRecipe validates every ingredient through IngredientService and pers
   assert.equal(capturedArgs.title, 'Chicken Adobo');
   assert.equal(capturedArgs.ingredients.length, 2);
   assert.deepEqual(capturedArgs.dietaryTags, []);
-  assert.equal(capturedArgs.imageUrlIsPublicHttps, false);
+  assert.equal(capturedArgs.imageUrlIsPublicHttps, true);
 });
 
 test('complete create and Draft create derive public-HTTPS image state server-side', async (t) => {
@@ -2130,7 +2131,7 @@ test('restoreRecipe re-verifies every stored ingredient and refreshes image elig
   await recipeService.restoreRecipe('recipe1');
 
   assert.deepEqual(checkedIds.sort(), [CHICKEN_ID, GARLIC_ID].sort());
-  assert.equal(restoreArgs.imageUrlIsPublicHttps, false);
+  assert.equal(restoreArgs.imageUrlIsPublicHttps, true);
 });
 
 test('restoreRecipe rejects restoration when a Published recipe ingredient (even optional) is inactive', async (t) => {
@@ -2406,7 +2407,7 @@ test('readiness and Publish have decision parity, and Publish reruns DUP1 before
     expectedUpdatedAt: updatedAt.toISOString(),
     expectedRevision: undefined,
     nextUpdatedAt: new Date('2026-09-30T02:00:00.000Z'),
-    imageUrlIsPublicHttps: false,
+    imageUrlIsPublicHttps: true,
     nutritionSourceUrlIsPublicHttps: false,
     session: {},
   });
@@ -3294,4 +3295,81 @@ test('a rejected recipe is editable again so its author can fix and resubmit', a
   await recipeService.updateRecipe('recipe1', { title: 'Fixed title', expectedUpdatedAt: draft.updatedAt.toISOString() },
     { actorId: 'moderator1', actorSessionId: 's1' });
   assert.equal(wrote, true);
+});
+
+// ---- Staff notifications ------------------------------------------------------
+
+async function sentPayloads(mock) {
+  const out = [];
+  for (const call of mock.mock.calls) {
+    const payload = call.arguments[call.arguments.length - 1];
+    out.push(typeof payload === 'function' ? await payload() : payload);
+  }
+  return out.filter(Boolean);
+}
+
+test('submitting for review tells the admins, by the submitter\'s name', async (t) => {
+  const staffNotifications = require('../src/modules/notifications/staff-notification.service');
+  asActor(PROBATION_ACTOR);
+  const draft = reviewDraft({ title: 'Pork Sisig' });
+  t.mock.method(recipeRepository, 'findRawById', async () => draft);
+  t.mock.method(ingredientService, 'findIngredientById', async (id) => activeIngredient(id));
+  mockNoDuplicateCandidates(t);
+  t.mock.method(recipeRepository, 'submitForReviewById', async () => ({ ...draft, review: { status: 'pending' } }));
+  t.mock.method(userService, 'getPublicUsersByIds', async () => [{ id: 'moderator1', name: 'Maria' }]);
+  const toAdmins = t.mock.method(staffNotifications, 'notifyAdmins', () => {});
+
+  await recipeService.submitRecipeForReview('recipe1',
+    { expectedUpdatedAt: draft.updatedAt.toISOString() }, { actorId: 'moderator1' });
+
+  const [payload] = await sentPayloads(toAdmins);
+  assert.equal(payload.type, 'recipeSubmitted');
+  assert.equal(payload.body, 'Pork Sisig was submitted by Maria.');
+  assert.deepEqual(payload.action, { kind: 'tab', tab: 'recipes' });
+});
+
+test('approval tells the author, with probation progress, and announces when probation ends', async (t) => {
+  const staffNotifications = require('../src/modules/notifications/staff-notification.service');
+  asActor({ role: 'admin' });
+  const draft = pendingReviewDraft({ title: 'Pork Sisig' });
+  t.mock.method(recipeRepository, 'findRawById', async () => draft);
+  t.mock.method(ingredientService, 'findIngredientById', async (id) => activeIngredient(id));
+  t.mock.method(userService, 'recordApprovedModeratorRecipe', async () => true);
+  t.mock.method(recipeRepository, 'approveReviewById', async () => ({ ...draft, publicationStatus: 'published' }));
+  let probation = { active: true, approvedRecipes: 7, required: 10 };
+  t.mock.method(userService, 'getModeratorProbation', async () => probation);
+  const toUser = t.mock.method(staffNotifications, 'notifyUser', () => {});
+  const approve = () => recipeService.approveRecipeReview('recipe1',
+    { expectedUpdatedAt: draft.updatedAt.toISOString() }, { actorId: 'admin1' });
+
+  await approve();
+  let payloads = await sentPayloads(toUser);
+  assert.deepEqual(payloads.map((p) => p.type), ['recipeApproved', 'probationProgress']);
+  assert.equal(toUser.mock.calls[0].arguments[0], 'moderator1');
+  assert.equal(payloads[1].body, '7 of 10 recipes approved. Keep going!');
+  assert.equal(payloads[1].eventKey, 'probationProgress:moderator1');
+
+  toUser.mock.resetCalls();
+  probation = { active: false, approvedRecipes: 10, required: 10 };
+  await approve();
+  payloads = await sentPayloads(toUser);
+  assert.deepEqual(payloads.map((p) => p.type), ['recipeApproved', 'probationComplete']);
+});
+
+test('sending a recipe back tells the author the reason', async (t) => {
+  const staffNotifications = require('../src/modules/notifications/staff-notification.service');
+  asActor({ role: 'admin' });
+  const draft = pendingReviewDraft({ title: 'Pork Sisig' });
+  t.mock.method(recipeRepository, 'findRawById', async () => draft);
+  t.mock.method(recipeRepository, 'rejectReviewById', async () => ({ ...draft, review: { status: 'rejected' } }));
+  const toUser = t.mock.method(staffNotifications, 'notifyUser', () => {});
+
+  await recipeService.rejectRecipeReview('recipe1',
+    { expectedUpdatedAt: draft.updatedAt.toISOString(), reason: 'Please add a clear photo.' }, { actorId: 'admin1' });
+
+  const [payload] = await sentPayloads(toUser);
+  assert.equal(toUser.mock.calls[0].arguments[0], 'moderator1');
+  assert.equal(payload.type, 'recipeChangesRequested');
+  assert.equal(payload.body, 'Pork Sisig: Please add a clear photo.');
+  assert.deepEqual(payload.action, { kind: 'recipe', recipeId: draft._id });
 });

@@ -137,7 +137,17 @@ const deleteComment = asyncHandler(async (req, res) => {
   sendSuccess(res, result);
 });
 
+const reportPost = asyncHandler(async (req, res) => {
+  sendSuccess(res, await communityService.reportPost(req.auth.userId, req.validated.params.postId, req.validated.body), 201);
+});
+
+const reportComment = asyncHandler(async (req, res) => {
+  sendSuccess(res, await communityService.reportComment(req.auth.userId, req.validated.params.commentId, req.validated.body), 201);
+});
+
 module.exports = {
+  reportPost,
+  reportComment,
   listPosts,
   listFollowingPosts,
   listSavedPosts,

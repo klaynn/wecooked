@@ -4,6 +4,8 @@ const communityLikeRepository = require('./community-like.repository');
 const communityCommentRepository = require('./community-comment.repository');
 const communityFollowRepository = require('./community-follow.repository');
 const communityBookmarkRepository = require('./community-bookmark.repository');
+const communityReportRepository = require('./community-report.repository');
+const staffNotifications = require('../notifications/staff-notification.service');
 const communityFeedSnapshotRepository = require('./community-feed-snapshot.repository');
 const User = require('../users/user.model');
 const notificationRepository = require('../notifications/notification.repository');
@@ -517,6 +519,47 @@ async function createComment(authorId, postId, { body }, actor = {}) {
   };
 }
 
+function selfReportError() {
+  return new AppError('You cannot report your own content.', {
+    statusCode: 400,
+    code: 'COMMUNITY_SELF_REPORT_NOT_ALLOWED',
+  });
+}
+
+async function createReport({ targetType, targetId, postId, reporterId, reason, note }) {
+  // Reporting is idempotent: a repeat from the same user changes nothing and notifies no one.
+  const created = await communityReportRepository.createReport({
+    targetType, targetId, postId, reporterId, reason, ...(note ? { note } : {}),
+  });
+  if (!created) return { reported: true };
+  // One row per reported post: more reports raise its count and bring it back to the top.
+  staffNotifications.notifyAdmins({
+    type: 'postReported',
+    eventKey: `postReported:${postId}`,
+    title: 'Reported community content',
+    body: targetType === 'comment' ? 'A comment on a community post was reported.' : 'A community post was reported.',
+    action: { kind: 'tab', tab: 'community' },
+  });
+  return { reported: true };
+}
+
+async function reportPost(reporterId, postId, { reason, note }) {
+  const post = await assertPostExists(postId);
+  if (String(post.authorId) === String(reporterId)) throw selfReportError();
+  return createReport({ targetType: 'post', targetId: post._id, postId: post._id, reporterId, reason, note });
+}
+
+async function reportComment(reporterId, commentId, { reason, note }) {
+  const comment = await communityCommentRepository.findVisibleById(commentId);
+  if (!comment) throw commentNotFoundError();
+  // A comment on a removed post is not reachable by users either.
+  await assertPostExists(comment.postId);
+  if (String(comment.authorId) === String(reporterId)) throw selfReportError();
+  return createReport({
+    targetType: 'comment', targetId: comment._id, postId: comment.postId, reporterId, reason, note,
+  });
+}
+
 async function deleteComment(authorId, commentId, actor = {}) {
   const deleted = await communityCommentRepository.deleteOwnedById(commentId, authorId);
   if (!deleted) throw commentNotFoundError();
@@ -548,6 +591,8 @@ module.exports = {
   listComments,
   createComment,
   deleteComment,
+  reportPost,
+  reportComment,
   resolvePage,
   resolveComments,
 };

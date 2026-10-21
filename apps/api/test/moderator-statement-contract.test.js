@@ -23,14 +23,24 @@ test('a normal plain-text answer, including several paragraphs and accents, is a
   assert.deepEqual(check(`${GOOD}\n\n${GOOD}\n\nMaraming salamat po, Señora José!`), []);
 });
 
+// Exactly n characters of ordinary-looking words, so the length rules are tested on their own.
+function words(n) {
+  let text = '';
+  while (text.length < n) text += 'abcde ';
+  return text.slice(0, n).replace(/ $/, 'a');
+}
+
 test('length is counted after normalisation and in code points, at both boundaries', () => {
-  assert.deepEqual(check('a'.repeat(30)), []);
-  assert.deepEqual(check('a'.repeat(29)), [MESSAGES.MIN]);
-  assert.deepEqual(check('a'.repeat(500)), []);
-  assert.deepEqual(check('a'.repeat(501)), [MESSAGES.MAX]);
-  assert.deepEqual(check(`   ${'a'.repeat(29)}   `), [MESSAGES.MIN]);
+  assert.deepEqual(check(words(30)), []);
+  assert.deepEqual(check(words(29)), [MESSAGES.MIN]);
+  assert.deepEqual(check(words(500)), []);
+  assert.deepEqual(check(words(501)), [MESSAGES.MAX]);
+  assert.deepEqual(check(`   ${words(29)}   `), [MESSAGES.MIN]);
   // 500 emoji are 500 characters, not 1000 UTF-16 units.
-  assert.deepEqual(check('\u{1F372}'.repeat(500)), []);
+  assert.deepEqual(check('\u{1F372}\u{1F35A} '.repeat(166) + '\u{1F372}\u{1F35A}'), []);
+  // A long run of one character is filler, not an answer.
+  assert.deepEqual(check('a'.repeat(40)), [MESSAGES.QUALITY]);
+  assert.deepEqual(check('--00000000'.padEnd(40, '0')), [MESSAGES.QUALITY]);
 });
 
 test('more than three paragraphs is refused; extra blank lines do not add paragraphs', () => {

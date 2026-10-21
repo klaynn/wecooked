@@ -96,7 +96,7 @@ function validPayload(overrides = {}) {
       'Add vinegar and reduce the sauce.',
     ],
     dietaryTags: [],
-    imageUrl: null,
+    imageUrl: 'https://images.example.com/recipe.jpg',
     ...overrides,
   };
 }
@@ -446,12 +446,12 @@ test('createRecipeSchema rejects an invalid dietary tag', () => {
   assert.equal(result.success, false);
 });
 
-test('createRecipeSchema rejects a non-URL imageUrl but allows null', () => {
+test('createRecipeSchema rejects a non-URL or missing imageUrl', () => {
   const invalid = createRecipeSchema.safeParse({ body: validPayload({ imageUrl: 'not-a-url' }) });
   assert.equal(invalid.success, false);
 
   const nullUrl = createRecipeSchema.safeParse({ body: validPayload({ imageUrl: null }) });
-  assert.equal(nullUrl.success, true);
+  assert.equal(nullUrl.success, false, 'a published recipe needs a photo');
 
   const validUrl = createRecipeSchema.safeParse({
     body: validPayload({ imageUrl: 'https://example.com/adobo.jpg' }),
@@ -766,4 +766,29 @@ test('duplicate-check candidate accepts complete sourced nutrition and rejects m
   assert.equal(duplicateCheckSchema.safeParse({ body: {
     candidate: { ...candidate, nutrition: { ...candidate.nutrition, fiberGrams: undefined } },
   } }).success, false);
+});
+
+test('publishing requires a photo: createRecipeSchema and the strict published schema reject a missing imageUrl', () => {
+  const { publishedRecipeBodySchema } = require('../src/modules/recipes/recipe.validation');
+  for (const imageUrl of [null, undefined, '']) {
+    const result = createRecipeSchema.safeParse({ body: validPayload({ imageUrl }) });
+    assert.equal(result.success, false);
+    assert.ok(result.error.issues.some((issue) => issue.path.join('.').endsWith('imageUrl')));
+  }
+  const { confirmFilipinoCuisine, ...candidate } = validPayload({ imageUrl: null });
+  assert.equal(publishedRecipeBodySchema.safeParse(candidate).success, false);
+  assert.equal(publishedRecipeBodySchema.safeParse({ ...candidate, imageUrl: 'https://images.example.com/a.jpg' }).success, true);
+});
+
+test('nutrition and quantities refuse negatives, including -0 that JSON can carry', () => {
+  const draft = (nutrition, ingredients) => createDraftSchema.safeParse({ body: {
+    title: 'Draft nutrition', nutrition, nutritionSource: validNutritionSource(), ...(ingredients ? { ingredients } : {}),
+  } }).success;
+  assert.equal(draft(validNutrition()), true);
+  assert.equal(draft({ ...validNutrition(), proteinGrams: JSON.parse('-0') }), false);
+  assert.equal(draft({ ...validNutrition(), proteinGrams: -1 }), false);
+  assert.equal(draft({ ...validNutrition(), proteinGrams: 0 }), true);
+  const line = (quantity) => [{ ingredientId: INGREDIENT_ID, quantity, unit: 'kg' }];
+  for (const quantity of [-1, JSON.parse('-0'), 0]) assert.equal(draft(validNutrition(), line(quantity)), false, String(quantity));
+  assert.equal(draft(validNutrition(), line(1.5)), true);
 });

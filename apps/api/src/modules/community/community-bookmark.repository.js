@@ -33,6 +33,8 @@ async function findSavedPosts(userId, { skip, limit }) {
     },
     { $unwind: '$post' },
     { $replaceRoot: { newRoot: '$post' } },
+    // Posts a moderator removed drop out of Saved (restoring one brings it back).
+    { $match: { removedAt: null } },
     { $sort: { createdAt: -1, _id: -1 } },
     {
       $facet: {

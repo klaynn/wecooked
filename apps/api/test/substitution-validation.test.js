@@ -122,7 +122,7 @@ test('updateSubstitutionSchema rejects an empty body', () => {
 test('updateSubstitutionSchema does not default omitted contexts to [] (would wipe existing contexts)', () => {
   const result = updateSubstitutionSchema.safeParse({
     params: { substitutionId: SOURCE_ID },
-    body: { notes: 'x' },
+    body: { notes: 'Use less.' },
   });
   assert.equal(result.success, true);
   assert.equal('contexts' in result.data.body, false);

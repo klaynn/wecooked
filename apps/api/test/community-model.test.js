@@ -24,7 +24,7 @@ test('CommunityPost has only authorId, caption, optional recipeId, and timestamp
   assert.equal(recipe.options.ref, 'Recipe');
   assert.deepEqual(
     Object.keys(CommunityPost.schema.paths).filter((path) => !['_id', '__v'].includes(path)).sort(),
-    ['authorId', 'caption', 'createdAt', 'recipeId', 'updatedAt'].sort()
+    ['authorId', 'caption', 'createdAt', 'recipeId', 'removalReason', 'removedAt', 'removedBy', 'updatedAt'].sort()
   );
 });
 
@@ -129,7 +129,7 @@ test('CommunityComment has only bounded body, required refs, createdAt, and dete
     Object.keys(CommunityComment.schema.paths)
       .filter((path) => !['_id', '__v'].includes(path))
       .sort(),
-    ['authorId', 'body', 'createdAt', 'postId'].sort()
+    ['authorId', 'body', 'createdAt', 'postId', 'removalReason', 'removedAt', 'removedBy'].sort()
   );
   await assert.rejects(() => new CommunityComment({ postId: POST_ID, authorId: USER_ID, body: ' ' }).validate());
   await assert.rejects(() => new CommunityComment({ postId: POST_ID, authorId: USER_ID, body: 'x'.repeat(1001) }).validate());

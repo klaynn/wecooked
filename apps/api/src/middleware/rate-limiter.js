@@ -147,6 +147,11 @@ const moderatorApplyUserRateLimiter = createRateLimiter({
   ...MODERATOR_APPLY_RATE_LIMITS.user,
   keyGenerator: authenticatedUserKey,
 });
+const communityReportRateLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  limit: 20,
+  keyGenerator: authenticatedUserKey,
+});
 const moderatorApplyIpRateLimiter = createRateLimiter({ ...MODERATOR_APPLY_RATE_LIMITS.ip });
 
 function createAuditReadRateLimiter() {
@@ -200,6 +205,7 @@ module.exports = {
   RECIPE_IMAGE_UPLOAD_RATE_LIMIT,
   recipeImageUploadRateLimiter,
   moderatorApplyUserRateLimiter,
+  communityReportRateLimiter,
   moderatorApplyIpRateLimiter,
   SOCIAL_RATE_LIMITS,
   RECIPE_IMPORT_RATE_LIMITS,

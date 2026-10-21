@@ -12,7 +12,10 @@ const {
   communityCommentParamsSchema,
   communityFollowSchema,
   communityBookmarkSchema,
+  reportPostSchema,
+  reportCommentSchema,
 } = require('./community.validation');
+const { communityReportRateLimiter } = require('../../middleware/rate-limiter');
 
 const router = Router();
 
@@ -85,6 +88,20 @@ router.post(
   authenticate,
   validate(createCommunityCommentSchema),
   communityController.createComment
+);
+router.post(
+  '/posts/:postId/report',
+  authenticate,
+  communityReportRateLimiter,
+  validate(reportPostSchema),
+  communityController.reportPost
+);
+router.post(
+  '/comments/:commentId/report',
+  authenticate,
+  communityReportRateLimiter,
+  validate(reportCommentSchema),
+  communityController.reportComment
 );
 router.delete(
   '/comments/:commentId',

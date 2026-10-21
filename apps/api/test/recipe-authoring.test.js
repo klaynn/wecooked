@@ -340,7 +340,7 @@ function fullRecipe(overrides = {}) {
     ingredients: [{ ingredientId: INGREDIENT_ID, quantity: 1, unit: 'kg', optional: false }],
     instructions: ['Simmer until tender.'],
     dietaryTags: [],
-    imageUrl: null,
+    imageUrl: 'https://images.example.com/recipe.jpg',
     imageAssetId: null,
     isActive: true,
     publicationStatus: 'draft',
@@ -378,23 +378,23 @@ test('Draft validation accepts title-only and empty sections but rejects malform
 
 test('new-write title validation normalizes whitespace and enforces Unicode-aware product rules', () => {
   const parseTitle = (title) => createDraftSchema.safeParse({ body: { title } });
-  for (const title of ['A', '1', '12', '@@@', '!!', '   ']) {
+  for (const title of ['A', 'Ab', '1', '12', '@@@', '!!', '   ']) {
     assert.equal(parseTitle(title).success, false, title);
   }
-  for (const title of ['Ab', 'Chicken Adobo', '7-Minute Egg', 'Fish & Chips', 'Crème brûlée', 'Paksiw #2']) {
+  for (const title of ['Abc', 'Chicken Adobo', '7-Minute Egg', 'Fish & Chips', 'Crème brûlée', 'Paksiw #2']) {
     assert.equal(parseTitle(title).success, true, title);
   }
   const normalized = parseTitle('  Crème   brûlée  ');
   assert.equal(normalized.success, true);
   assert.equal(normalized.data.body.title, 'Crème brûlée');
-  assert.equal(parseTitle(`Ab${'x'.repeat(148)}`).success, true);
-  assert.equal(parseTitle(`Ab${'x'.repeat(149)}`).success, false);
+  assert.equal(parseTitle(`${'Abc '.repeat(37)}Ab`).success, true);
+  assert.equal(parseTitle(`${'Abc '.repeat(37)}Abc`).success, false);
   assert.equal(updateRecipeSchema.safeParse({ params: { recipeId: RECIPE_ID }, body: { title: '7' } }).success, false);
 });
 
 test('new-write instruction validation is Unicode-aware for instructions and structured steps', () => {
-  const draftInstructions = (instructions) => createDraftSchema.safeParse({ body: { title: 'Ab', instructions } });
-  const draftSteps = (steps) => createDraftSchema.safeParse({ body: { title: 'Ab', steps } });
+  const draftInstructions = (instructions) => createDraftSchema.safeParse({ body: { title: 'Abc', instructions } });
+  const draftSteps = (steps) => createDraftSchema.safeParse({ body: { title: 'Abc', steps } });
   assert.equal(draftInstructions([]).success, true);
   for (const text of ['A', '12', '@@', '   ', '@@@']) {
     assert.equal(draftInstructions([text]).success, false, text);
@@ -404,8 +404,8 @@ test('new-write instruction validation is Unicode-aware for instructions and str
     assert.equal(draftInstructions([text]).success, true, text);
     assert.equal(draftSteps([{ order: 1, text }]).success, true, `step: ${text}`);
   }
-  assert.equal(draftInstructions(['A'.repeat(1000)]).success, true);
-  assert.equal(draftInstructions(['A'.repeat(1001)]).success, false);
+  assert.equal(draftInstructions([`${'abcde '.repeat(166)}abcd`]).success, true); // exactly 1000
+  assert.equal(draftInstructions([`${'abcde '.repeat(166)}abcde`]).success, false); // 1001
 
   const complete = publishedBody();
   assert.equal(publishedRecipeBodySchema.safeParse({ ...complete, instructions: [] }).success, false);
@@ -433,7 +433,7 @@ test('new-write prep and cook time boundaries enforce optional prep and 3-minute
   assert.equal(publishedRecipeBodySchema.safeParse({ ...withoutPrep, cookTimeMinutes: 3 }).success, true);
 
   const ingredientBody = (quantity, unit = 'g') => ({
-    title: 'Ab',
+    title: 'Abc',
     ingredients: [{ ingredientId: INGREDIENT_ID, quantity, unit }],
   });
   for (const quantity of [0, -1]) {
@@ -460,7 +460,7 @@ test('legacy completeness accepts stored zero times and optional prep for consum
 
 test('ingredient API remains numeric and preserves decimals and toTaste semantics', () => {
   const ingredientBody = (quantity, unit = 'g') => ({
-    title: 'Ab',
+    title: 'Abc',
     ingredients: [{ ingredientId: INGREDIENT_ID, quantity, unit }],
   });
   for (const quantity of [0, -1]) {
@@ -971,7 +971,7 @@ test('isolated Mongo evaluates mixed consumer eligibility before every page and 
     ingredients: [{ ingredientId: activeIngredientId, quantity: 1, unit: 'kg', optional: false }],
     instructions: ['Cook until ready.'],
     dietaryTags: [],
-    imageUrl: null,
+    imageUrl: 'https://images.example.com/recipe.jpg',
     isActive: true,
     publicationStatus: 'published',
   };
