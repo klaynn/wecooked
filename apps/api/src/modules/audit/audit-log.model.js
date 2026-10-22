@@ -53,6 +53,11 @@ const auditMetadataSchema = new mongoose.Schema({
   securityGeneration: { type: Number, min: 0, validate: Number.isInteger },
   operationCode: String,
   capability: String,
+  // catalog.recipe_image.uploaded
+  assetId: String,
+  sizeBytes: { type: Number, min: 1, validate: Number.isInteger },
+  // staff.application.submission_backfilled: ISO time of the original submission
+  submittedAt: String,
 }, { _id: false, strict: 'throw', minimize: false });
 const integritySchema = new mongoose.Schema({
   version: { type: Number, enum: [1], required: true },
