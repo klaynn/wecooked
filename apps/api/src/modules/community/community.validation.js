@@ -38,6 +38,11 @@ const communityPostParamsSchema = z.object({
   params: z.object({ postId: objectIdSchema }).strict(),
 });
 
+const getCommunityPostSchema = z.object({
+  params: z.object({ postId: objectIdSchema }).strict(),
+  query: z.object({}).strict(),
+});
+
 const communityBookmarkSchema = z.object({
   params: z.object({ postId: objectIdSchema }).strict(),
   body: z.object({}).strict().default({}),
@@ -93,6 +98,7 @@ module.exports = {
   communityFollowSchema,
   createCommunityPostSchema,
   communityPostParamsSchema,
+  getCommunityPostSchema,
   communityBookmarkSchema,
   listCommunityCommentsSchema,
   createCommunityCommentSchema,

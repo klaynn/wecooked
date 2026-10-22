@@ -6,6 +6,7 @@ const {
   listFollowingCommunityPosts,
   listSavedCommunityPosts,
   createCommunityPost,
+  getCommunityPost,
   createCommunityComment,
   deleteCommunityComment,
   deleteCommunityPost,
@@ -116,6 +117,27 @@ it('creates with caption and optional recipeId only', async () => {
   expect(api.post).toHaveBeenCalledWith('/community/posts', {
     body: { caption: 'Dinner', recipeId: 'r1' },
   });
+});
+
+it('fetches one post by id and returns only the validated post', async () => {
+  api.get.mockResolvedValue({ post: publicPost({ id: 'p9' }) });
+  await expect(getCommunityPost('p9')).resolves.toEqual(expect.objectContaining({ id: 'p9', caption: 'Dinner' }));
+  expect(api.get).toHaveBeenCalledWith('/community/posts/p9');
+});
+
+it('encodes the post id in the single-post path', async () => {
+  api.get.mockResolvedValue({ post: publicPost() });
+  await getCommunityPost('a/b?c');
+  expect(api.get).toHaveBeenCalledWith('/community/posts/a%2Fb%3Fc');
+});
+
+it('rejects a malformed single-post response', async () => {
+  api.get.mockResolvedValue({ post: { id: 'p1' } });
+  await expect(getCommunityPost('p1')).rejects.toThrow();
+  api.get.mockResolvedValue({ post: publicPost(), extra: true });
+  await expect(getCommunityPost('p1')).rejects.toThrow();
+  api.get.mockResolvedValue({ posts: [publicPost()] });
+  await expect(getCommunityPost('p1')).rejects.toThrow();
 });
 
 it('omits recipeId for a text-only post', async () => {

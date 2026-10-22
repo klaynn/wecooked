@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const notificationRepository = require('./notification.repository');
+const { materializeDueReminders } = require('./notification-producer.service');
 const { toPublicNotification } = require('./notification.serializer');
 const { loadEnv } = require('../../config/env');
 const { AppError } = require('../../shared/errors/app-error');
@@ -65,6 +66,8 @@ function decodeCursor(cursor, secret = loadEnv().jwtAccessSecret) {
 async function listNotifications({ recipientId, limit, cursor }) {
   const now = new Date();
   const decodedCursor = cursor ? decodeCursor(cursor) : null;
+  // Only the first page: later pages continue a list that already includes them.
+  if (!decodedCursor) await materializeDueReminders(recipientId, now);
   const [rows, unreadCount] = await Promise.all([
     notificationRepository.findPage({ recipientId, now, cursor: decodedCursor, limit }),
     notificationRepository.countUnread(recipientId, now),

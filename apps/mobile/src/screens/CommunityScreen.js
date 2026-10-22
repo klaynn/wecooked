@@ -25,6 +25,7 @@ import {
   createCommunityComment,
   deleteCommunityComment,
   deleteCommunityPost,
+  getCommunityPost,
   reportCommunityComment,
   reportCommunityPost,
   listCommunityComments,
@@ -93,7 +94,7 @@ function isRankedFeed(mode) {
   return mode === FEED_TRENDING || mode === FEED_FOR_YOU;
 }
 
-export default function CommunityScreen({ navigation }) {
+export default function CommunityScreen({ navigation, route }) {
   const { colors, shadow } = useTheme();
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
@@ -130,6 +131,11 @@ export default function CommunityScreen({ navigation }) {
   const [commentDraft, setCommentDraft] = useState('');
   const [commentSubmitting, setCommentSubmitting] = useState(false);
   const [loadingMoreComments, setLoadingMoreComments] = useState(false);
+  const [linkedPostNotice, setLinkedPostNotice] = useState('');
+
+  // A notification tap navigates here with { postId }; it is consumed once.
+  const linkedPostId = route?.params?.postId ?? null;
+  const handledLinkedPostRef = useRef(null);
 
   const ownerRef = useRef(ownerId);
   const mountedGenerationRef = useRef(0);
@@ -260,6 +266,33 @@ export default function CommunityScreen({ navigation }) {
       feedGenerationRef.current += 1;
     };
   }, [ownerId, feedMode, feedReloadKey]);
+
+  useEffect(() => {
+    if (!ownerId || !linkedPostId || feedStatus !== 'ready' || handledLinkedPostRef.current === linkedPostId) return;
+    if (feedModeRef.current !== FEED_ALL) {
+      // Show the post in the main feed; this effect runs again once that feed is ready.
+      feedModeRef.current = FEED_ALL;
+      setFeedMode(FEED_ALL);
+      return;
+    }
+    handledLinkedPostRef.current = linkedPostId;
+    const requestOwner = ownerId;
+    const screenGeneration = mountedGenerationRef.current;
+    setLinkedPostNotice('');
+    (async () => {
+      try {
+        const linked = await getCommunityPost(linkedPostId);
+        if (ownerRef.current !== requestOwner || screenGeneration !== mountedGenerationRef.current) return;
+        feedMutationVersionRef.current += 1;
+        setPosts((current) => [linked, ...current.filter((item) => item.id !== linked.id)]);
+      } catch (error) {
+        if (ownerRef.current !== requestOwner || screenGeneration !== mountedGenerationRef.current) return;
+        setLinkedPostNotice(getCommunityErrorMessage(error));
+      } finally {
+        navigation?.setParams?.({ postId: undefined });
+      }
+    })();
+  }, [ownerId, linkedPostId, feedStatus]);
 
   useEffect(() => {
     setRecipes([]);
@@ -880,6 +913,11 @@ export default function CommunityScreen({ navigation }) {
           </View>
         </View>
 
+        {linkedPostNotice ? (
+          <View style={styles.stateCard}>
+            <Text style={styles.stateText} accessibilityRole="alert">{linkedPostNotice}</Text>
+          </View>
+        ) : null}
         {feedStatus === 'loading' && <View style={styles.stateCard}><ActivityIndicator color={colors.sageDeep} /><Text style={styles.stateText}>Loading Community…</Text></View>}
         {feedStatus === 'error' && (
           <View style={styles.stateCard}>

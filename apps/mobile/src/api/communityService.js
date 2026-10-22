@@ -179,6 +179,16 @@ export function setCommunityAuthorFollowed(userId, following) {
   });
 }
 
+// One post by id (a notification tap target); same validated shape as a feed item.
+export function getCommunityPost(postId) {
+  return api.get(`/community/posts/${encodeURIComponent(postId)}`).then((data) => {
+    if (!hasExactKeys(data, ['post']) || !isPublicPost(data.post)) {
+      throw new Error(INVALID_FEED_RESPONSE);
+    }
+    return data.post;
+  });
+}
+
 export function createCommunityPost({ caption, recipeId }) {
   const body = { caption };
   if (recipeId) body.recipeId = recipeId;

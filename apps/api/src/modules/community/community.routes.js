@@ -7,6 +7,7 @@ const {
   listCommunityRankedPostsSchema,
   createCommunityPostSchema,
   communityPostParamsSchema,
+  getCommunityPostSchema,
   listCommunityCommentsSchema,
   createCommunityCommentSchema,
   communityCommentParamsSchema,
@@ -34,6 +35,8 @@ router.get(
   validate(listCommunityPostsSchema),
   communityController.listSavedPosts
 );
+// Registered after the fixed /posts/* feed routes so ":postId" can never shadow them.
+router.get('/posts/:postId', authenticate, validate(getCommunityPostSchema), communityController.getPost);
 router.post(
   '/users/:userId/follow',
   authenticate,

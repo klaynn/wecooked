@@ -12,6 +12,7 @@ const notificationRepository = require('../notifications/notification.repository
 const deliveryRepository = require('../notifications/notification-delivery.repository');
 const deliveryService = require('../notifications/notification-delivery.service');
 const { markFollowCommitted } = require('../notifications/notification-delivery.pump');
+const notificationProducers = require('../notifications/notification-producer.service');
 const recipeService = require('../recipes/recipe.service');
 const userService = require('../users/user.service');
 const auditService = require('../audit/audit.service');
@@ -217,6 +218,13 @@ async function listPosts({ viewerId, page, limit }) {
     communityRepository.countPosts(),
   ]);
   return { items: await resolvePage(posts, viewerId), total, page, limit };
+}
+
+// One visible post in the same shape as a feed item. Notification taps resolve their target through this.
+async function getPost({ viewerId, postId }) {
+  const post = await assertPostExists(postId);
+  const [item] = await resolvePage([post], viewerId);
+  return item;
 }
 
 async function listFollowingPosts({ viewerId, page, limit }) {
@@ -429,7 +437,7 @@ async function assertPostExists(postId) {
 }
 
 async function likePost(userId, postId) {
-  await assertPostExists(postId);
+  const post = await assertPostExists(postId);
   try {
     await communityLikeRepository.createLike({ postId, userId });
   } catch (error) {
@@ -444,6 +452,8 @@ async function likePost(userId, postId) {
     await communityLikeRepository.deleteByPostAndUser(postId, userId);
     throw postNotFoundError();
   }
+  // Best effort and idempotent per (post, liker); never delays or fails the like.
+  void notificationProducers.notifyCommunityLike({ postId, postAuthorId: post.authorId, likerId: userId });
   return { liked: true, likeCount: await communityLikeRepository.countByPost(postId) };
 }
 
@@ -496,7 +506,7 @@ async function listComments({ viewerId, postId, page, limit }) {
 }
 
 async function createComment(authorId, postId, { body }, actor = {}) {
-  await assertPostExists(postId);
+  const post = await assertPostExists(postId);
   const comment = await communityCommentRepository.createComment({ postId, authorId, body });
   const stillExists = await communityRepository.findById(postId);
   if (!stillExists) {
@@ -508,6 +518,10 @@ async function createComment(authorId, postId, { body }, actor = {}) {
     actorUserId: authorId, actorRole: actor.role, actorSessionId: actor.sessionId,
     targetType: 'community_comment', targetId: comment._id, outcome: 'success',
     reasonCode: null, metadata: { postId: comment.postId },
+  });
+  // Best effort and idempotent per comment; never delays or fails the comment.
+  void notificationProducers.notifyCommunityComment({
+    postId, postAuthorId: post.authorId, commentId: comment._id, commenterId: authorId,
   });
   const [author, commentCount] = await Promise.all([
     userService.getPublicUsersByIds([authorId]).then((authors) => authors[0] || null),
@@ -577,6 +591,7 @@ async function deleteComment(authorId, commentId, actor = {}) {
 
 module.exports = {
   listPosts,
+  getPost,
   listFollowingPosts,
   listSavedPosts,
   listRankedPosts,

@@ -7,6 +7,11 @@ function findByUserAndRange(userId, startDate, endDate) {
     .sort({ dateKey: 1, createdAt: 1, _id: 1 });
 }
 function findByIdAndUser(entryId, userId) { return MealPlanEntry.findOne({ _id: entryId, userId }); }
+// Reminders that came due in (from, to], oldest first; bounded for inbox materialization.
+function findDueReminders({ userId, from, to, limit = 50 }) {
+  return MealPlanEntry.find({ userId, 'reminder.fireAt': { $gt: from, $lte: to } })
+    .sort({ 'reminder.fireAt': 1, _id: 1 }).limit(limit).lean();
+}
 
 function nextUpdatedAt(observed, now = new Date()) {
   const oldMs = observed instanceof Date ? observed.getTime() : NaN;
@@ -60,4 +65,4 @@ async function deleteByUserAndRange(userId, startDate, endDate, expectedEntries)
   } finally { await session.endSession(); }
 }
 
-module.exports = { create, findByUserAndRange, findByIdAndUser, nextUpdatedAt, updateObserved, deleteByIdAndUser, deleteByUserAndRange };
+module.exports = { create, findByUserAndRange, findByIdAndUser, findDueReminders, nextUpdatedAt, updateObserved, deleteByIdAndUser, deleteByUserAndRange };

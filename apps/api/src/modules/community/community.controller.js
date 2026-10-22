@@ -20,6 +20,11 @@ const listPosts = asyncHandler(async (req, res) => {
   });
 });
 
+const getPost = asyncHandler(async (req, res) => {
+  const item = await communityService.getPost({ viewerId: req.auth.userId, postId: req.params.postId });
+  sendSuccess(res, { post: toPublicCommunityPost(item) });
+});
+
 const listFollowingPosts = asyncHandler(async (req, res) => {
   const { page, limit } = req.validated.query;
   const result = await communityService.listFollowingPosts({
@@ -149,6 +154,7 @@ module.exports = {
   reportPost,
   reportComment,
   listPosts,
+  getPost,
   listFollowingPosts,
   listSavedPosts,
   listTrendingPosts,
