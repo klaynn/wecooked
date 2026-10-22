@@ -386,7 +386,7 @@ describe('Ingredient Studio real catalog integration', () => {
     expect(renderer).toMatch(/navigation\.navigate\('SwapDetail', \{ sourceIngredient: selected, substitution \}\)/);
     expect(renderer).toMatch(/expandedSubstitutionId === substitutionKey/);
     expect(renderer).toMatch(/substitution\.notes \|\|/);
-    expect(renderer).toMatch(/No quantity ratio is assumed/);
+    expect(renderer).toMatch(/formatSwapRatio\(substitution\.ratio\)/);
     expect(renderer).toMatch(/View substitution guidance/);
     expect(compactLabel).toMatch(/context\.slice\(0, COMPACT_CONTEXT_MAX_LENGTH - 1\)/);
     expect(code).toMatch(/contextBadgeWrap: \{\s*flexShrink: 1,\s*maxWidth: '42%',\s*overflow: 'hidden'/);
@@ -409,9 +409,9 @@ describe('Ingredient Studio real catalog integration', () => {
     expect(detail).toMatch(/substituteName \|\| 'No substitute selected'/);
     expect(detail).toMatch(/substitution\?\.contexts\?\.length/);
     expect(detail).toMatch(/substitution\?\.notes \|\|/);
-    expect(detail).toMatch(/onPress=\{\(\) => setPickerVisible\(true\)\}/);
-    expect(detail).toMatch(/lockedIngredient=\{hasCatalogResult \? \{ id: substituteId, name: substituteName \} : null\}/);
-    expect(detail).toMatch(/No replacement ratio, confidence score, or automatic recipe conversion is assumed/);
+    expect(detail).toMatch(/onPress=\{addToList\}/);
+    expect(detail).not.toMatch(/IngredientPickerModal/);
+    expect(detail).toMatch(/formatSwapRatio\(substitution\.ratio\)/);
     expect(detail).not.toMatch(/Molecular|COOKING SCIENCE|Coagulation Temp|pH Level/);
   });
 
@@ -462,10 +462,10 @@ describe('Ingredient Studio real catalog integration', () => {
   it('rejects unsupported semantics across the complete executable component', () => {
     const component = extractComponent();
 
-    expect(component).toMatch(/No quantity ratio is assumed/);
+    expect(component).toMatch(/formatSwapRatio\(substitution\.ratio\)/);
     expect(assertedProductClaims(component)).toEqual([]);
     expect(code).not.toMatch(
-      /substitution\.(?:ratio|score|rank|confidence|compatibility|similarity|nutrition|health|science)\b/i
+      /substitution\.(?:score|rank|confidence|compatibility|similarity|nutrition|health|science)\b/i
     );
     expect(code).not.toMatch(/Math\.(?:round|floor|ceil)\([\s\S]*?(?:score|rank|confidence|percent)/i);
     expect(code).not.toMatch(

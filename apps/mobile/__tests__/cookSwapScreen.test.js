@@ -12,7 +12,7 @@ jest.mock('react-native', () => {
     StyleSheet: { create: (s) => s, flatten: (s) => Array.isArray(s) ? Object.assign({}, ...s.filter(Boolean)) : s || {}, absoluteFill: {} },
   };
 });
-jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons', MaterialCommunityIcons: 'MaterialCommunityIcons' }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
 jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => ({ colors: require('../src/theme/theme').lightColors }) }));
 jest.mock('../src/components/TopBar', () => {
@@ -33,7 +33,7 @@ const hex = (n) => String(n).padStart(24, 'b');
 const relation = (n, overrides = {}) => ({
   id: hex(100 + n), sourceIngredient: { id: SOURCE, name: 'Egg' },
   substituteIngredient: { id: hex(n), name: `Swap ${n}` },
-  ratio: { sourceAmount: 1, substituteAmount: 999 },
+  ratio: { sourceAmount: 1, substituteAmount: 0.5 },
   contexts: ['baking'], notes: 'Short note.', isActive: true, ...overrides,
 });
 const deferred = () => { let resolve; let reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
@@ -44,10 +44,10 @@ function pick(view, n = 1) {
 }
 
 function renderSwap(params = {}) {
-  const navigation = { goBack: jest.fn(), navigate: jest.fn() };
+  const navigation = { goBack: jest.fn(), navigate: jest.fn(), popTo: jest.fn() };
   const route = { params: {
     requestToken: 7, usageKey: 'usage-1',
-    ingredient: { ingredientId: SOURCE, name: 'Egg (whites)', qty: '3 piece' }, ...params,
+    ingredient: { ingredientId: SOURCE, name: 'Egg (whites)', qty: '3 piece', quantity: 3, unit: 'piece' }, ...params,
   } };
   return { ...render(<CookSwapScreen navigation={navigation} route={route} />), navigation };
 }
@@ -68,60 +68,43 @@ it('looks up the real catalog for the source ingredient and shows the original a
   expect(view.getByText('Egg (whites)')).toBeOnTheScreen();
   expect(view.getByText('Original amount: 3 piece')).toBeOnTheScreen();
   expect(view.getByText('Swap 1')).toBeOnTheScreen();
-  expect(view.queryByText(/999/)).toBeNull();
+  expect(view.getByText('≈ 1.5 piece')).toBeOnTheScreen();
 });
 
-it('returns a confirmed amount to Cook Mode through merged route params with the request token', async () => {
+it('applies the catalog ratio to the original amount in one tap, with no typing', async () => {
   const view = renderSwap(); await act(async () => {});
+  expect(view.queryByLabelText('Substitute quantity')).toBeNull();
   pick(view, 1);
-  fireEvent.changeText(view.getByLabelText('Substitute quantity'), ' 0.5 ');
-  fireEvent.press(view.getByLabelText('cup unit'));
-  fireEvent.press(view.getByLabelText('Confirm substitution and amount'));
-  expect(view.navigation.navigate).toHaveBeenCalledTimes(1);
-  const arg = view.navigation.navigate.mock.calls[0][0];
-  expect(arg.name).toBe('CookMode'); expect(arg.merge).toBe(true);
-  expect(arg.params.swapResult.requestToken).toBe(7);
-  expect(arg.params.swapResult.usageKey).toBe('usage-1');
-  expect(arg.params.swapResult.selection).toMatchObject({ quantity: '0.5', unit: 'cup', quantityConfirmed: true });
-  expect(arg.params.swapResult.selection.substitution.substitute.id).toBe(hex(1));
+  expect(view.navigation.popTo).toHaveBeenCalledTimes(1);
+  const [name, params, options] = view.navigation.popTo.mock.calls[0];
+  expect(name).toBe('CookMode'); expect(options).toEqual({ merge: true });
+  expect(params.swapResult.requestToken).toBe(7);
+  expect(params.swapResult.usageKey).toBe('usage-1');
+  expect(params.swapResult.selection).toMatchObject({ quantity: '1.5', unit: 'piece', quantityConfirmed: true });
+  expect(params.swapResult.selection.substitution.substitute.id).toBe(hex(1));
 });
 
-it.each([['', 'g'], ['0', 'g'], ['-2', 'g'], ['1e3', 'g'], ['abc', 'g'], ['1', null]])('rejects amount %j with unit %j', async (amount, unit) => {
+it('returns to the existing Cook Mode screen instead of pushing a second one', async () => {
   const view = renderSwap(); await act(async () => {});
   pick(view, 1);
-  fireEvent.changeText(view.getByLabelText('Substitute quantity'), amount);
-  if (unit) fireEvent.press(view.getByLabelText(`${unit} unit`));
-  fireEvent.press(view.getByLabelText('Confirm substitution and amount'));
-  expect(view.getByText('Enter a positive amount and choose a unit, or use guidance only.')).toBeOnTheScreen();
   expect(view.navigation.navigate).not.toHaveBeenCalled();
+  expect(view.navigation.popTo).toHaveBeenCalledWith('CookMode', expect.anything(), { merge: true });
 });
 
-it('offers units as chips grouped by type, without a quantity-less "to taste" unit', async () => {
-  const view = renderSwap(); await act(async () => {});
+it('shows the ratio only, and sends no amount, when the original has no measurable amount', async () => {
+  const view = renderSwap({ ingredient: { ingredientId: SOURCE, name: 'Salt', qty: 'To taste', quantity: null, unit: 'toTaste' } });
+  await act(async () => {});
+  expect(view.getByText('Use 1/2 for every 1')).toBeOnTheScreen();
   pick(view, 1);
-  for (const label of ['Weight', 'Volume', 'Count']) expect(view.getByText(label)).toBeOnTheScreen();
-  expect(view.getByLabelText('tbsp unit')).toBeOnTheScreen();
-  expect(view.queryByLabelText('to taste unit')).toBeNull();
-  expect(view.queryByLabelText('Substitute unit')).toBeNull();
+  expect(view.navigation.popTo.mock.calls[0][1].swapResult.selection)
+    .toMatchObject({ quantity: null, unit: null, quantityConfirmed: false });
 });
 
-it('can return guidance only, without fabricating an amount', async () => {
+it('goes back from the list without applying anything', async () => {
   const view = renderSwap(); await act(async () => {});
-  pick(view, 1);
-  fireEvent.press(view.getByLabelText('Use as guidance only, quantity unconfirmed'));
-  const selection = view.navigation.navigate.mock.calls[0][0].params.swapResult.selection;
-  expect(selection).toMatchObject({ quantity: null, unit: null, quantityConfirmed: false });
-});
-
-it('lets the cook choose a different swap, and back leaves the picker only from the list', async () => {
-  const view = renderSwap(); await act(async () => {});
-  pick(view, 1);
-  fireEvent.press(view.getByLabelText('Back from Confirm swap'));
-  expect(view.getByLabelText('Select Swap 1')).toBeOnTheScreen();
-  expect(view.navigation.goBack).not.toHaveBeenCalled();
   fireEvent.press(view.getByLabelText('Back from Ingredient Swaps'));
   expect(view.navigation.goBack).toHaveBeenCalledTimes(1);
-  expect(view.navigation.navigate).not.toHaveBeenCalled();
+  expect(view.navigation.popTo).not.toHaveBeenCalled();
 });
 
 it('pages long swap lists five at a time with a Show more button', async () => {

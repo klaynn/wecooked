@@ -13,6 +13,7 @@ jest.mock('react-native', () => {
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => ({ colors: require('../src/theme/theme').lightColors, isDark: false }) }));
+jest.mock('../src/components/BrandLockup', () => 'BrandLockup');
 jest.mock('../src/theme/brandKit', () => ({ BowlMark: 'BowlMark' }));
 jest.mock('../src/components/Input', () => 'Input');
 jest.mock('../src/components/Button', () => {

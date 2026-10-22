@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { typography, spacing } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
-import { BowlMark } from '../theme/brandKit';
+import BrandLockup from '../components/BrandLockup';
 import Input from '../components/Input';
 import Button from '../components/Button';
 import StatusBanner from '../components/StatusBanner';
@@ -69,10 +69,7 @@ export default function ForgotPasswordScreen({ navigation, route }) {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          <View style={styles.logoRow}>
-            <BowlMark size={34} ring={false} color={colors.sageDeep} accent={colors.stone} />
-            <Text style={styles.wordmark}>WeCooked</Text>
-          </View>
+          <BrandLockup />
 
           <Text style={styles.title} accessibilityRole="header">Forgot your password?</Text>
           <Text style={styles.subtitle}>
@@ -128,8 +125,6 @@ function makeStyles(colors) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.cream },
     content: { paddingHorizontal: spacing.xl },
-    logoRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.xxl },
-    wordmark: { fontFamily: typography.display.fontFamily, fontSize: typography.sizes.xl, color: colors.ink },
     title: { fontFamily: typography.display.fontFamily, fontSize: typography.sizes.xxl, color: colors.ink, marginBottom: spacing.xs },
     subtitle: { fontFamily: typography.body.fontFamily, fontSize: typography.sizes.base, color: colors.inkSoft, marginBottom: spacing.xxl },
     backWrap: { alignSelf: 'center', marginTop: spacing.xl, minHeight: 44, justifyContent: 'center' },

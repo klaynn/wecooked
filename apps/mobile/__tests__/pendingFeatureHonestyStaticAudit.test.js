@@ -13,7 +13,7 @@ describe('production-reachable deferred features remain honest', () => {
     expect(assistant).toMatch(/QUICK_PROMPTS/);
     expect(assistant).toMatch(/styles\.prompts/);
     expect(assistant).toMatch(/styles\.composer/);
-    expect(assistant).toMatch(/placeholder="Ask anything\.\.\."/);
+    expect(assistant).toMatch(/placeholder="Ask about recipes, swaps, or the app\.\.\."/);
     expect(assistant).toMatch(/useAssistantHistory/);
     expect(read('screens/assistantHistoryState.js')).toMatch(/history\.sendMessage|sendHistoryMessage|from '\.\.\/api\/assistantHistoryService'/);
     expect(service).toMatch(/api\.post\('\/assistant\/chat'/);
@@ -51,8 +51,6 @@ describe('production-reachable deferred features remain honest', () => {
     expect(detail).toMatch(/unavailableText/);
     expect(detail).not.toMatch(/COOKING SCIENCE|pH Level|Moisture|Coagulation Temp/);
     expect(detail).not.toMatch(/Apply Substitute to Formula|No recipe was changed/);
-    expect(detail).toMatch(/lockedIngredient=\{hasCatalogResult \? \{ id: substituteId, name: substituteName \} : null\}/);
-    expect(detail).toMatch(/onAdd=\{addItem\}/);
     expect(detail).not.toMatch(/data\/mockData|molecularSwap|systemMatch|confidenceText/);
   });
 

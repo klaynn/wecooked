@@ -568,7 +568,6 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
     [selectedIngredients, servings, baseServings]
   );
   const recipeContext = useMemo(() => {
-    const seen = new Set();
     return {
       recipeId: recipe.id,
       ingredients: (selectedIngredients || []).reduce((rows, entry) => {
@@ -576,13 +575,25 @@ function ApiRecipeDetail({ navigation, recipe, canPassRecipeContext, canImportSe
         if (!name) return rows;
         const candidateId = typeof entry?.ingredient?.id === 'string' ? entry.ingredient.id.trim() : '';
         const id = /^[a-f\d]{24}$/i.test(candidateId) ? candidateId : null;
-        if (id && seen.has(id)) return rows;
-        if (id) seen.add(id);
-        rows.push({ id: id || null, name });
+        const scaled = entry.unit === 'toTaste' ? null : scaleQuantity(entry.quantity, servings, baseServings);
+        const existing = id ? rows.find((row) => row.id === id) : null;
+        if (existing) {
+          // Same ingredient used twice (e.g. sauce + marinade): sum when the units agree.
+          if (existing.unit === (typeof entry.unit === 'string' ? entry.unit : null) && Number.isFinite(scaled) && existing.quantity !== null) {
+            existing.quantity += scaled;
+          }
+          return rows;
+        }
+        rows.push({
+          id: id || null,
+          name,
+          quantity: Number.isFinite(scaled) ? scaled : null,
+          unit: typeof entry.unit === 'string' ? entry.unit : null,
+        });
         return rows;
       }, []),
     };
-  }, [recipe.id, selectedIngredients]);
+  }, [recipe.id, selectedIngredients, servings, baseServings]);
 
   const hasPrep = recipe.prepTimeMinutes != null;
   const hasCook = recipe.cookTimeMinutes != null;

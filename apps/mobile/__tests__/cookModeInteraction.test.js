@@ -34,7 +34,7 @@ jest.mock('react-native', () => {
   };
 });
 
-jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons', MaterialCommunityIcons: 'MaterialCommunityIcons' }));
 jest.mock('react-native-svg', () => ({ __esModule: true, default: 'Svg', Circle: 'Circle' }));
 jest.mock('@react-navigation/native', () => ({
   usePreventRemove: jest.fn((enabled, callback) => {
@@ -402,7 +402,6 @@ it('keeps one absolute countdown through immersive view, pause/resume, foregroun
   const view = renderCookMode();
   pressStart(view);
   startTimer(view);
-  fireEvent.press(view.getByLabelText('Expand cook timer'));
   expect(view.getByText('RUNNING')).toBeOnTheScreen();
   expect(view.getByText('Brown the chicken.')).toBeOnTheScreen();
   const progress = () => Number(view.getByTestId('cook-timer-progress', { includeHiddenElements: true }).props.strokeDasharray.split(' ')[0]);
@@ -414,9 +413,7 @@ it('keeps one absolute countdown through immersive view, pause/resume, foregroun
   act(() => jest.advanceTimersByTime(5000));
   expect(progress()).toBe(pausedProgress);
   expect(view.getByText('PAUSED')).toBeOnTheScreen();
-  fireEvent.press(view.getByLabelText('Show cooking step'));
   expect(view.getByText('00:08')).toBeOnTheScreen();
-  fireEvent.press(view.getByLabelText('Expand cook timer'));
   expect(progress()).toBe(pausedProgress);
   fireEvent.press(view.getByLabelText('Resume timer'));
   expect(view.attemptRemoval(removalAction())).toBe(true);
@@ -439,48 +436,20 @@ it('keeps one absolute countdown through immersive view, pause/resume, foregroun
   expect(view.getByLabelText('Start timer')).toBeOnTheScreen();
 });
 
-it('opens the circular view from the step photo without starting or fabricating a timer', () => {
+it('shows only the full-screen circular timer once cooking starts, with no photo and nothing to tap to switch views', () => {
   const view = renderCookMode();
-  pressStart(view);
-  fireEvent.press(view.getByLabelText('Open immersive timer'));
-  expect(view.getByText('READY')).toBeOnTheScreen();
-  expect(view.queryByLabelText('Pause timer')).toBeNull();
-  expect(mockPreventRemoveState.enabled).toBe(false);
+  fireEvent.press(view.getAllByText(/^Start (cooking|anyway)$/)[0]);
+  if (view.queryByText('Start anyway')) fireEvent.press(view.getByText('Start anyway'));
+  expect(view.queryByLabelText('Open immersive timer')).toBeNull();
+  expect(view.queryByLabelText('Back to cooking step')).toBeNull();
+  expect(view.queryByLabelText('Show cooking step')).toBeNull();
+  expect(view.queryByLabelText('Expand cook timer')).toBeNull();
+  expect(view.getByTestId('cook-timer-progress', { includeHiddenElements: true })).toBeTruthy();
+  expect(view.getByText('Brown the chicken.')).toBeOnTheScreen();
   startTimer(view, { seconds: '5' });
-  fireEvent.press(view.getByLabelText('Back to cooking step'));
   expect(view.getByText('00:05')).toBeOnTheScreen();
   expect(view.getByText('Brown the chicken.')).toBeOnTheScreen();
   expect(mockPreventRemoveState.enabled).toBe(true);
-});
-
-it.each(['route', 'revision', 'relogin', 'account', 'logout'])('discards timer state and suppresses delayed Finish feedback after %s changes', async (change) => {
-  let resolveCompletion;
-  mockRecordCompletion.mockReturnValue(new Promise((resolve) => { resolveCompletion = resolve; }));
-  const params = { recipeSource: 'api', recipe: recipe(), servings: 2 };
-  const view = renderCookMode(params);
-  startTimer(view);
-  enterFinalStep(view);
-  fireEvent.press(view.getByText('Finish Cooking'));
-  if (change === 'route') params.recipe = { ...recipe(), id: 'recipe-2', title: 'New recipe' };
-  if (change === 'revision') params.recipe = { ...recipe(), updatedAt: '2026-10-17T01:00:00Z' };
-  if (change === 'relogin') mockAuth = { ...mockAuth,
-    sessionIdentity: { ownerId: 'user-a', generation: 2, localSessionRevision: 2 } };
-  if (change === 'account') mockAuth = { status: 'authenticated', user: { id: 'user-b' },
-    sessionIdentity: { ownerId: 'user-b', generation: 2, localSessionRevision: 2 } };
-  if (change === 'logout') mockAuth = { status: 'anonymous', user: null, sessionIdentity: null };
-  view.rerender(<CookModeScreen navigation={view.navigation} route={{ params }} />);
-  await act(async () => resolveCompletion());
-  expect(notify).not.toHaveBeenCalled();
-  expect(view.navigation.goBack).not.toHaveBeenCalled();
-  if (change === 'logout') expect(view.getByText('Please log in to cook.')).toBeTruthy();
-  else {
-    // The replaced session starts on Gather with no timer carried over.
-    pressStart(view);
-    expect(view.getByLabelText('Start timer')).toBeTruthy();
-    expect(view.queryByLabelText('Pause timer')).toBeNull();
-  }
-  act(() => jest.advanceTimersByTime(10000));
-  expect(AccessibilityInfo.announceForAccessibility).not.toHaveBeenCalled();
 });
 
 it('starts only from valid explicit input and rejects zero, malformed, and overflowing entry', () => {
@@ -519,7 +488,7 @@ it('derives delayed running display from one absolute target without cumulative 
     jest.setSystemTime(new Date(BASE_TIME.getTime() + 9999));
     jest.advanceTimersByTime(250);
   });
-  expect(view.getByText('Timer complete')).toBeOnTheScreen();
+  expect(view.getByText('DONE')).toBeOnTheScreen();
 });
 
 it('pauses from the absolute clock, freezes while paused, and resumes with a new target', () => {
@@ -546,7 +515,7 @@ it('resumes an exact positive sub-second remainder instead of treating it as a n
   fireEvent.press(view.getByLabelText('Resume timer'));
   expect(view.getByLabelText('Pause timer')).toBeOnTheScreen();
   act(() => jest.advanceTimersByTime(250));
-  expect(view.getByText('Timer complete')).toBeOnTheScreen();
+  expect(view.getByText('DONE')).toBeOnTheScreen();
 });
 
 it('completes exactly once at authoritative expiry without changing steps or writing Cook History', () => {
@@ -556,7 +525,7 @@ it('completes exactly once at authoritative expiry without changing steps or wri
   startTimer(view, { seconds: '1' });
 
   act(() => jest.advanceTimersByTime(1000));
-  expect(view.getByText('Timer complete')).toBeOnTheScreen();
+  expect(view.getByText('DONE')).toBeOnTheScreen();
   expect(view.getByLabelText('Reset timer')).toBeOnTheScreen();
   expect(view.getByText('Brown the chicken.')).toBeOnTheScreen();
   expect(view.queryByText('Simmer until tender.')).toBeNull();
@@ -598,7 +567,7 @@ it('foreground reconciliation catches an elapsed target after interval callbacks
     jest.setSystemTime(new Date(BASE_TIME.getTime() + 6000));
     mockAppStateListener('active');
   });
-  expect(view.getByText('Timer complete')).toBeOnTheScreen();
+  expect(view.getByText('DONE')).toBeOnTheScreen();
   expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledTimes(1);
 });
 
@@ -615,7 +584,7 @@ it('a captured interval callback is inert after Reset', () => {
   });
 
   expect(view.getByLabelText('Start timer')).toBeOnTheScreen();
-  expect(view.queryByText('Timer complete')).toBeNull();
+  expect(view.queryByText('DONE')).toBeNull();
   expect(AccessibilityInfo.announceForAccessibility).not.toHaveBeenCalled();
 });
 

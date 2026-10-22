@@ -524,7 +524,7 @@ describe('RecipeDetail (API mode) keeps real Favorites / Shopping List / CookMod
     expect(apiCode).toMatch(/<MealPlanSheet[\s\S]*?recipeId=\{recipe\.id\}/);
     expect(apiCode).toMatch(/navigation\.navigate\('IngredientStudio', \{ recipeContext: canPassRecipeContext \? recipeContext : null \}\)/);
     expect(apiCode).toMatch(/const candidateId = typeof entry\?\.ingredient\?\.id/);
-    expect(apiCode).toMatch(/seen\.has\(id\)/);
+    expect(apiCode).toMatch(/existing\.quantity \+= scaled/);
     expect(apiCode).not.toMatch(/Choose an ingredient|Tap Substitutes beside/);
   });
 });

@@ -545,6 +545,23 @@ export async function confirmMfaEnrollment({ enrollmentId, code }) {
   return codes.slice();
 }
 
+// Turning two-factor off needs a live proof of the current factor (authenticator code or a recovery code)
+// and a recent sign-in; the server rate-limits, audits and, on success, ends EVERY session including this
+// one. Local credentials are dropped on success and on any outcome where the commit is uncertain.
+export async function disableMfa({ type, code }) {
+  let data;
+  try {
+    data = await api.del('/auth/mfa/factor', { body: { currentFactor: { type, code } } });
+  } catch (error) {
+    if (error?.isNetworkError || error?.status >= 500 || ENROLLMENT_UNCERTAIN_CODES.includes(error?.code)) {
+      await clearLocalSession();
+    }
+    throw error;
+  }
+  await clearLocalSession();
+  if (data?.enabled !== false) throw new ApiError('Response is invalid.', { code: 'MFA_RESPONSE_INVALID' });
+}
+
 // --- authenticated password change (Security screen) -------------------
 //
 //   POST /auth/change-password  body { currentPassword, newPassword }

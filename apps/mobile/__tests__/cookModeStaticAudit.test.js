@@ -43,8 +43,8 @@ describe('CookMode uses only real route recipe data', () => {
     expect(code).not.toMatch(/\bvibe\b/i);
   });
 
-  it('renders real recipe photography without a remote mock URL', () => {
-    expect(code).toMatch(/source=\{recipe\.imageUrl \?\? recipe\.image\}/);
+  it('shows only the timer, with no step photo or remote mock URL', () => {
+    expect(code).not.toMatch(/recipe\.imageUrl/);
     expect(code).not.toMatch(/https?:\/\//);
   });
 });
@@ -82,29 +82,23 @@ describe('CookMode preserves the teammate guided structure', () => {
   });
 
   it('keeps long step text scrollable above fixed previous/next controls', () => {
-    const scrollPosition = code.indexOf('contentContainerStyle={immersive ? styles.immersive : styles.stepScroll}');
-    const instructionPosition = code.indexOf('{step.text}');
+    const scrollPosition = code.indexOf('contentContainerStyle={styles.immersive}');
     const controlsPosition = code.indexOf('styles.btnRow');
     expect(scrollPosition).toBeGreaterThan(-1);
-    expect(instructionPosition).toBeGreaterThan(scrollPosition);
-    expect(controlsPosition).toBeGreaterThan(instructionPosition);
+    expect(code).toContain('{step.text}');
+    expect(controlsPosition).toBeGreaterThan(scrollPosition);
   });
 
-  it('positions the timer after the real instruction and provides the reference circular view', () => {
-    const progressPosition = code.indexOf('<View style={styles.dotsRow}>');
+  it('shows only the full-screen circular timer with the real instruction', () => {
     const stepContentPosition = code.indexOf('<View style={styles.normal}>');
-    const timerPosition = code.lastIndexOf('{timerPanel}');
-    const instructionPosition = code.indexOf('{step.text}', stepContentPosition);
-    expect(progressPosition).toBeGreaterThan(-1);
-    expect(stepContentPosition).toBeGreaterThan(progressPosition);
-    expect(instructionPosition).toBeGreaterThan(stepContentPosition);
-    expect(timerPosition).toBeGreaterThan(instructionPosition);
-    expect(raw).toMatch(/ringWrap: \{ width: 220, height: 220/);
-    expect(raw).toMatch(/ringTime: \{ fontFamily: typography\.display\.fontFamily, fontSize: 40/);
-    expect(raw).toMatch(/timerReadout: \{\s*fontFamily: typography\.display\.fontFamily,\s*fontSize: 22/);
-    expect(code).toMatch(/timer\.remainingMs \/ timer\.durationMs/);
-    expect(code).toMatch(/transform="rotate\(-90 110 110\)"/);
-    expect(raw).toMatch(/stepPhoto: \{\s*width: '100%',\s*height: 220/);
+    expect(stepContentPosition).toBeGreaterThan(-1);
+    expect(code.lastIndexOf('{timerPanel}')).toBeGreaterThan(stepContentPosition);
+    expect(code).toContain("<Text style={styles.instructionSm}>{step.text}</Text>");
+    expect(raw).toContain("ringWrap: { width: 220, height: 220");
+    expect(raw).toContain("ringTime: { fontFamily: typography.display.fontFamily, fontSize: 40");
+    expect(code).toContain("timer.remainingMs / timer.durationMs");
+    expect(code).toContain('transform="rotate(-90 110 110)"');
+    expect(raw).not.toMatch(/stepPhoto|RecipeImage|onOpenImmersive|onCloseImmersive|setImmersive|Expand cook timer/);
   });
 
   it('uses a paper flame card with wrapping choices and no mock spice calculations', () => {

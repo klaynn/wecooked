@@ -3,7 +3,7 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-nat
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeContext';
 import { typography, spacing } from '../theme/theme';
-import { BowlMark } from '../theme/brandKit';
+import BrandLockup from '../components/BrandLockup';
 import Button from '../components/Button';
 import { useAuth } from '../context/AuthContext';
 import { getAuthErrorMessage } from '../api/errorMessages';
@@ -41,10 +41,7 @@ export default function VerifyEmailChangeScreen({ navigation, route }) {
   return (
     <View style={styles.root}>
       <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.xl }]}>
-        <View style={styles.logoRow}>
-          <BowlMark size={34} ring={false} color={colors.sageDeep} accent={colors.stone} />
-          <Text style={styles.wordmark}>WeCooked</Text>
-        </View>
+        <BrandLockup />
         {phase === 'verifying' ? <ActivityIndicator color={colors.sageDeep} /> : null}
         <Text style={styles.title} accessibilityRole="header">
           {phase === 'verifying' ? 'Changing your email…' : phase === 'success' ? 'Email changed' : 'Email change failed'}
@@ -68,8 +65,6 @@ function makeStyles(colors) {
   return StyleSheet.create({
     root: { flex: 1, justifyContent: 'center', paddingHorizontal: spacing.xl, backgroundColor: colors.cream },
     content: { flexGrow: 1, justifyContent: 'center' },
-    logoRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginBottom: spacing.xl },
-    wordmark: { fontFamily: typography.display.fontFamily, fontSize: typography.sizes.xl, color: colors.ink },
     title: { fontFamily: typography.display.fontFamily, fontSize: typography.sizes.xxl, color: colors.ink, marginTop: spacing.md },
     copy: { fontFamily: typography.body.fontFamily, fontSize: typography.sizes.base, color: colors.inkSoft, marginTop: spacing.sm },
     error: { fontFamily: typography.body.medium, fontSize: typography.sizes.sm, color: colors.error, marginTop: spacing.sm },

@@ -1,25 +1,29 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { typography, spacing, radius } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
 import Badge from '../components/Badge';
-import Button from '../components/Button';
+import AddToListButton from '../components/AddToListButton';
 import TopBar from '../components/TopBar';
-import IngredientPickerModal from '../components/IngredientPickerModal';
+import { defaultShoppingAmount } from '../utils/defaultUnit';
+import { listedAmount } from '../utils/listedAmount';
 import { useShoppingList } from '../context/ShoppingListContext';
 import { isCanonicalIngredientId } from '../api/substitutionService';
+import IngredientIcon from '../components/IngredientIcon';
+import { computeSwapAmount, formatSwapRatio } from '../utils/swapRatio';
+import { unitLabel } from '../api/recipeOptions';
 
 // This screen presents only the source, substitute, contexts and notes returned
-// by the catalog. It does not imply a ratio, scientific property or image data.
+// by the catalog, plus its moderator-set ratio. No scientific property or photo is implied.
 export default function SwapDetailScreen({ navigation, route }) {
   const { colors } = useTheme();
   const styles = makeStyles(colors);
   const insets = useSafeAreaInsets();
-  const { addItem, isMutating } = useShoppingList();
-  const [pickerVisible, setPickerVisible] = useState(false);
-  const [added, setAdded] = useState(false);
+  const { addItem, isMutating, items: listItems } = useShoppingList();
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState(null);
   const sourceIngredient = route?.params?.sourceIngredient || null;
   const substitution = route?.params?.substitution || null;
   const substitute = substitution?.substitute || null;
@@ -40,6 +44,32 @@ export default function SwapDetailScreen({ navigation, route }) {
     sourceId.toLowerCase() !== substituteId.toLowerCase()
   );
 
+  // Never locked: the list merges by ingredient + unit, so adding again raises the total.
+  const [cooldown, setCooldown] = useState(false);
+  const cooldownTimer = useRef(null);
+  useEffect(() => () => clearTimeout(cooldownTimer.current), []);
+  const amount = hasCatalogResult ? computeSwapAmount(sourceIngredient, substitution.ratio) : null;
+  const toAdd = amount || defaultShoppingAmount(substituteName);
+  const inList = hasCatalogResult ? listedAmount(listItems, substituteId, toAdd.unit) : { listed: false, quantity: null };
+
+  const addToList = async () => {
+    setAddError(null);
+    setAdding(true);
+    let result;
+    try {
+      result = await addItem({ ingredientId: substituteId, unit: toAdd.unit, quantity: Number(toAdd.quantity) });
+    } catch (err) {
+      result = { ok: false };
+    }
+    setAdding(false);
+    if (result?.ok) {
+      setCooldown(true);
+      clearTimeout(cooldownTimer.current);
+      cooldownTimer.current = setTimeout(() => setCooldown(false), 1000);
+    }
+    if (!result?.ok) setAddError(result?.busy ? 'Another change is still saving. Try again in a moment.' : (result?.error || 'Couldn’t add that item. Please try again.'));
+  };
+
   return (
     <View style={styles.root}>
       <TopBar mode="back" title="Substitution guidance" onBack={() => navigation.goBack()} />
@@ -59,7 +89,7 @@ export default function SwapDetailScreen({ navigation, route }) {
         <View style={styles.pairCard}>
           <View style={styles.ingredientRow}>
             <View style={styles.ingredientIcon}>
-              <Ionicons name="nutrition-outline" size={22} color={colors.sageDeep} />
+              <IngredientIcon name={sourceName} size={24} />
             </View>
             <View style={styles.ingredientText}>
               <Text style={styles.blockLabel}>ORIGINAL INGREDIENT</Text>
@@ -77,7 +107,7 @@ export default function SwapDetailScreen({ navigation, route }) {
 
           <View style={styles.ingredientRow}>
             <View style={[styles.ingredientIcon, styles.substituteIcon]}>
-              <Ionicons name="nutrition-outline" size={22} color={colors.sageDeep} />
+              <IngredientIcon name={substituteName} size={24} />
             </View>
             <View style={styles.ingredientText}>
               <Text style={styles.blockLabel}>CATALOG SUBSTITUTE</Text>
@@ -108,7 +138,8 @@ export default function SwapDetailScreen({ navigation, route }) {
           <View style={styles.disclosureRow}>
             <Ionicons name="information-circle-outline" size={15} color={colors.inkFaint} />
             <Text style={styles.disclosure}>
-              No replacement ratio, confidence score, or automatic recipe conversion is assumed.
+              {hasCatalogResult ? formatSwapRatio(substitution.ratio) : ''}
+              {amount ? ` — about ${amount.quantity} ${unitLabel(amount.unit)} for your recipe amount.` : '. Adjust to taste.'}
             </Text>
           </View>
         </View>
@@ -121,21 +152,22 @@ export default function SwapDetailScreen({ navigation, route }) {
       </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + spacing.lg }]}>
-        <Button
-          title={added ? 'Added to Shopping List' : 'Add Substitute to Shopping'}
-          variant="primary"
-          onPress={() => setPickerVisible(true)}
-          disabled={!hasCatalogResult || isMutating || added}
+        <AddToListButton
+          large
+          label={amount ? `Add ${amount.quantity} ${unitLabel(amount.unit)}${inList.listed ? ' more' : ''} to Shopping` : inList.listed ? 'Add Substitute Again' : 'Add Substitute to Shopping'}
+          onPress={addToList}
+          busy={!hasCatalogResult || isMutating || adding}
+          success={cooldown}
+          accessibilityLabel={`Add ${substituteName || 'substitute'} to shopping list`}
         />
+        {inList.listed ? (
+          <Text style={styles.inListText}>
+            {inList.quantity !== null ? `${inList.quantity} ${unitLabel(toAdd.unit)} already in your list` : 'Already in your list'}
+          </Text>
+        ) : null}
+        {addError ? <Text style={styles.unavailableText} accessibilityRole="alert">{addError}</Text> : null}
       </View>
 
-      <IngredientPickerModal
-        visible={pickerVisible}
-        lockedIngredient={hasCatalogResult ? { id: substituteId, name: substituteName } : null}
-        onClose={() => setPickerVisible(false)}
-        onAdd={addItem}
-        onAdded={() => setAdded(true)}
-      />
     </View>
   );
 }
@@ -143,6 +175,7 @@ export default function SwapDetailScreen({ navigation, route }) {
 function makeStyles(colors) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.cream },
+    inListText: { fontFamily: typography.body.medium, fontSize: typography.sizes.sm, color: colors.sageDeep, textAlign: 'center', marginTop: spacing.xs },
     scroll: { padding: spacing.lg, paddingBottom: spacing.xl, gap: spacing.md },
     matchPill: {
       flexDirection: 'row',

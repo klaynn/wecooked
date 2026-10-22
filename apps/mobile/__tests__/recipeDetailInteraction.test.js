@@ -19,7 +19,7 @@ jest.mock('react-native', () => {
     Platform: { OS: 'ios' },
   };
 });
-jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons', MaterialCommunityIcons: 'MaterialCommunityIcons' }));
 jest.mock('@react-navigation/native', () => ({
   useFocusEffect: (callback) => require('react').useEffect(() => callback(), [callback]),
 }));
@@ -787,7 +787,7 @@ it.each([
   fireEvent.press(swaps);
   expect(navigation.navigate).toHaveBeenCalledWith('IngredientStudio', {
     recipeContext: { recipeId: '507f1f77bcf86cd799439099', ingredients: ingredients.map((entry) => ({
-      id: entry.ingredient.id || null, name: entry.ingredient.name,
+      id: entry.ingredient.id || null, name: entry.ingredient.name, quantity: entry.quantity, unit: entry.unit,
     })) },
   });
   expect(require('react-native').Alert.alert).not.toHaveBeenCalled();

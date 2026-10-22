@@ -41,6 +41,7 @@ jest.mock('../src/theme/ThemeContext', () => ({ useTheme: () => ({
     hairline: '#ccc', error: '#900',
   },
 }) }));
+jest.mock('../src/components/BrandLockup', () => 'BrandLockup');
 jest.mock('../src/theme/brandKit', () => ({ BowlMark: 'BowlMark', GoogleGlyph: 'GoogleGlyph' }));
 jest.mock('../src/components/TopBar', () => ({
   __esModule: true,

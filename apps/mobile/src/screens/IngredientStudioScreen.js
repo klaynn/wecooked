@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -21,7 +21,12 @@ import { getSubstitutesFor } from '../api/substitutionService';
 import { getSubstitutionErrorMessage } from '../api/substitutionErrors';
 import { useAuth } from '../context/AuthContext';
 import { useShoppingList } from '../context/ShoppingListContext';
-import IngredientPickerModal from '../components/IngredientPickerModal';
+import { defaultShoppingAmount } from '../utils/defaultUnit';
+import { listedAmount } from '../utils/listedAmount';
+import AddToListButton from '../components/AddToListButton';
+import IngredientIcon from '../components/IngredientIcon';
+import { computeSwapAmount, formatSwapRatio } from '../utils/swapRatio';
+import { unitLabel } from '../api/recipeOptions';
 
 const SEARCH_DELAY_MS = 300;
 const SEARCH_LIMIT = 20;
@@ -51,7 +56,8 @@ function recipeIngredientsFromRoute(context) {
     const id = /^[a-f\d]{24}$/i.test(candidateId) ? candidateId : '';
     if (id && seen.has(id)) return rows;
     if (id) seen.add(id);
-    rows.push({ id: id || null, name: entry.name.trim() });
+    const quantity = Number.isFinite(entry.quantity) && entry.quantity > 0 ? entry.quantity : null;
+    rows.push({ id: id || null, name: entry.name.trim(), quantity, unit: quantity && typeof entry.unit === 'string' ? entry.unit : null });
     return rows;
   }, []);
 }
@@ -64,9 +70,15 @@ export default function IngredientStudioScreen({ navigation, route }) {
   const { colors, shadow } = useTheme();
   const insets = useSafeAreaInsets();
   const { status: authStatus, user } = useAuth();
-  const { addItem } = useShoppingList();
-  const [addTarget, setAddTarget] = useState(null);
-  const [addedIds, setAddedIds] = useState(() => new Set());
+  const { addItem, items: listItems } = useShoppingList();
+  const [addingId, setAddingId] = useState(null);
+  const [addError, setAddError] = useState(null);
+  // The button never locks: the list merges by ingredient + unit, so adding again
+  // just raises the total. `listedAmount` reads what is already there, live, so
+  // removing the item or clearing the list resets the hint by itself.
+  const [cooldownId, setCooldownId] = useState(null);
+  const cooldownTimer = useRef(null);
+  useEffect(() => () => clearTimeout(cooldownTimer.current), []);
   const styles = makeStyles(colors, shadow);
   const asTab = route?.name === 'Swaps';
   const routeContext = asTab ? null : route?.params?.recipeContext;
@@ -362,6 +374,38 @@ export default function IngredientStudioScreen({ navigation, route }) {
     substitutionState.sourceIngredientId
   );
 
+  // Amount of a swap for the recipe ingredient being viewed (null outside a
+  // recipe or for "to taste"/unknown-unit rows): original amount x catalog ratio.
+  const amountFor = (substitution) => computeSwapAmount(selected, substitution.ratio);
+
+  // The ratio decides the quantity when the recipe amount is known; otherwise one
+  // default unit of the substitute is added. Either way it is one tap, no typing,
+  // and the amount stays editable on the shopping list.
+  const addAmountFor = (substitution) => amountFor(substitution) || defaultShoppingAmount(substitution.substitute.name);
+
+  const addSubstitute = async (substitution) => {
+    const target = { id: substitution.substitute.id, name: substitution.substitute.name };
+    const amount = addAmountFor(substitution);
+    setAddError(null);
+    setAddingId(target.id);
+    let result;
+    try {
+      result = await addItem({ ingredientId: target.id, unit: amount.unit, quantity: Number(amount.quantity) });
+    } catch (err) {
+      result = { ok: false };
+    }
+    setAddingId(null);
+    if (result?.ok) {
+      // Brief pause so an accidental double tap cannot add twice.
+      setCooldownId(target.id);
+      clearTimeout(cooldownTimer.current);
+      cooldownTimer.current = setTimeout(() => setCooldownId(null), 1000);
+    }
+    if (!result?.ok) {
+      setAddError(result?.busy ? 'Another change is still saving. Try again in a moment.' : (result?.error || 'Couldn’t add that item. Please try again.'));
+    }
+  };
+
   const renderSubstitutions = () => {
     if (!substitutionStateIsCurrent || substitutionState.loading) {
       return (
@@ -413,7 +457,7 @@ export default function IngredientStudioScreen({ navigation, route }) {
           >
             <View style={styles.swapTopRow}>
               <View style={styles.swapIconWrap}>
-                <Ionicons name="nutrition-outline" size={24} color={colors.sageDeep} />
+                <IngredientIcon name={substitution.substitute.name} size={26} />
               </View>
               <View style={styles.swapBody}>
                 <View style={styles.swapHeaderRow}>
@@ -430,7 +474,9 @@ export default function IngredientStudioScreen({ navigation, route }) {
             <View style={styles.swapCardFooter}>
               <View style={styles.guidancePill}>
                 <Ionicons name="swap-horizontal" size={15} color={colors.sageDeep} />
-                <Text style={styles.guidanceText}>No quantity ratio is assumed</Text>
+                <Text style={styles.guidanceText}>
+                  {amountFor(substitution) ? `${formatSwapRatio(substitution.ratio)} · ≈ ${amountFor(substitution).quantity} ${unitLabel(amountFor(substitution).unit)}` : formatSwapRatio(substitution.ratio)}
+                </Text>
               </View>
               <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={colors.inkFaint} />
             </View>
@@ -438,22 +484,32 @@ export default function IngredientStudioScreen({ navigation, route }) {
           {expanded ? (
             <View style={styles.expandedSwapDetails}>
               <Text style={styles.expandedSwapContext}>Catalog context: {primaryContext}</Text>
-              {addedIds.has(substitution.substitute.id) ? (
-                <View style={[styles.addToListButton, styles.addToListButtonDone]} accessibilityRole="text">
-                  <Ionicons name="checkmark" size={14} color={colors.sageDeep} />
-                  <Text style={[styles.addToListText, styles.addToListTextDone]}>Added to list</Text>
-                </View>
-              ) : (
-                <Pressable
-                  style={styles.addToListButton}
-                  onPress={() => setAddTarget({ id: substitution.substitute.id, name: substitution.substitute.name })}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Add ${substitution.substitute.name} to grocery list`}
-                >
-                  <Ionicons name="cart-outline" size={14} color={colors.onAccent} />
-                  <Text style={styles.addToListText}>Add {substitution.substitute.name.toLowerCase()} to list</Text>
-                </Pressable>
-              )}
+              {(() => {
+                const target = addAmountFor(substitution);
+                const inList = listedAmount(listItems, substitution.substitute.id, target.unit);
+                return (
+                  <>
+                    {inList.listed ? (
+                      <View style={styles.inListRow} accessibilityRole="text">
+                        <Ionicons name="checkmark" size={14} color={colors.sageDeep} />
+                        <Text style={styles.inListText}>
+                          {inList.quantity !== null ? `${inList.quantity} ${unitLabel(inList.unit)} in your list` : 'In your list'}
+                        </Text>
+                      </View>
+                    ) : null}
+                    <AddToListButton
+                      label={amountFor(substitution)
+                        ? `Add ${target.quantity} ${unitLabel(target.unit)}${inList.listed ? ' more' : ''} to list`
+                        : `Add ${substitution.substitute.name.toLowerCase()}${inList.listed ? ' again' : ''} to list`}
+                      onPress={() => addSubstitute(substitution)}
+                      busy={addingId !== null}
+                      success={cooldownId === substitution.substitute.id}
+                      accessibilityLabel={`Add ${substitution.substitute.name} to grocery list`}
+                    />
+                  </>
+                );
+              })()}
+              {addError ? <Text style={styles.errorText} accessibilityRole="alert">{addError}</Text> : null}
               <Pressable
                 style={styles.swapDetailAction}
                 onPress={() => navigation.navigate('SwapDetail', { sourceIngredient: selected, substitution })}
@@ -590,6 +646,7 @@ export default function IngredientStudioScreen({ navigation, route }) {
                     accessibilityState={{ selected: active }}
                     accessibilityLabel={ingredient.name}
                   >
+                    <IngredientIcon name={ingredient.name} category={ingredient.category} size={16} color={active ? colors.onAccent : colors.sageDeep} />
                     <Text style={[styles.chipText, active && styles.chipTextActive]}>
                       {ingredient.name}
                     </Text>
@@ -628,6 +685,7 @@ export default function IngredientStudioScreen({ navigation, route }) {
                 accessibilityRole="button" accessibilityLabel={ingredient.id ? ingredient.name : `${ingredient.name}, catalog ID unavailable`}
                 accessibilityState={{ disabled: !ingredient.id, selected: ingredient.id && ingredient.id === selected?.id }}
                 style={[styles.chip, ingredient.id === selected?.id && ingredient.id && styles.chipActive]}>
+                <IngredientIcon name={ingredient.name} size={16} color={ingredient.id === selected?.id && ingredient.id ? colors.onAccent : colors.sageDeep} />
                 <Text style={[styles.chipText, ingredient.id === selected?.id && ingredient.id && styles.chipTextActive]}>{ingredient.name}{ingredient.id ? '' : ' · unavailable'}</Text>
               </Pressable>
             ))}
@@ -649,7 +707,7 @@ export default function IngredientStudioScreen({ navigation, route }) {
             <View style={styles.selectedHeader}>
               <View style={styles.heroCircleWrap}>
                 <View style={styles.heroCircle}>
-                  <Ionicons name="leaf-outline" size={24} color={colors.sageDeep} />
+                  <IngredientIcon name={selected.name} category={selected.category} size={28} />
                 </View>
               </View>
               <View style={styles.selectedCopy}>
@@ -674,15 +732,6 @@ export default function IngredientStudioScreen({ navigation, route }) {
           </View>
         )}
       </ScrollView>
-      <IngredientPickerModal
-        visible={!!addTarget}
-        lockedIngredient={addTarget}
-        onClose={() => setAddTarget(null)}
-        onAdd={addItem}
-        onAdded={() => {
-          if (addTarget) setAddedIds((current) => new Set(current).add(addTarget.id));
-        }}
-      />
     </View>
   );
 }
@@ -748,6 +797,9 @@ function makeStyles(colors, shadow) {
     },
     chipRow: { gap: spacing.sm, paddingRight: spacing.lg, paddingBottom: spacing.xs },
     chip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
       paddingHorizontal: spacing.md,
       paddingVertical: 8,
       borderRadius: radius.pill,
@@ -908,9 +960,9 @@ function makeStyles(colors, shadow) {
     expandedSwapDetails: { marginTop: spacing.sm, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.hairline, gap: spacing.sm },
     expandedSwapContext: { fontFamily: typography.body.fontFamily, fontSize: typography.sizes.xs, color: colors.inkSoft },
     addToListButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 40, marginTop: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.sageDeep },
-    addToListButtonDone: { backgroundColor: colors.sagePale },
+    inListRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: spacing.sm },
+    inListText: { fontFamily: typography.body.medium, fontSize: typography.sizes.sm, color: colors.sageDeep },
     addToListText: { fontFamily: typography.body.semibold, fontSize: typography.sizes.sm, color: colors.onAccent },
-    addToListTextDone: { color: colors.sageDeep },
     swapDetailAction: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.sm, borderRadius: radius.md, backgroundColor: colors.sagePale },
     swapDetailActionText: { fontFamily: typography.body.semibold, fontSize: typography.sizes.sm, color: colors.sageDeep },
     guidancePill: {

@@ -41,7 +41,7 @@ describe('recipeOptions no longer carries a cuisine contract', () => {
       'eastern-visayas', 'zamboanga-peninsula', 'northern-mindanao', 'davao-region',
       'soccsksargen', 'caraga', 'bangsamoro-autonomous-region-in-muslim-mindanao',
     ]);
-    expect(RECIPE_CATEGORIES).toEqual(['breakfast', 'lunch', 'dinner', 'snack']);
+    expect(RECIPE_CATEGORIES).toEqual(['breakfast', 'lunch', 'dinner', 'snack', 'dessert', 'ulam', 'soup']);
     expect(RECIPE_DIETARY_TAGS).toEqual([
       'vegetarian', 'vegan', 'pescatarian', 'glutenFree', 'dairyFree', 'nutFree',
     ]);
@@ -59,7 +59,7 @@ describe('recipeOptions no longer carries a cuisine contract', () => {
       'Zamboanga Peninsula', 'Northern Mindanao', 'Davao Region', 'SOCCSKSARGEN',
       'Caraga', 'Bangsamoro Autonomous Region in Muslim Mindanao (BARMM)',
     ]);
-    expect(RECIPE_CATEGORIES.map(categoryLabel)).toEqual(['Breakfast', 'Lunch', 'Dinner', 'Snack']);
+    expect(RECIPE_CATEGORIES.map(categoryLabel)).toEqual(['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Dessert', 'Ulam', 'Soup & Broth']);
     expect(RECIPE_DIETARY_TAGS.map(dietaryTagLabel)).toEqual([
       'Vegetarian', 'Vegan', 'Pescatarian', 'Gluten-free', 'Dairy-free', 'Nut-free',
     ]);
@@ -79,7 +79,7 @@ describe('canonical metadata labels do not fabricate unknown values', () => {
   it('uses shared labels for known values', () => {
     expect(categoryLabel('dinner')).toBe('Dinner');
     expect(regionLabel('bicol-region')).toBe('Bicol Region');
-    expect(categoryLabel('dessert')).toBe('');
+    expect(categoryLabel('brunch')).toBe('');
     expect(regionLabel('bicol')).toBe('');
   });
 

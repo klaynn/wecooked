@@ -124,7 +124,7 @@ describe('Discover filter normalization and server query projection', () => {
       '', 'national-capital-region', 'cordillera-administrative-region',
     ]);
     expect(CATEGORY_OPTIONS.map((option) => option.value)).toEqual([
-      '', 'breakfast', 'lunch', 'dinner', 'snack',
+      '', 'breakfast', 'lunch', 'dinner', 'snack', 'dessert', 'ulam', 'soup',
     ]);
   });
 
@@ -134,7 +134,7 @@ describe('Discover filter normalization and server query projection', () => {
         difficulty: ['easy'],
         dietaryTags: ['keto'],
         maxPrepTimeMinutes: 20.5,
-        category: 'dessert',
+        category: 'brunch',
       })
     ).toEqual({ sort: 'titleAsc' });
     expect(normalizeDiscoverFilters({ maxPrepTimeMinutes: true })).toEqual({ sort: 'titleAsc' });

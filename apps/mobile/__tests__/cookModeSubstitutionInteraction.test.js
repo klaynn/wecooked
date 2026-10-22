@@ -20,7 +20,7 @@ jest.mock('react-native', () => {
     StyleSheet: { create: (s) => s, flatten: (s) => Array.isArray(s) ? Object.assign({}, ...s.filter(Boolean)) : s || {}, absoluteFill: {} },
   };
 });
-jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons', MaterialCommunityIcons: 'MaterialCommunityIcons' }));
 jest.mock('react-native-svg', () => ({ __esModule: true, default: 'Svg', Circle: 'Circle' }));
 jest.mock('@react-navigation/native', () => ({ usePreventRemove: jest.fn((enabled, callback) => { mockRemoval = { enabled, callback }; }) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
@@ -122,13 +122,13 @@ it('opens the full swap screen with the ingredient and a token, and applies only
   const original = recipe(); const before = JSON.stringify(original);
   const view = renderCook({ recipe: original });
   const opened = open(view);
-  expect(opened.ingredient).toEqual({ ingredientId: SOURCE, name: 'Egg (whites)', qty: '3 piece' });
+  expect(opened.ingredient).toEqual({ ingredientId: SOURCE, name: 'Egg (whites)', qty: '3 piece', quantity: 3, unit: 'piece' });
   expect(typeof opened.requestToken).toBe('number');
   expect(JSON.parse(opened.usageKey).at(-1)).toBe(0);
   expect(view.queryByText(/Substituted ·/)).toBeNull();
   deliver(view, opened, selectionOf({ quantity: '0.25', unit: 'cup' }));
   expect(view.getByText('0.25 cup')).toBeOnTheScreen();
-  expect(view.getByText('Substituted · User-confirmed amount (unverified)')).toBeOnTheScreen();
+  expect(view.getByText('Substituted · Amount from the catalog ratio')).toBeOnTheScreen();
   expect(view.getAllByRole('checkbox').every((r) => !r.props.accessibilityState.checked)).toBe(true);
   expect(JSON.stringify(original)).toBe(before);
   expect(view.navigation.setParams).toHaveBeenCalledWith({ swapResult: undefined });
@@ -188,8 +188,8 @@ it('records only the existing explicit Cook History payload after a substituted 
 it('can apply explicit guidance without claiming or fabricating an amount', () => {
   const view = renderCook();
   apply(view, firstAction, selectionOf({ quantity: null, unit: null, quantityConfirmed: false }));
-  expect(view.getByText('Quantity not confirmed')).toBeOnTheScreen();
-  expect(view.getByText('Substituted · Guidance only; quantity unconfirmed')).toBeOnTheScreen();
+  expect(view.getByText('Follow the catalog ratio')).toBeOnTheScreen();
+  expect(view.getByText('Substituted · Follow the catalog ratio (no measurable original amount)')).toBeOnTheScreen();
   expect(view.getByLabelText('Aquafaba, ingredient 1').props.accessibilityState.checked).toBe(false);
 });
 
@@ -285,7 +285,6 @@ it('preserves timer pause, circular view, elapsed completion and guarded exit wh
   apply(view); expect(mockRemoval.enabled).toBe(true);
   act(() => jest.advanceTimersByTime(2000));
   pressStart(view); fireEvent.press(view.getByLabelText('Pause timer'));
-  fireEvent.press(view.getByLabelText('Expand cook timer'));
   expect(view.getByText('PAUSED')).toBeOnTheScreen(); fireEvent.press(view.getByLabelText('Resume timer'));
   act(() => mockRemoval.callback({ data: { action: { type: 'GO_BACK' } } }));
   expect(Alert.alert.mock.calls.at(-1)[0]).toBe('Discard timer?');

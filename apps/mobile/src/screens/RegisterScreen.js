@@ -16,7 +16,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { typography, spacing, radius } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
-import { BowlMark, GoogleGlyph } from '../theme/brandKit';
+import { GoogleGlyph } from '../theme/brandKit';
+import BrandLockup from '../components/BrandLockup';
 import {
   NEW_PASSWORD_ERROR_MESSAGES,
   PASSWORD_MIN_CHARS,
@@ -261,10 +262,7 @@ export default function RegisterScreen({ navigation }) {
             { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.xl },
           ]}
         >
-          <View style={styles.logoRow}>
-            <BowlMark size={34} ring={false} color={colors.sageDeep} accent={colors.stone} />
-            <Text style={styles.wordmark}>WeCooked</Text>
-          </View>
+          <BrandLockup />
           <Text style={styles.title} accessibilityRole="header">
             Check your inbox
           </Text>
@@ -301,10 +299,7 @@ export default function RegisterScreen({ navigation }) {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          <View style={styles.logoRow}>
-            <BowlMark size={34} ring={false} color={colors.sageDeep} accent={colors.stone} />
-            <Text style={styles.wordmark}>WeCooked</Text>
-          </View>
+          <BrandLockup />
 
           <Text style={styles.title} accessibilityRole="header">
             Create your account
@@ -518,12 +513,6 @@ function makeStyles(colors, isDark) {
     root: { flex: 1, backgroundColor: colors.cream },
     content: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: spacing.xl },
 
-    logoRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginBottom: spacing.xl },
-    wordmark: {
-      fontFamily: typography.display.fontFamily,
-      fontSize: typography.sizes.xl,
-      color: colors.ink,
-    },
 
     title: {
       fontFamily: typography.display.fontFamily,

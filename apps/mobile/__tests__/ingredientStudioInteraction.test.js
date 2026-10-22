@@ -5,6 +5,11 @@ jest.mock('react-native', () => {
   const host = (name) => React.forwardRef(({ children, ...props }, ref) =>
     React.createElement(name, { ...props, ref }, children));
   return {
+    Animated: {
+      Value: class { constructor(value) { this.value = value; } setValue(value) { this.value = value; } },
+      spring: () => ({ start: (done) => done && done({ finished: true }) }),
+      View: host('AnimatedView'),
+    },
     ActivityIndicator: host('ActivityIndicator'),
     Pressable: host('Pressable'),
     ScrollView: host('ScrollView'),
@@ -18,7 +23,7 @@ jest.mock('react-native', () => {
   };
 });
 
-jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons', MaterialCommunityIcons: 'MaterialCommunityIcons' }));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
@@ -45,7 +50,8 @@ jest.mock('../src/api/substitutionErrors', () => ({
 let mockAuth = { status: 'authenticated', user: { id: 'user-a' } };
 jest.mock('../src/context/AuthContext', () => ({ useAuth: () => mockAuth }));
 const mockAddItem = jest.fn();
-jest.mock('../src/context/ShoppingListContext', () => ({ useShoppingList: () => ({ addItem: mockAddItem }) }));
+let mockListItems = [];
+jest.mock('../src/context/ShoppingListContext', () => ({ useShoppingList: () => ({ addItem: mockAddItem, items: mockListItems }) }));
 jest.mock('../src/components/IngredientPickerModal', () => 'IngredientPickerModal');
 
 const { act, cleanup, fireEvent, render, waitFor } = require('@testing-library/react-native');
@@ -91,6 +97,7 @@ async function settle(request, method, value) {
 }
 
 beforeEach(() => {
+  mockListItems = [];
   jest.useFakeTimers();
   jest.clearAllMocks();
   mockAuth = { status: 'authenticated', user: { id: 'user-a' } };
@@ -148,12 +155,12 @@ it('opens the selected ingredient substitution with its paired catalog context',
   fireEvent.press(view.getByLabelText('Open Rice Vinegar substitution guidance'));
 
   expect(view.navigate).toHaveBeenCalledWith('SwapDetail', {
-    sourceIngredient: A,
+    sourceIngredient: { ...A, quantity: null, unit: null },
     substitution,
   });
 });
 
-it('adds an expanded substitute to the grocery list through the locked ingredient picker', async () => {
+it('adds an expanded substitute to the grocery list in one tap and tracks the live list', async () => {
   const substitution = {
     id: 'cccccccccccccccccccccccc',
     source: A,
@@ -166,18 +173,66 @@ it('adds an expanded substitute to the grocery list through the locked ingredien
 
   fireEvent.press(view.getByLabelText('Apple'));
   fireEvent.press(await view.findByLabelText('Show Rice Vinegar substitution details. Context: cooking'));
-  expect(view.UNSAFE_getByType('IngredientPickerModal').props.visible).toBe(false);
 
-  fireEvent.press(view.getByLabelText('Add Rice Vinegar to grocery list'));
-  const picker = view.UNSAFE_getByType('IngredientPickerModal');
-  expect(picker.props.visible).toBe(true);
-  expect(picker.props.lockedIngredient).toEqual({ id: 'dddddddddddddddddddddddd', name: 'Rice Vinegar' });
-  expect(picker.props.onAdd).toBe(mockAddItem);
-
-  act(() => { picker.props.onAdded(); picker.props.onClose(); });
-  expect(view.UNSAFE_getByType('IngredientPickerModal').props.visible).toBe(false);
+  mockAddItem.mockResolvedValue({ ok: true });
+  await act(async () => { fireEvent.press(view.getByLabelText('Add Rice Vinegar to grocery list')); });
+  // No recipe amount here, so one default unit is added with no manual sheet.
+  expect(mockAddItem).toHaveBeenCalledWith({ ingredientId: 'dddddddddddddddddddddddd', unit: 'tbsp', quantity: 1 });
+  // Success feedback: the button turns into a confirmation, then settles back.
   expect(view.getByText('Added to list')).toBeOnTheScreen();
-  expect(view.queryByLabelText('Add Rice Vinegar to grocery list')).toBeNull();
+  expect(view.getByLabelText('Add Rice Vinegar to grocery list').props.accessibilityState.disabled).toBe(true);
+  act(() => { jest.advanceTimersByTime(1100); });
+  expect(view.queryByText('Added to list')).toBeNull();
+
+  // "Added" is read back from the live list.
+  mockListItems = [{ ingredientId: 'dddddddddddddddddddddddd' }];
+  view.rerender(<IngredientStudioScreen navigation={{ navigate: view.navigate, goBack: view.goBack }} route={view.route} />);
+  expect(view.getByText('In your list')).toBeOnTheScreen();
+  expect(view.getByText('Add rice vinegar again to list')).toBeOnTheScreen();
+
+  // Removing the item from the list resets the button.
+  mockListItems = [];
+  view.rerender(<IngredientStudioScreen navigation={{ navigate: view.navigate, goBack: view.goBack }} route={view.route} />);
+  expect(view.queryByText('In your list')).toBeNull();
+  expect(view.getByLabelText('Add Rice Vinegar to grocery list')).toBeOnTheScreen();
+});
+
+it('adds the ratio-derived amount in one tap for a recipe ingredient with a known amount', async () => {
+  mockAddItem.mockResolvedValue({ ok: true });
+  const butter = { id: 'aaaaaaaaaaaaaaaaaaaaaaaa', name: 'Butter', quantity: 2, unit: 'tbsp' };
+  getSubstitutesFor.mockResolvedValue({ substitutes: [{
+    id: 'cccccccccccccccccccccccc', source: butter, substitute: { id: 'dddddddddddddddddddddddd', name: 'Olive Oil' },
+    ratio: { sourceAmount: 1, substituteAmount: 0.75 }, contexts: ['baking'], notes: null,
+  }] });
+  const view = renderRecipeStudio([butter]);
+  fireEvent.press(view.getByLabelText('Butter'));
+  fireEvent.press(await view.findByLabelText('Show Olive Oil substitution details. Context: baking'));
+  expect(view.getByText('Use 3/4 for every 1 · ≈ 1.5 tbsp')).toBeOnTheScreen();
+  await act(async () => { fireEvent.press(view.getByLabelText('Add Olive Oil to grocery list')); });
+  expect(mockAddItem).toHaveBeenCalledWith({ ingredientId: 'dddddddddddddddddddddddd', unit: 'tbsp', quantity: 1.5 });
+});
+
+it('keeps adding available when the substitute is already listed, showing the current total', async () => {
+  mockAddItem.mockResolvedValue({ ok: true });
+  const butter = { id: 'aaaaaaaaaaaaaaaaaaaaaaaa', name: 'Butter', quantity: 2, unit: 'tbsp' };
+  getSubstitutesFor.mockResolvedValue({ substitutes: [{
+    id: 'cccccccccccccccccccccccc', source: butter, substitute: { id: 'dddddddddddddddddddddddd', name: 'Olive Oil' },
+    ratio: { sourceAmount: 1, substituteAmount: 0.75 }, contexts: ['baking'], notes: null,
+  }] });
+  mockListItems = [{ ingredientId: 'dddddddddddddddddddddddd', unit: 'tbsp', quantity: 1 }];
+  const view = renderRecipeStudio([butter]);
+  fireEvent.press(view.getByLabelText('Butter'));
+  fireEvent.press(await view.findByLabelText('Show Olive Oil substitution details. Context: baking'));
+  expect(view.getByText('1 tbsp in your list')).toBeOnTheScreen();
+  expect(view.getByText('Add 1.5 tbsp more to list')).toBeOnTheScreen();
+  const button = view.getByLabelText('Add Olive Oil to grocery list');
+  expect(button.props.accessibilityState.disabled).toBe(false);
+  await act(async () => { fireEvent.press(button); });
+  expect(mockAddItem).toHaveBeenCalledWith({ ingredientId: 'dddddddddddddddddddddddd', unit: 'tbsp', quantity: 1.5 });
+  // Short pause after a success so a stray double tap cannot add twice, then it is available again.
+  expect(view.getByLabelText('Add Olive Oil to grocery list').props.accessibilityState.disabled).toBe(true);
+  act(() => { jest.advanceTimersByTime(1100); });
+  expect(view.getByLabelText('Add Olive Oil to grocery list').props.accessibilityState.disabled).toBe(false);
 });
 
 it('keeps an empty or invalid recipe context isolated until Browse All', async () => {

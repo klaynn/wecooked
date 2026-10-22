@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,15 +10,18 @@ import Badge from '../components/Badge';
 import TopBar from '../components/TopBar';
 import { getSubstitutesFor, isCanonicalIngredientId } from '../api/substitutionService';
 import { getSubstitutionErrorMessage } from '../api/substitutionErrors';
-import { RECIPE_UNIT_GROUPS, unitLabel } from '../api/recipeOptions';
-import { SWAP_AMOUNT_ERROR, SWAP_AMOUNT_UNITS, isValidSwapAmount } from '../utils/swapAmount';
+import { unitLabel } from '../api/recipeOptions';
+import { computeSwapAmount, formatSwapRatio } from '../utils/swapRatio';
+import IngredientIcon from '../components/IngredientIcon';
 
 const PAGE_SIZE = 5;
 
 // Full-screen swap picker opened from Cook Mode's "Gather your ingredients".
-// It never writes the shopping list, servings or recipe. The chosen swap goes
-// back to the existing Cook Mode screen as plain route params, tagged with the
-// request token Cook Mode issued; Cook Mode decides whether it still applies.
+// It never writes the shopping list, servings or recipe. "Use this swap" applies
+// the moderator's catalog ratio to the original amount (no typing) and returns to
+// the EXISTING Cook Mode screen with popTo, so its checklist state is kept and no
+// second Cook Mode is pushed. The choice travels as plain route params tagged with
+// the request token Cook Mode issued; Cook Mode decides whether it still applies.
 export default function CookSwapScreen({ navigation, route }) {
   const { colors } = useTheme();
   const styles = makeStyles(colors);
@@ -32,10 +35,6 @@ export default function CookSwapScreen({ navigation, route }) {
   const [retryTick, setRetryTick] = useState(0);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [expanded, setExpanded] = useState({});
-  const [selected, setSelected] = useState(null);
-  const [amount, setAmount] = useState('');
-  const [unit, setUnit] = useState(null);
-  const [confirmError, setConfirmError] = useState('');
   const generation = useRef(0);
 
   useEffect(() => {
@@ -58,50 +57,29 @@ export default function CookSwapScreen({ navigation, route }) {
     return () => { generation.current += 1; };
   }, [ingredientId, retryTick]);
 
-  const choose = (substitution) => {
-    setSelected(substitution);
-    setAmount('');
-    setUnit(null);
-    setConfirmError('');
-  };
+  // Ratio-derived amount for this ingredient, or null when the original has no
+  // measurable amount (to taste, unknown unit) — then the ratio is guidance only.
+  const amountFor = (item) => computeSwapAmount(ingredient, item.ratio);
 
-  const finish = (selection) => {
-    navigation.navigate({
-      name: 'CookMode',
-      params: {
-        swapResult: {
-          requestToken: params.requestToken,
-          usageKey: params.usageKey,
-          selection,
-        },
-      },
-      merge: true,
-    });
-  };
-
-  const confirm = () => {
-    if (!selected) return;
-    if (!isValidSwapAmount(amount, unit)) {
-      setConfirmError(SWAP_AMOUNT_ERROR);
-      return;
-    }
-    finish({ substitution: selected, quantity: amount.trim(), unit, quantityConfirmed: true });
-  };
-
-  const guidanceOnly = () => {
-    if (!selected) return;
-    finish({ substitution: selected, quantity: null, unit: null, quantityConfirmed: false });
+  const apply = (item) => {
+    const amount = amountFor(item);
+    const selection = amount
+      ? { substitution: item, quantity: amount.quantity, unit: amount.unit, quantityConfirmed: true }
+      : { substitution: item, quantity: null, unit: null, quantityConfirmed: false };
+    navigation.popTo('CookMode', {
+      swapResult: { requestToken: params.requestToken, usageKey: params.usageKey, selection },
+    }, { merge: true });
   };
 
   const shown = state.substitutes.slice(0, visibleCount);
   const remaining = state.substitutes.length - shown.length;
 
   return (
-    <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <View style={styles.root}>
       <TopBar
         mode="back"
-        title={selected ? 'Confirm swap' : 'Ingredient Swaps'}
-        onBack={() => (selected ? setSelected(null) : navigation.goBack())}
+        title="Ingredient Swaps"
+        onBack={() => navigation.goBack()}
       />
       <ScrollView
         contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + spacing.xxl }]}
@@ -112,85 +90,7 @@ export default function CookSwapScreen({ navigation, route }) {
         <Text style={styles.title} accessibilityRole="header">{name}</Text>
         {ingredient.qty ? <Text style={styles.original}>Original amount: {ingredient.qty}</Text> : null}
 
-        {selected ? (
-          <View>
-            <View style={styles.card}>
-              <Text style={styles.cardEyebrow}>CATALOG SUBSTITUTE</Text>
-              <Text style={styles.subName}>{selected.substitute.name}</Text>
-              <Text style={styles.note}>
-                Enter the amount you plan to use. It is your own amount and unverified; the catalog does not give an
-                equivalent.
-              </Text>
-            </View>
-
-            <Text style={styles.fieldLabel}>Amount</Text>
-            <TextInput
-              style={styles.input}
-              value={amount}
-              onChangeText={(value) => { setAmount(value); setConfirmError(''); }}
-              keyboardType="decimal-pad"
-              maxLength={24}
-              placeholder="e.g. 0.5"
-              placeholderTextColor={colors.inkFaint}
-              accessibilityLabel="Substitute quantity"
-            />
-
-            <Text style={styles.fieldLabel}>Unit</Text>
-            {RECIPE_UNIT_GROUPS.map((group) => {
-              const units = group.units.filter((value) => SWAP_AMOUNT_UNITS.includes(value));
-              if (units.length === 0) return null;
-              return (
-                <View key={group.label} style={styles.unitGroup}>
-                  <Text style={styles.unitGroupLabel}>{group.label}</Text>
-                  <View style={styles.unitRow}>
-                    {units.map((value) => {
-                      const active = unit === value;
-                      return (
-                        <Pressable
-                          key={value}
-                          onPress={() => { setUnit(value); setConfirmError(''); }}
-                          style={[styles.unitChip, active && styles.unitChipActive]}
-                          accessibilityRole="button"
-                          accessibilityLabel={`${unitLabel(value)} unit`}
-                          accessibilityState={{ selected: active }}
-                        >
-                          <Text style={[styles.unitChipText, active && styles.unitChipTextActive]}>{unitLabel(value)}</Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              );
-            })}
-
-            {confirmError ? <Text style={styles.errorText} accessibilityRole="alert">{confirmError}</Text> : null}
-
-            <Pressable
-              style={styles.primary}
-              onPress={confirm}
-              accessibilityRole="button"
-              accessibilityLabel="Confirm substitution and amount"
-            >
-              <Text style={styles.primaryText}>Confirm swap</Text>
-            </Pressable>
-            <Pressable
-              style={styles.secondary}
-              onPress={guidanceOnly}
-              accessibilityRole="button"
-              accessibilityLabel="Use as guidance only, quantity unconfirmed"
-            >
-              <Text style={styles.secondaryText}>Use as guidance only — no confirmed amount</Text>
-            </Pressable>
-            <Pressable
-              style={styles.secondary}
-              onPress={() => setSelected(null)}
-              accessibilityRole="button"
-              accessibilityLabel="Choose a different substitute"
-            >
-              <Text style={styles.secondaryText}>Choose a different swap</Text>
-            </Pressable>
-          </View>
-        ) : state.phase === 'loading' ? (
+        {state.phase === 'loading' ? (
           <View style={styles.center}>
             <ActivityIndicator color={colors.sageDeep} accessibilityLabel="Loading substitutes" />
           </View>
@@ -235,7 +135,7 @@ export default function CookSwapScreen({ navigation, route }) {
                 >
                   <View style={styles.cardHead}>
                     <View style={styles.icon}>
-                      <Ionicons name="nutrition-outline" size={24} color={colors.sageDeep} />
+                      <IngredientIcon name={item.substitute.name} size={26} />
                     </View>
                     <View style={styles.cardHeadText}>
                       <View style={styles.titleRow}>
@@ -250,7 +150,9 @@ export default function CookSwapScreen({ navigation, route }) {
                   <View style={styles.cardFoot}>
                     <View style={styles.guidanceChip}>
                       <Ionicons name="swap-horizontal" size={12} color={colors.sageDeep} />
-                      <Text style={styles.guidanceChipText}>No quantity ratio is assumed</Text>
+                      <Text style={styles.guidanceChipText}>
+                        {amountFor(item) ? `≈ ${amountFor(item).quantity} ${unitLabel(amountFor(item).unit)}` : formatSwapRatio(item.ratio)}
+                      </Text>
                     </View>
                     <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.inkFaint} />
                   </View>
@@ -261,9 +163,13 @@ export default function CookSwapScreen({ navigation, route }) {
                           {item.contexts.slice(1).map((context) => <Badge key={context} label={context} tone="sage" />)}
                         </View>
                       ) : null}
+                      <Text style={styles.note}>
+                        {formatSwapRatio(item.ratio)}
+                        {amountFor(item) ? ` — about ${amountFor(item).quantity} ${unitLabel(amountFor(item).unit)} for your ${ingredient.qty}.` : '.'}
+                      </Text>
                       <Pressable
                         style={styles.select}
-                        onPress={() => choose(item)}
+                        onPress={() => apply(item)}
                         accessibilityRole="button"
                         accessibilityLabel={`Select ${item.substitute.name}`}
                       >
@@ -286,12 +192,12 @@ export default function CookSwapScreen({ navigation, route }) {
               </Pressable>
             ) : null}
             <Text style={styles.footnote}>
-              Suggestions from the WeCooked catalog — a starting point, not exact amounts. Adjust to taste.
+              Amounts come from the WeCooked catalog ratio applied to your recipe. Adjust to taste.
             </Text>
           </View>
         )}
       </ScrollView>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

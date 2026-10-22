@@ -31,7 +31,7 @@ export default function SecurityScreen({ navigation }) {
   const { colors, isDark } = useTheme();
   const styles = makeStyles(colors, isDark);
   const insets = useSafeAreaInsets();
-  const { user, signOut, signOutEverywhere, linkGoogle, refreshUser, deactivate, confirmMfaEnrollment } = useAuth();
+  const { user, signOut, signOutEverywhere, linkGoogle, refreshUser, deactivate, confirmMfaEnrollment, disableMfa } = useAuth();
 
   const mountedRef = useRef(true);
   useEffect(() => () => {
@@ -116,8 +116,10 @@ export default function SecurityScreen({ navigation }) {
   const [deactivatePassword, setDeactivatePassword] = useState('');
   const [deactivateError, setDeactivateError] = useState(null);
   const [deactivateBusy, setDeactivateBusy] = useState(false);
+  // Keyboards add trailing spaces/lower-case; the server still receives the exact literal.
+  const deactivationConfirmed = deactivateConfirmation.trim().toUpperCase() === 'DEACTIVATE';
   const handleDeactivate = async () => {
-    if (deactivateConfirmation !== 'DEACTIVATE') return;
+    if (!deactivationConfirmed) return;
     const operation = beginAccountOperation('deactivate');
     if (!operation) return;
     setDeactivateBusy(true);
@@ -219,6 +221,58 @@ export default function SecurityScreen({ navigation }) {
   const [mfaCode, setMfaCode] = useState('');
   const [mfaError, setMfaError] = useState(null);
   const mfaBusyRef = useRef(false);
+  // null = still loading. The server is the source of truth; a failed lookup falls back to "off" and the
+  // server rejects a duplicate setup (MFA_ALREADY_ENABLED) or a pointless disable (MFA_NOT_ENABLED).
+  const [mfaEnabled, setMfaEnabled] = useState(null);
+  const [mfaDisableCode, setMfaDisableCode] = useState('');
+  const [mfaUseRecovery, setMfaUseRecovery] = useState(false);
+  const [mfaDisabling, setMfaDisabling] = useState(false);
+  useEffect(() => {
+    let live = true;
+    Promise.resolve()
+      .then(() => authService.fetchCurrentUser())
+      .then((current) => { if (live) setMfaEnabled(current?.mfaEnabled === true); })
+      .catch(() => { if (live) setMfaEnabled(false); });
+    return () => { live = false; };
+  }, []);
+  const disableMfaMessage = (err) => {
+    if (err?.code === 'MFA_RECENT_AUTH_REQUIRED') return 'For your security, sign out and sign in again, then turn off two-factor within five minutes.';
+    if (err?.code === 'MFA_FACTOR_PROOF_REQUIRED' || err?.code === 'MFA_INVALID_PROOF' || err?.code === 'VALIDATION_ERROR' || err?.status === 400) return "That code wasn't accepted. Check it and try again.";
+    if (err?.code === 'MFA_RATE_LIMITED' || err?.status === 429) return 'Too many attempts. Please wait before trying again.';
+    if (err?.code === 'MFA_NOT_ENABLED') return 'Two-factor sign-in is already off.';
+    return "Two-factor couldn't be turned off right now. Try again later.";
+  };
+  const runDisableMfa = async () => {
+    if (mfaBusyRef.current) return;
+    const code = mfaDisableCode.trim();
+    if (mfaUseRecovery ? code.length === 0 : !/^[0-9]{6}$/.test(code)) {
+      setMfaError(mfaUseRecovery ? 'Enter one of your recovery codes.' : 'Enter the 6-digit code from your authenticator app.');
+      return;
+    }
+    mfaBusyRef.current = true;
+    setMfaError(null);
+    setMfaDisableCode('');
+    setMfaDisabling(true);
+    try {
+      await disableMfa({ type: mfaUseRecovery ? 'recovery' : 'totp', code });
+      Alert.alert('Two-factor turned off', 'You have been signed out of every device. Sign in again to continue.');
+    } catch (err) {
+      if (mountedRef.current) setMfaError(disableMfaMessage(err));
+    } finally {
+      mfaBusyRef.current = false;
+      if (mountedRef.current) setMfaDisabling(false);
+    }
+  };
+  const confirmDisableMfa = () => {
+    Alert.alert(
+      'Turn off two-factor?',
+      'Your account will be protected by your password alone, and you will be signed out of every device. Your recovery codes stop working.',
+      [
+        { text: 'Keep it on', style: 'cancel' },
+        { text: 'Turn off', style: 'destructive', onPress: runDisableMfa },
+      ],
+    );
+  };
 
   // The setup key may be copied (press and hold) or sent to the share sheet, and the
   // provisioning link can open an installed authenticator app directly.
@@ -500,7 +554,35 @@ export default function SecurityScreen({ navigation }) {
         <View style={styles.card}>
           <View style={{ padding: spacing.lg, gap: spacing.md }}>
             <Text style={styles.rowLabel}>Authenticator app</Text>
-            {mfaStep === 'idle' || mfaStep === 'starting' ? (
+            {mfaEnabled === null ? (
+              <ActivityIndicator size="small" color={colors.sageDeep} />
+            ) : mfaEnabled ? (
+              <>
+                <View style={styles.row}>
+                  <Ionicons name="shield-checkmark" size={18} color={colors.sageDeep} />
+                  <Text style={[styles.rowSub, { flex: 1 }]}>Two-factor is on. Every sign-in asks for a code.</Text>
+                </View>
+                <Text style={styles.rowSub}>
+                  To turn it off, enter a current code from your authenticator app (or a recovery code). You must have signed in within the last five minutes, and you will be signed out of every device.
+                </Text>
+                <Input
+                  label={mfaUseRecovery ? 'Recovery code' : 'Authenticator code'}
+                  value={mfaDisableCode}
+                  onChangeText={setMfaDisableCode}
+                  keyboardType={mfaUseRecovery ? 'default' : 'number-pad'}
+                  maxLength={mfaUseRecovery ? 64 : 6}
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  autoCorrect={false}
+                  importantForAutofill="no"
+                  editable={!mfaDisabling}
+                />
+                <Pressable onPress={() => { setMfaUseRecovery((v) => !v); setMfaDisableCode(''); setMfaError(null); }} hitSlop={8} accessibilityRole="button">
+                  <Text style={styles.linkAction}>{mfaUseRecovery ? 'Use authenticator code instead' : 'Use a recovery code instead'}</Text>
+                </Pressable>
+                <Button title="Turn off two-factor" variant="outline" onPress={confirmDisableMfa} loading={mfaDisabling} disabled={mfaDisabling || mfaDisableCode.trim().length === 0} />
+              </>
+            ) : mfaStep === 'idle' || mfaStep === 'starting' ? (
               <>
                 <Text style={styles.rowSub}>
                   Adds a code from an authenticator app to every sign-in. When you finish, you will be shown
@@ -578,9 +660,9 @@ export default function SecurityScreen({ navigation }) {
         <Text style={[styles.groupTitle, { marginTop: spacing.md }]}>DEACTIVATE ACCOUNT</Text>
         <Text style={[styles.rowSub, styles.deactivationCopy]}>Deactivation is reversible. Sign in normally to reactivate your account. Enter your password and type DEACTIVATE to continue.</Text>
         <Input label="Current password" value={deactivatePassword} onChangeText={setDeactivatePassword} secureTextEntry autoCapitalize="none" autoComplete="current-password" editable={!deactivateBusy} />
-        <Input label="Confirmation" value={deactivateConfirmation} onChangeText={setDeactivateConfirmation} autoCapitalize="characters" editable={!deactivateBusy} />
+        <Input label="Confirmation" value={deactivateConfirmation} onChangeText={setDeactivateConfirmation} autoCapitalize="characters" autoCorrect={false} autoComplete="off" editable={!deactivateBusy} />
         {deactivateError ? <Text style={styles.fieldError}>{deactivateError}</Text> : null}
-        <Button title="Deactivate Account" variant="outline" onPress={handleDeactivate} loading={deactivateBusy} disabled={deactivateBusy || deactivateConfirmation !== 'DEACTIVATE'} />
+        <Button title="Deactivate Account" variant="outline" onPress={handleDeactivate} loading={deactivateBusy} disabled={deactivateBusy || !deactivationConfirmed} />
       </ScrollView>
     </View>
   );

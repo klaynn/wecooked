@@ -209,6 +209,26 @@ export function AuthProvider({ children }) {
     }
   }, [installAuthState, postNotice]);
 
+  // Turning two-factor off ends every session server-side, so a success (or an uncertain outcome) leaves
+  // this device signed out; a plain rejection (wrong code, rate limit) leaves the session untouched.
+  const disableMfa = useCallback(async (args) => {
+    const revision = authService.getLocalSessionRevision();
+    try {
+      await authService.disableMfa(args);
+      authAttemptRef.current += 1;
+      void runBeforePushLogout({ localOnly: true }).catch(() => {});
+      void googleAuthFlow.clearNativeState();
+      if (mountedRef.current) installAuthState(null, 'unauthenticated');
+    } catch (error) {
+      if (mountedRef.current && authService.getLocalSessionRevision() !== revision) {
+        authAttemptRef.current += 1;
+        void runBeforePushLogout({ localOnly: true }).catch(() => {});
+        installAuthState(null, 'unauthenticated');
+      }
+      throw error;
+    }
+  }, [installAuthState]);
+
   // Acknowledge and dismiss both discard the codes for good; the next screen is plain Login.
   const dismissRecoveryCodes = useCallback(() => { setRecoveryCodes(null); }, []);
 
@@ -297,6 +317,7 @@ export function AuthProvider({ children }) {
     consumeAuthNotice,
     recoveryCodes,
     confirmMfaEnrollment,
+    disableMfa,
     dismissRecoveryCodes,
     status,
     sessionIdentity,

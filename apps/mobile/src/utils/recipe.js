@@ -186,10 +186,12 @@ export function cookModeIngredientUsages(recipe, selectedServings, fallbackLines
       if (entry.optional) name += ' · optional';
 
       let qty = '';
+      let amount = null;
       if (entry.unit === 'toTaste') {
         qty = 'To taste';
       } else {
         const quantity = scaleQuantity(entry.quantity, displayServings, baseServings);
+        amount = quantity;
         qty = [formatFriendlyQuantity(quantity), entry.unit ? unitLabel(entry.unit) : '']
           .filter(Boolean)
           .join(' ');
@@ -198,6 +200,10 @@ export function cookModeIngredientUsages(recipe, selectedServings, fallbackLines
       return {
         name,
         qty,
+        // Numeric scaled amount + canonical unit, so a catalog swap ratio can
+        // be applied without parsing the display string.
+        quantity: Number.isFinite(amount) ? amount : null,
+        unit: typeof entry.unit === 'string' ? entry.unit : null,
         ingredientId: typeof entry.ingredient.id === 'string' ? entry.ingredient.id.trim() : null,
         optional: entry.optional === true,
         usageKey: JSON.stringify([recipe?.id ?? null, recipe?.updatedAt ?? null, spiceLevel, usageIndex]),

@@ -45,7 +45,7 @@ describe('substitutionService recipe-ingredient boundary', () => {
     }
   );
 
-  it('queries one canonical ingredient and drops unsupported ratio semantics', async () => {
+  it('queries one canonical ingredient and keeps the catalog ratio', async () => {
     api.get.mockResolvedValue({
       substitutions: [
         {
@@ -60,6 +60,7 @@ describe('substitutionService recipe-ingredient boundary', () => {
           id: RELATION_ID,
           source: { id: SOURCE_ID, name: 'Egg' },
           substitute: { id: SUBSTITUTE_ID, name: 'Aquafaba' },
+          ratio: { sourceAmount: 1, substituteAmount: 3 },
           notes: 'Adjust to taste.',
           contexts: ['baking'],
         },

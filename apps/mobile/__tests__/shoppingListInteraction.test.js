@@ -15,6 +15,11 @@ jest.mock('react-native', () => {
     ? React.createElement('Modal', props, children)
     : null;
   return {
+    Animated: {
+      Value: class { constructor(value) { this.value = value; } setValue(value) { this.value = value; } },
+      spring: () => ({ start: (done) => done && done({ finished: true }) }),
+      View: host('AnimatedView'),
+    },
     ActivityIndicator: host('ActivityIndicator'),
     Alert: { alert: jest.fn() },
     KeyboardAvoidingView: host('KeyboardAvoidingView'),
@@ -142,7 +147,7 @@ it.each([
   expect(shoppingListService.addCustomItem).not.toHaveBeenCalled();
 });
 
-jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons', MaterialCommunityIcons: 'MaterialCommunityIcons' }));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
@@ -1026,7 +1031,7 @@ it('does not alert after the screen unmounts while its provider finishes a mutat
 });
 
 describe('locked substitute picker', () => {
-  it('opens from Swap Detail with the exact validated substitute identity and context mutation path', async () => {
+  it('adds from Swap Detail in one tap with the exact substitute identity and a default amount, no manual sheet', async () => {
     shoppingListService.getShoppingList.mockResolvedValue(list([]));
     shoppingListService.addItem.mockResolvedValue(list([item({
       ingredientId: 'bbbbbbbbbbbbbbbbbbbbbbbb',
@@ -1051,14 +1056,11 @@ describe('locked substitute picker', () => {
     );
     await act(async () => { await Promise.resolve(); });
     fireEvent.press(view.getByText('Add Substitute to Shopping'));
-    expect(view.getByText('Locked catalog ingredient')).toBeOnTheScreen();
-    fireEvent.press(view.getByLabelText('tbsp unit'));
-    fireEvent.changeText(view.getByLabelText('Quantity'), '2');
-    fireEvent(view.getByLabelText('Add item to shopping list'), 'accessibilityTap');
+    expect(view.queryByText('Locked catalog ingredient')).toBeNull();
     await waitFor(() => expect(shoppingListService.addItem).toHaveBeenCalledWith({
-      ingredientId: 'bbbbbbbbbbbbbbbbbbbbbbbb', unit: 'tbsp', quantity: 2,
+      ingredientId: 'bbbbbbbbbbbbbbbbbbbbbbbb', unit: 'piece', quantity: 1,
     }));
-    await waitFor(() => expect(view.getByText('Added to Shopping List')).toBeOnTheScreen());
+    await waitFor(() => expect(view.getByText('Already in your list')).toBeOnTheScreen());
   });
 
   it('seeds the exact canonical substitute while leaving unit and quantity unset', () => {

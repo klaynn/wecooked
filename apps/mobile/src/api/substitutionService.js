@@ -25,11 +25,11 @@
 // recipe use case. The reverse direction (`substituteIngredientId=X`) is a
 // different query and is not used here.
 //
-// `ratio` (ratio.sourceAmount / ratio.substituteAmount) IS present in the raw
-// backend response but is deliberately DROPPED in `normalizeSubstitution`: the
-// backend attaches no replacement-unit semantics to it, so surfacing it could
-// mislead a user into assuming an unsupported "1 cup X = 0.75 cup Y" quantity
-// equivalence. See docs/architecture/mobile-substitutions-integration.md.
+// `ratio` (sourceAmount / substituteAmount) is the moderator-authored "use
+// substituteAmount parts of the substitute per sourceAmount parts of the
+// original". It carries no unit of its own: callers apply it in the original
+// ingredient's unit (see utils/swapRatio.js) to suggest an amount, so the cook
+// never types one. See docs/architecture/mobile-substitutions-integration.md.
 //
 // Contract reference: docs/architecture/ingredients-substitutions.md and
 // docs/architecture/mobile-substitutions-integration.md. Zero Firestore involvement.
@@ -109,11 +109,17 @@ function normalizeSubstitution(raw, requestedSourceId) {
     throw malformedResponseError();
   }
   if (raw.notes != null && typeof raw.notes !== 'string') throw malformedResponseError();
+  const ratio = raw.ratio;
+  if (!ratio || typeof ratio !== 'object' || !Number.isFinite(ratio.sourceAmount) || ratio.sourceAmount <= 0
+    || !Number.isFinite(ratio.substituteAmount) || ratio.substituteAmount <= 0) {
+    throw malformedResponseError();
+  }
 
   return {
     id,
     source,
     substitute,
+    ratio: { sourceAmount: ratio.sourceAmount, substituteAmount: ratio.substituteAmount },
     notes: typeof raw.notes === 'string' && raw.notes.trim() ? raw.notes.trim() : null,
     contexts: raw.contexts.map((c) => c.trim()),
   };
@@ -134,6 +140,7 @@ function normalizeSubstitution(raw, requestedSourceId) {
  *   id: string,
  *   source: { id: string, name: string },
  *   substitute: { id: string, name: string },
+ *   ratio: { sourceAmount: number, substituteAmount: number },
  *   notes: string | null,
  *   contexts: string[],
  * }> }>}

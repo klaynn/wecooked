@@ -111,7 +111,7 @@ describe('Linked Accounts reflects real server state, never a fake linked/unlink
 
   it('links via the real AuthContext.linkGoogle(), never a local-only toggle', () => {
     expect(raw).toMatch(/import \{ useAuth \} from '\.\.\/context\/AuthContext'/);
-    expect(code).toMatch(/const \{ user, signOut, signOutEverywhere, linkGoogle, refreshUser, deactivate, confirmMfaEnrollment \} = useAuth\(\)/);
+    expect(code).toMatch(/const \{ user, signOut, signOutEverywhere, linkGoogle, refreshUser, deactivate, confirmMfaEnrollment, disableMfa \} = useAuth\(\)/);
     expect(code).toMatch(/await linkGoogle\(\)/);
   });
 
@@ -167,7 +167,7 @@ describe('real account deactivation remains available without fabricated biometr
   it('keeps the explicit deactivation confirmation and preserves the real AuthContext action', () => {
     expect(code).toMatch(/DEACTIVATE ACCOUNT/);
     expect(code).toMatch(/value=\{deactivateConfirmation\}/);
-    expect(code).toMatch(/deactivateConfirmation !== 'DEACTIVATE'/);
+    expect(code).toContain("deactivateConfirmation.trim().toUpperCase() === 'DEACTIVATE'");
     expect(code).toMatch(/await deactivate\(\{ currentPassword: deactivatePassword \}\)/);
     expect(code).not.toMatch(/[Dd]elete [Aa]ccount/);
     expect(code).not.toMatch(/deleteAccount/i);

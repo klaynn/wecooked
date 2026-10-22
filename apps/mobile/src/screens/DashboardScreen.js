@@ -78,6 +78,9 @@ const BROWSE_SHORTCUTS = RECIPE_CATEGORIES.map((key) => ({
     lunch: require('../assets/categories/lunch.jpg'),
     dinner: require('../assets/categories/dinner.jpg'),
     snack: require('../assets/categories/snack.jpg'),
+    dessert: require('../assets/categories/dessert.jpg'),
+    ulam: require('../assets/categories/ulam.jpg'),
+    soup: require('../assets/categories/soup.jpg'),
   }[key],
 }));
 
@@ -434,7 +437,7 @@ export default function DashboardScreen({ navigation }) {
             accessibilityLabel={`Browse ${shortcut.label} recipes`}
           >
             <RecipeImage source={shortcut.image} style={styles.browseImage} resizeMode="cover" />
-            <Text style={styles.browseLabel}>{shortcut.label}</Text>
+            <Text style={styles.browseLabel} numberOfLines={2}>{shortcut.label}</Text>
           </Pressable>
         ))}
       </ScrollView>
@@ -751,6 +754,7 @@ function makeStyles(colors) {
       borderRadius: 32,
     },
     browseLabel: {
+      textAlign: 'center',
       fontFamily: typography.body.medium,
       fontSize: typography.sizes.sm,
       color: colors.inkSoft,

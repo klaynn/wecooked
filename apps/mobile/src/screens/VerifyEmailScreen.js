@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { typography, spacing } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
-import { BowlMark } from '../theme/brandKit';
+import BrandLockup from '../components/BrandLockup';
 import Button from '../components/Button';
 import { useAuth } from '../context/AuthContext';
 import * as authService from '../api/authService';
@@ -95,10 +95,7 @@ export default function VerifyEmailScreen({ navigation, route }) {
   return (
     <View style={styles.root}>
       <View style={[styles.content, { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.xl }]}>
-        <View style={styles.logoRow}>
-          <BowlMark size={34} ring={false} color={colors.sageDeep} accent={colors.stone} />
-          <Text style={styles.wordmark}>WeCooked</Text>
-        </View>
+        <BrandLockup />
 
         {phase === 'missing' && (
           <>
@@ -175,12 +172,6 @@ function makeStyles(colors) {
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.cream },
     content: { flex: 1, justifyContent: 'center', paddingHorizontal: spacing.xl },
-    logoRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginBottom: spacing.xl },
-    wordmark: {
-      fontFamily: typography.display.fontFamily,
-      fontSize: typography.sizes.xl,
-      color: colors.ink,
-    },
     title: {
       fontFamily: typography.display.fontFamily,
       fontSize: typography.sizes.xxl,

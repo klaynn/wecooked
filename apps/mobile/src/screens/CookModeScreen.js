@@ -17,9 +17,10 @@ import { usePreventRemove } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { typography, spacing, radius } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
-import RecipeImage from '../components/RecipeImage';
 import { unitLabel } from '../api/recipeOptions';
 import { isValidSwapAmount } from '../utils/swapAmount';
+import { formatSwapRatio } from '../utils/swapRatio';
+import IngredientIcon from '../components/IngredientIcon';
 import { isCanonicalIngredientId } from '../api/substitutionService';
 import { getRecipeTimeEstimate } from '../api/recipeService';
 import { notify } from '../utils/alert';
@@ -366,7 +367,6 @@ function CookModeSession({ navigation, route }) {
   );
 
   const [phase, setPhase] = useState('prep');
-  const [immersive, setImmersive] = useState(false);
   const [checked, setChecked] = useState({});
   const [stepIndex, setStepIndex] = useState(0);
   const [substitutions, setSubstitutions] = useState({});
@@ -422,7 +422,10 @@ function CookModeSession({ navigation, route }) {
     navigation.navigate('CookSwap', {
       requestToken: request.sequence,
       usageKey: ingredient.usageKey,
-      ingredient: { ingredientId: ingredient.ingredientId, name: ingredient.name, qty: ingredient.qty },
+      ingredient: {
+        ingredientId: ingredient.ingredientId, name: ingredient.name, qty: ingredient.qty,
+        quantity: ingredient.quantity ?? null, unit: ingredient.unit ?? null,
+      },
     });
   };
 
@@ -571,7 +574,6 @@ function CookModeSession({ navigation, route }) {
     closeSubstitutionFinder();
     spicePromptRef.current = null;
     setStepIndex(0);
-    setImmersive(false);
     setPhase('cook');
     autoStartStepTimer(steps[0].order);
   };
@@ -656,7 +658,6 @@ function CookModeSession({ navigation, route }) {
     const index = steps.findIndex((item) => item.order === key);
     if (index < 0) return;
     setStepIndex(index);
-    setImmersive(false);
     setPhase('cook');
   };
   const timerPanel = (
@@ -667,9 +668,7 @@ function CookModeSession({ navigation, route }) {
       otherTimers={otherTimers}
       onFocusTimer={focusTimer}
       step={step}
-      immersive={phase === 'cook' && immersive}
-      onOpenImmersive={phase === 'cook' ? () => setImmersive(true) : undefined}
-      onCloseImmersive={() => setImmersive(false)}
+      immersive={phase === 'cook'}
       input={timerInput}
       error={timerError}
       onChangeInput={updateTimerInput}
@@ -791,7 +790,7 @@ function CookModeSession({ navigation, route }) {
               const replacement = substitutions[ingredient.usageKey];
               const displayName = replacement ? replacement.substitution.substitute.name : ingredient.name;
               const displayQty = replacement
-                ? (replacement.quantityConfirmed ? `${replacement.quantity} ${unitLabel(replacement.unit)}` : 'Quantity not confirmed')
+                ? (replacement.quantityConfirmed ? `${replacement.quantity} ${unitLabel(replacement.unit)}` : formatSwapRatio(replacement.substitution.ratio) || 'Follow the catalog ratio')
                 : ingredient.qty;
               return (
                 <View key={ingredient.usageKey} style={styles.checkUsage}>
@@ -807,6 +806,7 @@ function CookModeSession({ navigation, route }) {
                         <Ionicons name="checkmark" size={13} color={colors.onAccent} />
                       )}
                     </View>
+                    <IngredientIcon name={displayName} size={20} color={isChecked ? colors.inkFaint : colors.sageDeep} />
                     <Text style={[styles.checkName, isChecked && styles.checkStruck]}>
                       {displayName}
                     </Text>
@@ -818,7 +818,7 @@ function CookModeSession({ navigation, route }) {
                   </Pressable>
                   {replacement && (
                     <View style={styles.substitutionDetails}>
-                      <Text style={styles.substitutedLabel}>Substituted · {replacement.quantityConfirmed ? 'User-confirmed amount (unverified)' : 'Guidance only; quantity unconfirmed'}</Text>
+                      <Text style={styles.substitutedLabel}>Substituted · {replacement.quantityConfirmed ? 'Amount from the catalog ratio' : 'Follow the catalog ratio (no measurable original amount)'}</Text>
                       <Text style={styles.originalUsage}>Original: {ingredient.name}{ingredient.qty ? ` · ${ingredient.qty}` : ''}</Text>
                       <Pressable style={styles.substitutionAction} onPress={() => revertSubstitution(ingredient.usageKey, replacement)} accessibilityRole="button" accessibilityLabel={`Revert to original, ingredient ${index + 1}`}>
                         <Text style={styles.substitutionActionText}>Revert to original</Text>
@@ -913,29 +913,10 @@ function CookModeSession({ navigation, route }) {
       <View style={styles.normal}>
         <ScrollView
           style={styles.flex}
-          contentContainerStyle={immersive ? styles.immersive : styles.stepScroll}
+          contentContainerStyle={styles.immersive}
           showsVerticalScrollIndicator={false}
         >
-          {immersive ? (
-            timerPanel
-          ) : (
-            <>
-              <Pressable
-                onPress={() => setImmersive(true)}
-                accessibilityRole="button"
-                accessibilityLabel="Open immersive timer"
-              >
-                <RecipeImage
-                  source={recipe.imageUrl ?? recipe.image}
-                  style={styles.stepPhoto}
-                  resizeMode="cover"
-                />
-              </Pressable>
-              <Text style={styles.stepEyebrow}>Step {step.order}</Text>
-              <Text style={styles.instruction}>{step.text}</Text>
-              {timerPanel}
-            </>
-          )}
+          {timerPanel}
         </ScrollView>
 
         <View style={[styles.btnRow, { paddingBottom: insets.bottom + spacing.lg }]}>
@@ -963,8 +944,6 @@ function CookTimerPanel({
   onFocusTimer,
   step,
   immersive,
-  onOpenImmersive,
-  onCloseImmersive,
   input,
   error,
   onChangeInput,
@@ -981,10 +960,6 @@ function CookTimerPanel({
   const stateLabel = timer.status === COOK_TIMER_STATES.COMPLETED
     ? 'Timer complete'
     : `Timer ${timer.status.toLowerCase()}, ${display} remaining`;
-  // Where this step's duration comes from, so the timer is never a mystery.
-  const sourceLabel = preset ? 'Set by recipe'
-    : autoPreset && timerMode === 'auto' ? (autoPreset.source === 'step_text' ? 'From the step' : 'Estimated')
-      : 'Manual';
   const fraction = timer.durationMs > 0
     ? Math.min(1, Math.max(0, timer.remainingMs / timer.durationMs)) : 0;
 
@@ -992,13 +967,7 @@ function CookTimerPanel({
     <View style={[styles.timerPanel, immersive && styles.timerPanelImmersive]} accessibilityLabel="Cook timer">
       {immersive ? (
         <>
-          <Pressable
-            style={styles.ringWrap}
-            onPress={onCloseImmersive}
-            accessibilityRole="button"
-            accessibilityLabel="Back to cooking step"
-            accessibilityHint={stateLabel}
-          >
+          <View style={styles.ringWrap} accessible accessibilityLabel="Cook timer" accessibilityHint={stateLabel}>
             <Svg width={220} height={220} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
               <Circle cx={110} cy={110} r={100} stroke={colors.sagePale} strokeWidth={10} fill="none" />
               <Circle
@@ -1016,27 +985,15 @@ function CookTimerPanel({
                 {timer.status === COOK_TIMER_STATES.COMPLETED ? 'DONE' : timer.status === COOK_TIMER_STATES.IDLE ? 'READY' : timer.status}
               </Text>
             </View>
-          </Pressable>
+          </View>
           <View style={styles.immersiveText}>
             <Text style={styles.stepTitleSm}>Step {step.order}</Text>
             <Text style={styles.instructionSm}>{step.text}</Text>
           </View>
         </>
-      ) : (
-        <View style={styles.timerHeadingRow}>
-          <Ionicons
-            name="time-outline"
-            size={18}
-            color={colors.stone}
-            importantForAccessibility="no-hide-descendants"
-            accessibilityElementsHidden
-          />
-          <Text style={styles.timerHeading}>Cook timer</Text>
-          <Text style={styles.timerSourceTag}>{sourceLabel}</Text>
-        </View>
-      )}
+      ) : null}
 
-      {!immersive && otherTimers.length > 0 && (
+      {otherTimers.length > 0 && (
         <View style={styles.timerChips} accessibilityLabel="Other step timers">
           {otherTimers.map((item) => {
             const done = item.status === COOK_TIMER_STATES.COMPLETED;
@@ -1141,26 +1098,6 @@ function CookTimerPanel({
         </>
       ) : (
         <>
-          {!immersive && (
-            <Pressable
-              style={styles.timerReadoutButton}
-              onPress={onOpenImmersive}
-              accessible={!!onOpenImmersive}
-              accessibilityRole={onOpenImmersive ? 'button' : undefined}
-              accessibilityLabel={onOpenImmersive ? 'Expand cook timer' : undefined}
-              accessibilityHint={stateLabel}
-            >
-              <Ionicons name={timer.status === COOK_TIMER_STATES.COMPLETED ? 'checkmark-circle' : 'time-outline'} size={16} color={colors.stone} />
-              <Text style={[styles.timerReadout, timer.status === COOK_TIMER_STATES.COMPLETED && styles.timerDone]} accessibilityLabel={stateLabel}>
-                {timer.status === COOK_TIMER_STATES.COMPLETED ? 'Timer complete' : display}
-              </Text>
-            </Pressable>
-          )}
-          {!immersive && (
-            <View style={styles.timerBarTrack} accessible={false} importantForAccessibility="no-hide-descendants">
-              <View style={[styles.timerBarFill, { width: `${Math.round(fraction * 100)}%` }]} />
-            </View>
-          )}
           <View style={styles.timerActions}>
             {timer.status === COOK_TIMER_STATES.RUNNING && (
               <Pressable
@@ -1192,11 +1129,6 @@ function CookTimerPanel({
             </Pressable>
           </View>
         </>
-      )}
-      {immersive && (
-        <Pressable style={styles.timerBackButton} onPress={onCloseImmersive} accessibilityRole="button" accessibilityLabel="Show cooking step">
-          <Text style={styles.timerSecondaryText}>Back to step</Text>
-        </Pressable>
       )}
     </View>
   );
@@ -1417,12 +1349,6 @@ function makeStyles(colors) {
     dotTextCurrent: { color: colors.onAccent },
     normal: { flex: 1, paddingHorizontal: spacing.xl },
     stepScroll: { paddingBottom: spacing.xl },
-    stepPhoto: {
-      width: '100%',
-      height: 220,
-      borderRadius: 20,
-      backgroundColor: colors.creamDeep,
-    },
     stepEyebrow: {
       marginTop: spacing.xl,
       fontFamily: typography.body.bold,

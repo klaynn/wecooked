@@ -74,7 +74,7 @@ describe('Dashboard production authority and shared recent searches', () => {
     expect(source).toMatch(/label: categoryLabel\(key\)/);
     expect(source).toMatch(/navigation\.navigate\('Discover', \{ initialCategory: category \}\)/);
     expect(source).toMatch(/onPress=\{\(\) => openCategory\(''\)\}/);
-    for (const category of ['breakfast', 'lunch', 'dinner', 'snack']) {
+    for (const category of ['breakfast', 'lunch', 'dinner', 'snack', 'dessert', 'ulam', 'soup']) {
       expect(source).toContain(`require('../assets/categories/${category}.jpg')`);
     }
     expect(source).toMatch(/<RecipeImage source=\{shortcut\.image\} style=\{styles\.browseImage\} resizeMode="cover"\s*\/>/);

@@ -146,7 +146,7 @@ export default function AssistantScreen({ navigation, route }) {
           <MaterialCommunityIcons name="chef-hat" size={20} color={colors.sageDeep} />
         </View>
         <Text style={styles.introText}>
-          Ask for cooking ideas, recipe guidance, or ingredient swaps.
+          Ask for cooking ideas, recipe guidance, ingredient swaps, or help using WeCooked. Other topics aren't covered.
         </Text>
         {renderedAssistantState.messages.length === 0 && !isBusy ? (
             <View style={styles.prompts}>
@@ -224,7 +224,7 @@ export default function AssistantScreen({ navigation, route }) {
       <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
         <TextInput
           style={styles.input}
-          placeholder="Ask anything..."
+          placeholder="Ask about recipes, swaps, or the app..."
           placeholderTextColor={colors.inkFaint}
           value={renderedAssistantState.input}
           onChangeText={updateInput}
