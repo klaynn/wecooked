@@ -27,6 +27,10 @@ export default function RecipeAuthoringWizard({ recipe, onClose, onSaved, onPubl
   const locked = isLockedForReview(reviewSnapshot);
   const overview = state.currentStep === 'review';
   const dialogRef = useRef(null);
+  // Leaving a section never loses edits: save first, and stay put (with the errors shown) if it can't save.
+  const backToOverview = async () => {
+    if (locked || !authoring.dirty || await authoring.saveCurrent()) authoring.setStep('review');
+  };
   const doneWithSection = async () => {
     // Save this section, then return to the overview. If saving fails the errors stay on screen.
     if (locked || await authoring.saveCurrent()) authoring.setStep('review');
@@ -76,7 +80,7 @@ export default function RecipeAuthoringWizard({ recipe, onClose, onSaved, onPubl
     <div ref={dialogRef} className={`wc-author-dialog wc-author-hx ${overview ? 'is-overview' : 'is-focus'}`} role="dialog" aria-modal="true" aria-labelledby="recipe-author-title" tabIndex={-1} onKeyDown={keepFocusInsideDialog}>
       <header>{overview
         ? <div><span className="wc-author-kicker">{state.recipeId ? (state.publicationStatus === 'draft' ? 'Recipe Draft' : 'Published recipe') : 'New recipe'}</span><h1 id="recipe-author-title">{state.recipeId ? state.form.title || 'Untitled recipe' : 'Add recipe'}</h1><span className={'wc-author-pill ' + pill[1]}>{pill[0]}</span></div>
-        : <div><button type="button" className="wc-author-back" disabled={busy || state.conflict} onClick={() => authoring.setStep('review')}><ChevronLeft size={20} aria-hidden="true" /> Overview</button><h1 id="recipe-author-title" className="wc-vh">{state.recipeId ? state.form.title || 'Untitled recipe' : 'Add recipe'}</h1></div>}
+        : <div><button type="button" className="wc-author-back" disabled={busy || state.conflict} onClick={backToOverview}><ChevronLeft size={20} aria-hidden="true" /> Overview</button><h1 id="recipe-author-title" className="wc-vh">{state.recipeId ? state.form.title || 'Untitled recipe' : 'Add recipe'}</h1></div>}
         <div className="wc-author-headright">{!overview && <span className="wc-author-savestate" role="status">{saveText}</span>}<button type="button" className="wc-modal-close" aria-label="Close recipe authoring" disabled={busy} onClick={close}><X size={19} /></button></div></header>
       <div className="wc-author-column">
       <div className="wc-author-statusstrip">

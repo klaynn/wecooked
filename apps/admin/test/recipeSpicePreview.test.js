@@ -442,20 +442,20 @@ test('Generate shows the amounts table inside the same card, with one row per ho
   h.unmount();
 });
 
-test('when ticking is blocked by unsaved edits, the reason and a Save button appear beside the checklist', () => {
+test('when ticking waits on unsaved edits, one Save button appears beside the checklist', () => {
   let saves = 0;
   const original = state();
   const edited = recipeAuthoringReducer(original, { type: 'CHANGE', field: 'servings', value: '5' });
   const h = harness({ state: edited, change: () => {}, onSaveRecipe: () => { saves += 1; } });
   const out = text(h.render());
-  assert.match(out, /Ingredients can’t be ticked yet\. Save or discard/);
+  assert.match(out, /You have edits that aren’t saved yet\. Save them, then tick the heat ingredients\./);
   assert.equal(label(h, heatLabel(0)).props.disabled, true);
-  button(h, 'Save recipe changes').props.onClick();
+  button(h, 'Save edits and continue').props.onClick();
   assert.equal(saves, 1);
   h.unmount();
   // A clean recipe shows no such message and the boxes are live.
   const clean = harness({ state: state(), change: () => {}, onSaveRecipe: () => {} });
-  assert.doesNotMatch(text(clean.render()), /can’t be ticked yet/);
+  assert.doesNotMatch(text(clean.render()), /aren’t saved yet/);
   assert.equal(label(clean, heatLabel(0)).props.disabled, false);
   clean.unmount();
 });

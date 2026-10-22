@@ -602,9 +602,9 @@ export function SpicePreview({
           These tick boxes unlock once the baseline above is saved.
         </p>}
         {blocked && !unsavedBaseline && state.recipeId && <div className="wc-spice-save-baseline" role="status">
-          <p>Ingredients can’t be ticked yet. {blocked}</p>
-          {formDirty && onSaveRecipe && <button type="button" className="wc-btn-secondary" disabled={Boolean(busy)}
-            onClick={onSaveRecipe}>Save recipe changes</button>}
+          <p>{formDirty && onSaveRecipe ? 'You have edits that aren’t saved yet. Save them, then tick the heat ingredients.' : 'Ingredients can’t be ticked yet. ' + blocked}</p>
+          {formDirty && onSaveRecipe && <button type="button" className="wc-btn-primary" disabled={Boolean(busy)}
+            onClick={onSaveRecipe}>Save edits and continue</button>}
         </div>}
         {!blocked && privateBusy && <p className="wc-spice-inline-status" role="status">Working… ingredients unlock in a moment.</p>}
         <ul className="wc-spice-checklist">{formRows.map((row, index) => {

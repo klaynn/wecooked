@@ -83,7 +83,8 @@ test('active RecipeAuthoringWizard renders and focuses accessible acknowledgemen
   const steps = readFileSync(new URL('../src/recipeAuthoring/RecipeAuthoringSteps.jsx', import.meta.url), 'utf8');
   // The overview is the "review" step; every other step is a focus screen that returns to it.
   assert.match(source, /const overview = state\.currentStep === 'review'/u);
-  assert.match(source, /className="wc-author-back"[^>]*onClick=\{\(\) => authoring\.setStep\('review'\)\}/u);
+  assert.match(source, /className="wc-author-back"[^>]*onClick=\{backToOverview\}/u);
+  assert.match(source, /!authoring\.dirty \|\| await authoring\.saveCurrent\(\)\) authoring\.setStep\('review'\)/u);
   assert.match(source, /Save and finish section/u);
   assert.match(source, /authoring\.saveCurrent\(\)/u);
   assert.match(model, /\['basics', 'ingredients', 'instructions', 'details', 'review'\]/u);
