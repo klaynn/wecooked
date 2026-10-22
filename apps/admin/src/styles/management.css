@@ -2068,3 +2068,22 @@
 .wc-admin .wc-probation-banner {
   margin-bottom: 16px;
 }
+
+/* Form calm-down: collapse empty hints, show swaps as "source → substitute", keep actions in view. */
+.wc-admin :is(.wc-ingredient-dialog .wc-ing-modal-hint, .wc-substitution-dialog .wc-sub-modal-hint):empty { display: none; }
+.wc-admin .wc-substitution-dialog .wc-sub-pair-fields { position: relative; }
+@media (min-width: 640px) {
+  .wc-admin .wc-substitution-dialog .wc-sub-pair-fields { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; }
+  .wc-admin .wc-substitution-dialog .wc-sub-pair-fields::after { content: "→"; grid-column: 2; grid-row: 1; align-self: center; padding-top: 6px; font-size: 20px; color: var(--text-secondary); }
+  .wc-admin .wc-substitution-dialog .wc-sub-pair-fields > .wc-field:first-child { grid-column: 1; grid-row: 1; }
+  .wc-admin .wc-substitution-dialog .wc-sub-pair-fields > .wc-field:last-child { grid-column: 3; grid-row: 1; }
+}
+.wc-admin .wc-substitution-dialog .wc-modal-actions { position: sticky; bottom: -20px; margin: 0 -20px -20px; padding: 12px 20px; border-top: 1px solid var(--border); background: var(--surface); }
+
+/* Modal forms: title row with close at the right, actions at the right, full-width fields, inline ratio. */
+.wc-admin :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.wc-admin :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.wc-admin .wc-substitution-dialog .wc-field :is(input:not([type="checkbox"]), textarea, select) { width: 100%; box-sizing: border-box; }
+.wc-admin .wc-substitution-dialog .wc-sub-ratio-row { display: flex; align-items: flex-end; gap: 10px; }
+.wc-admin .wc-substitution-dialog .wc-sub-ratio-row .wc-field { flex: 0 0 120px; }
+.wc-admin .wc-substitution-dialog .wc-sub-ratio-sep { padding-bottom: 8px; font-size: 1.2rem; }

@@ -33,6 +33,23 @@ const FLAME_LEVELS = ['mild', 'medium', 'hot', 'extra_hot'];
 // Name hints only: a guide for new moderators, never a rule. The server does not validate heat.
 const HEAT_NAME = /chil(?:i|li|e)|siling|cayenne|jalape|habanero|serrano|sriracha|hot sauce|pepper flake|red pepper|gochujang|sambal|tabasco|harissa/i;
 const looksSpicy = (ingredient) => HEAT_NAME.test(ingredient?.name || '');
+// Why a level can't be built, in words a moderator can act on. Item reasons follow an ingredient name.
+const ITEM_REASON = {
+  to_taste_not_quantified: 'is “to taste”, so there is no amount to scale. Untick it.',
+  unsupported_quantity: 'has no usable amount. Give it an amount, save, then generate again.',
+  quantity_below_precision: 'has an amount too small to scale.',
+  quantity_overflow: 'has an amount too large to scale.',
+};
+const LEVEL_REASON = {
+  unsupported_baseline: 'The saved ingredients can’t be used for suggestions.',
+  unsupported_base_servings: 'Servings must be a whole number from 1 to 100.',
+  unsupported_cooking_profile: 'The saved cooking profile can’t be used for suggestions.',
+  timer_only_profile: 'This recipe has step timers but no spice level.',
+  unprofiled_anchor_required: 'Choose and save the recipe’s baseline spice level first.',
+  default_none: 'The baseline is “None”. Choose a real level.',
+  ingredient_unavailable: 'An ingredient is archived or missing. Replace it in the ingredient list and save.',
+  invalid_complete_list: 'The resulting ingredient list is not valid.',
+};
 const spiceLabel = (level) => !level ? 'Not set' : level === 'extra_hot' ? 'Extreme' : `${level[0].toUpperCase()}${level.slice(1)}`;
 
 function previewAmount(row) {
@@ -171,7 +188,7 @@ export function SpicePreview({
   };
   const saveHeatSelections = async () => {
     if (blocked || !heatSelectionsChanged || !state.recipeId
-      || metadataFlight.current || flight.current || privateFlight.current) return;
+      || metadataFlight.current || flight.current || privateFlight.current) return false;
     const token = {};
     metadataFlight.current = token;
     setHeatSaving(true);
@@ -185,18 +202,32 @@ export function SpicePreview({
       }));
       if (alive.current && metadataFlight.current === token && context.current === contextOwner) {
         await onHeatUsagesSaved?.(recipe);
+        return true;
       }
+      return false;
     } catch (error) {
       if (alive.current && metadataFlight.current === token) {
         setHeatSaveError(error?.message || 'Heat selections were not saved. Reload the recipe and try again.');
         if (error?.isUnauthorized || error?.isForbidden) onAuthorityLost?.();
       }
+      return false;
     } finally {
       if (metadataFlight.current === token) {
         metadataFlight.current = null;
         if (alive.current) setHeatSaving(false);
       }
     }
+  };
+  // One button for the whole of step 3: keep the heat choices, then start the preview.
+  const canContinue = !blocked && !stale && heatRowsMatch && current.marks.length > 0
+    && targets.length > 0 && FLAME_LEVELS.includes(base) && !privateBusy && !heatSaving;
+  const continueToPreview = async () => {
+    if (!canContinue) return;
+    if (heatSelectionsChanged) {
+      if (await saveHeatSelections()) onReviewSuggestions();
+      return;
+    }
+    await request();
   };
   const reownPreview = () => {
     const owner = identity.current;
@@ -328,6 +359,51 @@ export function SpicePreview({
       await afterPublication?.(result.recipe);
     });
   };
+  // One-click path: save the private draft, approve it and publish it in sequence, keeping the draft
+  // after whichever stage fails so the moderator can retry or continue by hand.
+  const canPublishAll = !operationBlocked && Boolean(payload) && !draftStale && !ui.conflict
+    && !ui.reconcile && !formDirty && draft?.status !== 'published' && visible?.phase !== 'loading'
+    && (Boolean(draft) || visible?.phase === 'ready');
+  const needsRemovalConfirm = Boolean(draft?.alternatives?.some((entry) => entry.spiceLevel === 'none'));
+  const needsBaselineConfirm = state.saved?.cooking?.defaultSpiceLevel == null;
+  const canConfirmAll = canPublishAll && Boolean(ui.confirmAllReviewed)
+    && (!needsRemovalConfirm || ui.confirmRemovals) && (!needsBaselineConfirm || ui.confirmBaseline);
+  const toggleConfirmAll = (open) => {
+    if (privateFlight.current || context.current !== contextOwner) return;
+    patchPrivate({ confirmAll: open, confirmAllReviewed: false, confirmRemovals: false, confirmBaseline: false });
+  };
+  const publishAll = () => {
+    if (!canConfirmAll) return;
+    return privateAction('publishing', async () => {
+      const keep = (value) => { if (alive.current) patchPrivate({ draft: value, phase: 'publishing' }); };
+      let current_ = draft;
+      if (!saved) {
+        const editing = draft && draft.status !== 'published' ? draft : null;
+        current_ = await saveRecipeSpiceDraft(state.recipeId, editing?.id, {
+          ...payload, ...(editing ? { expectedVersion: editing.version } : {}),
+        });
+        keep(current_);
+      }
+      if (current_.status === 'needs_review') {
+        current_ = await approveRecipeSpiceDraft(state.recipeId, current_.id, {
+          expectedVersion: current_.version, reviewDigest: current_.reviewDigest,
+          reviewedLevels: current_.alternatives.map((entry) => entry.spiceLevel), acknowledgeWarnings: true,
+          ...(ui.confirmRemovals ? { confirmRemovals: true } : {}),
+          ...(ui.confirmBaseline ? { confirmBaseline: true } : {}),
+        });
+        keep(current_);
+      }
+      return publishRecipeSpiceDraft(state.recipeId, current_.id, {
+        expectedVersion: current_.version, reviewDigest: current_.reviewDigest, confirmPublication: true,
+      });
+    }, async (result) => {
+      patchPrivate({
+        draft: result.spiceDraft, reconcile: false, confirmPublication: false,
+        confirmAll: false, confirmAllReviewed: false,
+      });
+      await afterPublication?.(result.recipe);
+    });
+  };
   const reviewChange = (update) => {
     if (operationBlocked || context.current !== contextOwner || identity.current !== renderIdentity) return;
     reownPreview();
@@ -335,6 +411,12 @@ export function SpicePreview({
   };
   const loadDrafts = () => privateAction('loading',
     () => listRecipeSpiceDrafts(state.recipeId), (list) => patchPrivate({ list }));
+  const setMark = (index, checked) => updateSelection((previous) => ({
+    ...previous,
+    marks: checked
+      ? [...previous.marks.filter((value) => value !== index), index].sort((a, b) => a - b)
+      : previous.marks.filter((value) => value !== index),
+  }));
   const renderHeatUsageControl = (row, index) => {
     if (!spiceOn) return null;
     const ingredientId = row.ingredient?.id || '';
@@ -354,12 +436,7 @@ export function SpicePreview({
         aria-label={'Adjust with Spice Level — ' + (row.ingredient?.name || 'usage ' + (index + 1)) + ', usage ' + (index + 1)}
         disabled={Boolean(blocked || privateBusy || !state.recipeId || !heatRowsMatch)}
         checked={checked}
-        onChange={(event) => updateSelection((previous) => ({
-          ...previous,
-          marks: event.target.checked
-            ? [...previous.marks.filter((value) => value !== index), index].sort((a, b) => a - b)
-            : previous.marks.filter((value) => value !== index),
-        }))} />
+        onChange={(event) => setMark(index, event.target.checked)} />
       <span><Flame size={13} aria-hidden="true" /> Spicier or milder with this ingredient</span>
       {looksSpicy(row.ingredient) && <small className="wc-heat-tag">Usually adds heat</small>}
       {checked && !persisted && <small>Unsaved</small>}
@@ -395,162 +472,7 @@ export function SpicePreview({
       stepTimers: state.form?.cooking?.stepTimers || [],
     });
   };
-  // Where the moderator is in the four-part flow, from what is saved, so the strip never lies.
-  const progressSteps = ['Baseline', 'Hot ingredients', 'Check amounts', 'Publish'];
-  const draftStatus = ui.draft?.status;
-  const progressIndex = !baselineSaved ? 0
-    : (savedMarks.length === 0 || heatSelectionsChanged) ? 1
-      : draftStatus === 'published' ? 4
-        : draftStatus === 'approved' ? 3 : 2;
-  const setup = <section className={'wc-spice-preview wc-spice-setup' + (spiceOn ? '' : ' is-empty')}
-    aria-labelledby="wc-spice-setup-title">
-    <div className="wc-spice-setup-header">
-      <div>
-        <span className="wc-spice-eyebrow">Spice levels · optional</span>
-        <h3 id="wc-spice-setup-title">Does this recipe have different spice levels?</h3>
-      </div>
-      {spiceOn && <span className="wc-spice-selection-count" role="status">
-        {heatRowsMatch ? current.marks.length : 0} selected
-      </span>}
-    </div>
-    <p className="wc-spice-explainer">
-      Cooks can choose how spicy the dish is. You tell us which ingredients add heat, we suggest amounts for the other
-      levels, and you check them before anything goes live.
-      <small> Example: a Medium recipe uses 2 chilies, so Mild might use 1 and Hot might use 4. Only the ingredients you tick change.</small>
-    </p>
-    {spiceOn && <ol className="wc-spice-progress" aria-label="Spice level progress">
-      {progressSteps.map((name, index) => <li key={name}
-        className={index < progressIndex ? 'is-done' : index === progressIndex ? 'is-current' : ''}
-        aria-current={index === progressIndex ? 'step' : undefined}>
-        <b aria-hidden="true">{index < progressIndex ? '✓' : index + 1}</b> {name}
-      </li>)}
-    </ol>}
-    <div className="wc-spice-choice" role="group" aria-label="Does this recipe have different spice levels?">
-      <button type="button" className="wc-spice-choice-btn" aria-pressed={!spiceOn}
-        disabled={hasSavedSpice || Boolean(busy)} onClick={chooseNoSpice}>No, one heat level</button>
-      <button type="button" className="wc-spice-choice-btn" aria-pressed={spiceOn}
-        disabled={Boolean(busy)} onClick={() => setSpiceAnswer('yes')}>Yes, mild to extreme</button>
-    </div>
-    {hasSavedSpice && <p className="wc-author-hint">This recipe already has spice versions, so this stays on.</p>}
-    {!spiceOn && <p className="wc-spice-intro">Choose No if the dish has only one heat level. Nothing else is needed.</p>}
-    {spiceOn && <>
-      <div className="wc-spice-step">
-        <h4><b aria-hidden="true">1</b> How spicy is the recipe as written?</h4>
-        <div className="wc-spice-baseline" role="group" aria-label="Recipe baseline spice level">
-          {FLAME_LEVELS.map((level) => <button key={level} type="button" className="wc-spice-level-btn"
-            aria-pressed={baseFormValue === level} disabled={Boolean(busy || baselineLocked)}
-            onClick={() => pickBaseline(level)}>{spiceLabel(level)}</button>)}
-        </div>
-        {state.saved?.cooking?.defaultSpiceLevel === 'none'
-          && <p className="wc-author-hint">This recipe is saved with no spice level (legacy). Choose its real level.</p>}
-        {lockedReason && <p className="wc-author-hint">{lockedReason}</p>}
-        {!baseFormValue && !lockedReason && <p className="wc-author-hint">Pick the heat of the recipe exactly as you wrote it.</p>}
-        {unsavedBaseline && !lockedReason && <div className="wc-spice-save-baseline" role="status">
-          <p>{spiceLabel(formBaseline)} is chosen but not saved yet. Save it to unlock the next steps.</p>
-          {onSaveRecipe && <button type="button" className="wc-btn-secondary" disabled={Boolean(busy)}
-            onClick={onSaveRecipe}>Save baseline</button>}
-        </div>}
-        {!unsavedBaseline && baselineSaved && <p className="wc-spice-done">✓ Saved: {spiceLabel(savedBaseline)}</p>}
-      </div>
-      <div className="wc-spice-step">
-        <h4><b aria-hidden="true">2</b> Tick the ingredients that get hotter or milder</h4>
-        <p className="wc-spice-intro">Find the ingredients that add heat, such as chilies, chili flakes or hot sauce. In the ingredient list below, switch on “Spicier or milder with this ingredient” for each one. Leave everything else off.</p>
-        {!state.recipeId && <p className="wc-spice-inline-status">
-          Save the recipe first so each selection belongs to a saved ingredient.
-        </p>}
-        {unsavedBaseline && state.recipeId && <p className="wc-spice-inline-status" role="status">
-          These tick boxes unlock once the baseline in step 1 is saved.
-        </p>}
-        {current.marks.length === 0 && state.recipeId && !unsavedBaseline && <p className="wc-spice-empty-message">
-          None ticked yet. Tick at least one ingredient to continue.
-        </p>}
-        {suggested.length > 0 && !blocked && <button type="button" className="wc-btn-secondary wc-spice-suggest"
-          disabled={Boolean(privateBusy)}
-          onClick={() => updateSelection((previous) => ({
-            ...previous, marks: [...new Set([...previous.marks, ...suggested])].sort((x, y) => x - y),
-          }))}>Tick {suggested.length === 1 ? 'the ingredient' : suggested.length + ' ingredients'} that usually add heat</button>}
-      </div>
-      <div className="wc-spice-step">
-        <h4><b aria-hidden="true">3</b> Generate suggestions</h4>
-        <p className="wc-spice-intro">We suggest amounts for the other levels from the ingredients you ticked. You check every amount on the next screen, and nothing goes live until you publish.</p>
-        {unsavedBaseline && <p className="wc-spice-inline-status" role="status">Save the baseline in step 1 first.</p>}
-        {heatSelectionsChanged && <div className="wc-heat-save">
-          <p role="status">Your heat choices are not saved yet.</p>
-          <button type="button" className="wc-btn-secondary"
-            disabled={Boolean(blocked || privateBusy || heatSaving || !heatRowsMatch)}
-            onClick={saveHeatSelections}>{heatSaving ? 'Saving…' : 'Save heat selections'}</button>
-        </div>}
-        {targets.length === 0 && FLAME_LEVELS.includes(base) && <p className="wc-author-hint">
-          Every other level is already set by you, so there is nothing to generate. Those levels won’t change.
-        </p>}
-        {blocked && !unsavedBaseline && <p className="wc-spice-inline-status" role="status">{blocked}</p>}
-        {stale && <p className="wc-spice-inline-status is-error" role="alert">
-          The saved recipe changed. Reload it before generating suggestions.
-        </p>}
-        {!heatRowsMatch && <p className="wc-spice-inline-status is-warning" role="status">
-          Ingredient rows changed. Save the recipe, then select the current uses again.
-        </p>}
-        {heatSaveError && <p role="alert" className="wc-author-field-error">{heatSaveError}</p>}
-        <button type="button" className="wc-btn-primary wc-spice-generate"
-          disabled={!canPreview || privateBusy}
-          onClick={onReviewSuggestions}>Generate Spice Suggestions</button>
-        <p className="wc-author-hint">Next you review the suggested amounts, save privately, approve, then confirm publication.</p>
-      </div>
-    </>}
-  </section>;
   const candidateRows = (candidate) => spicePreviewDisplayRows(state.saved, candidate);
-  const candidateCard = (candidate) => {
-    const rows = candidate.status === 'unsupported' ? [] : candidateRows(candidate);
-    const changed = rows.filter((row) => row.kind !== 'unchanged');
-    const unchanged = rows.filter((row) => row.kind === 'unchanged');
-    const status = {
-      suggested: 'Suggested — review before saving',
-      requires_moderator_review: 'Needs quantity review',
-      unsupported: 'Unavailable for automatic suggestions',
-      already_authored: 'Already set by you — won’t change',
-    }[candidate.status] || 'Needs review';
-    return <article className="wc-spice-level-card" key={candidate.spiceLevel}>
-      <header>
-        <h4>{spiceLabel(candidate.spiceLevel)}</h4>
-        <span className="wc-spice-row-status">{status}</span>
-      </header>
-      {candidate.reason && <p role="status">{candidate.reason.replaceAll('_', ' ')}</p>}
-      {candidate.warnings?.map((warning, index) => <p className="wc-spice-row-warning" key={index}>{warning}</p>)}
-      {changed.map((row) => {
-        const values = visible?.adjustments?.[candidate.spiceLevel] || {};
-        const entered = Object.hasOwn(values, row.usageIndex);
-        const value = values[row.usageIndex];
-        const invalid = entered && parseIngredientQuantity(value) === null;
-        return <div className="wc-spice-proposal-row" key={row.usageIndex}>
-          <strong>{row.name} <small>Use {row.usageIndex + 1}</small></strong>
-          <div className="wc-spice-amounts">
-            <span>Base: {row.original ? previewAmount(row.original) : 'Already set by you'}</span>
-            <span>Suggested: {row.kind === 'removed' ? 'Removed' : previewAmount(row.proposed)}</span>
-          </div>
-          {row.adjustable && <label className="wc-spice-quantity-control">Reviewed quantity
-            <input type="text" inputMode="decimal"
-              aria-label={'Temporary ' + spiceLabel(candidate.spiceLevel) + ' quantity for usage ' + (row.usageIndex + 1)}
-              disabled={Boolean(blocked || privateBusy)} aria-invalid={invalid}
-              value={entered ? value : String(row.proposed.quantity)}
-              onChange={(event) => adjust(candidate.spiceLevel, row.usageIndex, event.target.value)} />
-            <small>{row.proposed.unit}</small>
-          </label>}
-          {entered && <p className="wc-spice-moderator-entry">
-            Moderator-entered, unsaved: {value || '(empty)'} {row.proposed?.unit}
-          </p>}
-          {invalid && <p role="alert">Enter a quantity greater than zero before saving.</p>}
-          {row.warnings.map((warning, index) => <p className="wc-spice-row-warning" key={index}>{warning}</p>)}
-          {row.reason && <p className="wc-spice-row-warning">{row.reason.replaceAll('_', ' ')}</p>}
-        </div>;
-      })}
-      {unchanged.length > 0 && <details className="wc-spice-unchanged">
-        <summary>{unchanged.length} unchanged ingredients</summary>
-        <ul>{unchanged.map((row) => <li key={row.usageIndex}>
-          {row.name}: {previewAmount(row.original)}
-        </li>)}</ul>
-      </details>}
-    </article>;
-  };
   const previewCandidates = visible?.phase === 'ready' ? visible.result.candidates : [];
   const draftHistory = <details className="wc-private-draft-history">
     <summary>Open a saved Spice Draft</summary>
@@ -564,55 +486,241 @@ export function SpicePreview({
           () => getRecipeSpiceDraft(state.recipeId, entry.id), restore)}>Open saved draft</button>
     </div>)}
   </details>;
-  const review = <div className="wc-spice-review-layout">
-    <section className="wc-spice-preview wc-spice-level-review" aria-labelledby="wc-spice-review-title">
-      <span className="wc-spice-eyebrow">Spice Level Review</span>
-      <h3 id="wc-spice-review-title">Review suggested quantities</h3>
-      <p>The saved {spiceLabel(base)} recipe is the baseline. Only marked ingredient uses change.</p>
-      <div className="wc-spice-level-overview" aria-label="Spice levels">
-        {FLAME_LEVELS.map((level) => {
-          const candidate = previewCandidates.find((entry) => entry.spiceLevel === level);
-          const label = level === base ? 'Saved recipe' : authoredLevels.has(level)
-            ? 'Already set by you — won’t change' : candidate
-              ? candidate.status === 'unsupported' ? 'Unavailable — see reason below' : 'Suggested — needs review'
-              : 'Awaiting suggestions';
-          return <div key={level}><strong>{spiceLabel(level)}</strong><span>{label}</span></div>;
-        })}
+  // The amounts table: one row per ingredient that changes, one column per level.
+  const matrixRows = (() => {
+    const byUsage = new Map();
+    for (const candidate of previewCandidates) {
+      if (candidate.status === 'unsupported') continue;
+      for (const row of candidateRows(candidate)) {
+        if (row.kind !== 'unchanged' && !byUsage.has(row.usageIndex)) {
+          byUsage.set(row.usageIndex, { usageIndex: row.usageIndex, name: row.name, original: row.original });
+        }
+      }
+    }
+    return [...byUsage.values()].sort((a, b) => a.usageIndex - b.usageIndex);
+  })();
+  const renderCell = (level, row) => {
+    if (level === base) return <span className="wc-spice-cell-base">{row.original ? previewAmount(row.original) : '—'}</span>;
+    if (authoredLevels.has(level)) return <span className="wc-spice-cell-note">Set by you</span>;
+    const candidate = previewCandidates.find((entry) => entry.spiceLevel === level);
+    if (!candidate) return <span className="wc-spice-cell-note">—</span>;
+    if (candidate.status === 'unsupported') return <span className="wc-spice-cell-note">Unavailable</span>;
+    const cell = candidateRows(candidate).find((entry) => entry.usageIndex === row.usageIndex);
+    if (!cell || cell.kind === 'unchanged') return <span>{previewAmount(row.original)}</span>;
+    if (cell.kind === 'removed') return <span className="wc-spice-cell-note">Removed</span>;
+    if (!cell.adjustable) return <span>{previewAmount(cell.proposed)}</span>;
+    const values = visible?.adjustments?.[level] || {};
+    const entered = Object.hasOwn(values, cell.usageIndex);
+    const value = values[cell.usageIndex];
+    const invalid = entered && parseIngredientQuantity(value) === null;
+    return <label className={'wc-spice-cell-input' + (entered ? ' is-edited' : '')}>
+      <input type="text" inputMode="decimal"
+        aria-label={'Temporary ' + spiceLabel(level) + ' quantity for usage ' + (cell.usageIndex + 1)}
+        disabled={Boolean(blocked || privateBusy)} aria-invalid={invalid}
+        value={entered ? value : String(cell.proposed.quantity)}
+        onChange={(event) => adjust(level, cell.usageIndex, event.target.value)} />
+      <small>{cell.proposed.unit}</small>
+    </label>;
+  };
+  const notes = previewCandidates.flatMap((candidate) => {
+    const label = spiceLabel(candidate.spiceLevel);
+    const lines = [];
+    if (candidate.status !== 'unsupported' && candidate.reason) lines.push(candidate.reason.replaceAll('_', ' '));
+    for (const warning of candidate.warnings || []) lines.push(warning);
+    if (candidate.status !== 'unsupported') {
+      for (const row of candidateRows(candidate)) {
+        for (const warning of row.warnings || []) lines.push(row.name + ': ' + warning);
+        if (row.reason) lines.push(row.name + ': ' + row.reason.replaceAll('_', ' '));
+      }
+    }
+    return lines.map((text) => label + ' — ' + text);
+  });
+  const uniqueProblems = [...new Set(previewCandidates.flatMap((candidate) => {
+    if (candidate.status !== 'unsupported') return [];
+    const items = (candidate.changes || []).filter((change) => change.action === 'unsupported').map((change) =>
+      (state.saved?.ingredients?.[change.usageIndex]?.ingredient?.name || 'An ingredient') + ' '
+      + (ITEM_REASON[change.reason] || 'can’t be scaled automatically.'));
+    return items.length ? items : [LEVEL_REASON[candidate.reason] || ('Not available: ' + String(candidate.reason || 'unknown').replaceAll('_', ' ') + '.')];
+  }))];
+  const publishWhy = canPublishAll || (!previewCandidates.length && !draft) ? ''
+    : uniqueProblems.length ? 'Fix the problems under “Amounts for each level” first.'
+      : !payload ? 'An amount you entered isn’t valid. Fix the highlighted amount.'
+        : formDirty ? 'Save or discard Recipe edits before publishing Spice Levels.'
+          : (stale || draftStale) ? 'The saved recipe changed. Generate the suggestions again.'
+            : ui.conflict ? 'This draft changed elsewhere. Open the saved draft again.'
+              : ui.reconcile ? 'Publication needs confirmation from the server. Reopen the draft.'
+                : blocked ? blocked : privateBusy ? 'Working… one moment.' : 'Generate the suggestions first.';
+  const s1Done = baselineSaved && !unsavedBaseline;
+  const s2Done = savedMarks.length > 0 && !heatSelectionsChanged && heatRowsMatch;
+  const s3Done = previewCandidates.length > 0 || Boolean(draft);
+  const s4Done = draft?.status === 'published';
+  const stepNo = !s1Done ? 1 : !s2Done ? 2 : !s3Done ? 3 : !s4Done ? 4 : 5;
+  const stepClass = (n) => 'wc-spice-step' + (stepNo === n ? ' is-current' : stepNo < n ? ' is-locked' : ' is-done');
+  const badge = (n, done) => <b aria-hidden="true">{done ? '✓' : n}</b>;
+  const card = <section className={'wc-spice-card' + (spiceOn ? '' : ' is-off')} aria-labelledby="wc-spice-setup-title">
+    <header className="wc-spice-card-head">
+      <div>
+        <span className="wc-spice-eyebrow">Spice levels · optional</span>
+        <h3 id="wc-spice-setup-title">Does this recipe have different spice levels?</h3>
       </div>
-      {blocked && <p className="wc-spice-inline-status" role="status">{blocked}</p>}
-      {stale && <p role="alert">The saved recipe changed. Reload it before reviewing suggestions.</p>}
-      {visible?.phase === 'loading' && <p role="status">Generating suggestions for the other Spice Levels…</p>}
-      {visible?.phase === 'error' && !stale && <div role="alert">
-        <p>{visible.error?.isUnauthorized ? 'Your session expired. Sign in again to preview.'
-          : visible.error?.isForbidden ? 'Recipe-authoring access is unavailable.'
-            : 'Suggestions are unavailable. Check your connection and retry.'}</p>
-        <button type="button" className="wc-btn-secondary" disabled={!canPreview} onClick={request}>Retry suggestions</button>
-      </div>}
-      {!visible && !blocked && !stale && <div>
-        <p>Use Generate Spice Suggestions on Ingredients to start a new review.</p>
-        <button type="button" className="wc-btn-primary" disabled={!canPreview}
-          onClick={request}>Generate Spice Suggestions</button>
-      </div>}
-      {previewCandidates.length > 0 && <div className="wc-spice-level-cards" aria-live="polite">
-        {previewCandidates.map(candidateCard)}
-        {!payload && <p role="alert">
-          One or more levels cannot be saved as a reviewed draft. Read each level's reason and resolve it before generating again.
+      <div className="wc-spice-choice" role="group" aria-label="Does this recipe have different spice levels?">
+        <button type="button" className="wc-spice-choice-btn" aria-pressed={!spiceOn}
+          disabled={hasSavedSpice || Boolean(busy)} onClick={chooseNoSpice}>No, one heat level</button>
+        <button type="button" className="wc-spice-choice-btn" aria-pressed={spiceOn}
+          disabled={Boolean(busy)} onClick={() => setSpiceAnswer('yes')}>Yes, mild to extreme</button>
+      </div>
+    </header>
+    <p className="wc-spice-explainer">
+      Cooks can choose how spicy the dish is. You tell us which ingredients add heat, we suggest amounts for the other
+      levels, and you check them before anything goes live.
+      <small> Example: a Medium recipe uses 2 chilies, so Mild might use 1 and Hot might use 4. Only the ingredients you tick change.</small>
+    </p>
+    {hasSavedSpice && <p className="wc-author-hint">This recipe already has spice versions, so this stays on.</p>}
+    {spiceOn && <div className="wc-spice-steps">
+      <section className={stepClass(1)} aria-current={stepNo === 1 ? 'step' : undefined}>
+        <h4>{badge(1, s1Done)} How spicy is the recipe as written?</h4>
+        <div className="wc-spice-baseline" role="group" aria-label="Recipe baseline spice level">
+          {FLAME_LEVELS.map((level) => <button key={level} type="button" className="wc-spice-level-btn"
+            aria-pressed={baseFormValue === level} disabled={Boolean(busy || baselineLocked)}
+            onClick={() => pickBaseline(level)}>{spiceLabel(level)}</button>)}
+        </div>
+        {state.saved?.cooking?.defaultSpiceLevel === 'none'
+          && <p className="wc-author-hint">This recipe is saved with no spice level (legacy). Choose its real level.</p>}
+        {lockedReason && <p className="wc-author-hint">{lockedReason}</p>}
+        {unsavedBaseline && !lockedReason && <div className="wc-spice-save-baseline" role="status">
+          <p>{spiceLabel(formBaseline)} is chosen but not saved yet. Save it to unlock the next steps.</p>
+          {onSaveRecipe && <button type="button" className="wc-btn-secondary" disabled={Boolean(busy)}
+            onClick={onSaveRecipe}>Save baseline</button>}
+        </div>}
+        {s1Done && <p className="wc-spice-done">✓ Saved: {spiceLabel(savedBaseline)}</p>}
+      </section>
+      <section className={stepClass(2)} aria-current={stepNo === 2 ? 'step' : undefined}>
+        <h4>{badge(2, s2Done)} Which ingredients add the heat?</h4>
+        <p className="wc-spice-intro">Tick chilies, chili flakes, hot sauce and the like. Leave everything else unticked.</p>
+        {!state.recipeId && <p className="wc-spice-inline-status">Save the recipe first so each selection belongs to a saved ingredient.</p>}
+        {unsavedBaseline && state.recipeId && <p className="wc-spice-inline-status" role="status">
+          These tick boxes unlock once the baseline above is saved.
         </p>}
-        <button type="button" className="wc-btn-secondary" disabled={privateBusy} onClick={discard}>Discard suggestions</button>
-      </div>}
-    </section>
-    <section className="wc-spice-proposal-column" aria-label="Private spice review">
-      <h3>Save and publish Spice Levels</h3>
-      <p>Recipe edits use Save Recipe. Suggestions stay private until you approve and explicitly publish them.</p>
-      <ol className="wc-spice-progress" aria-label="What happens next">
-        {['Save privately', 'Check each level', 'Publish'].map((name, index) => {
-          const at = !draft ? 0 : draft.status === 'published' ? 3 : draft.status === 'approved' ? 2 : 1;
-          return <li key={name} className={index < at ? 'is-done' : index === at ? 'is-current' : ''}
-            aria-current={index === at ? 'step' : undefined}>
-            <b aria-hidden="true">{index < at ? '✓' : index + 1}</b> {name}
-          </li>;
-        })}
-      </ol>
+        {blocked && !unsavedBaseline && state.recipeId && <div className="wc-spice-save-baseline" role="status">
+          <p>Ingredients can’t be ticked yet. {blocked}</p>
+          {formDirty && onSaveRecipe && <button type="button" className="wc-btn-secondary" disabled={Boolean(busy)}
+            onClick={onSaveRecipe}>Save recipe changes</button>}
+        </div>}
+        {!blocked && privateBusy && <p className="wc-spice-inline-status" role="status">Working… ingredients unlock in a moment.</p>}
+        <ul className="wc-spice-checklist">{formRows.map((row, index) => {
+          const ingredientId = row.ingredient?.id || '';
+          if (!/^[a-f\d]{24}$/i.test(ingredientId)) return null;
+          const name = row.ingredient?.name || 'Ingredient ' + (index + 1);
+          const checked = heatRowsMatch && current.marks.includes(index);
+          const noAmount = row.unit === TO_TASTE_UNIT;
+          return <li key={index}><label className={checked ? 'is-checked' : ''}>
+            <input type="checkbox" aria-label={'Adjust with Spice Level — ' + name + ', usage ' + (index + 1)}
+              disabled={Boolean(blocked || privateBusy || !state.recipeId || !heatRowsMatch || (noAmount && !checked))}
+              checked={checked}
+              onChange={(event) => setMark(index, event.target.checked)} />
+            <Flame size={13} aria-hidden="true" />
+            <span>{name}{noAmount ? <small className="wc-heat-tag">“To taste” has no amount to scale</small>
+              : looksSpicy(row.ingredient) && <small className="wc-heat-tag">Usually adds heat</small>}</span>
+          </label></li>;
+        })}</ul>
+        {suggested.length > 0 && !blocked && <button type="button" className="wc-btn-secondary wc-spice-suggest"
+          disabled={Boolean(privateBusy)}
+          onClick={() => updateSelection((previous) => ({
+            ...previous, marks: [...new Set([...previous.marks, ...suggested])].sort((x, y) => x - y),
+          }))}>Tick {suggested.length === 1 ? 'the ingredient' : suggested.length + ' ingredients'} that usually add heat</button>}
+        {!heatRowsMatch && !blocked && <p className="wc-spice-inline-status is-warning" role="status">
+          Ingredient rows changed. Save the recipe, then select the current uses again.
+        </p>}
+        {heatSaveError && <p role="alert" className="wc-author-field-error">{heatSaveError}</p>}
+        {targets.length === 0 && FLAME_LEVELS.includes(base) && <p className="wc-author-hint">
+          Every other level is already set by you, so there is nothing to generate. Those levels won’t change.
+        </p>}
+        <div className="wc-spice-actions">
+          <button type="button" className="wc-btn-primary wc-spice-generate" disabled={!canContinue}
+            onClick={continueToPreview}>{heatSaving ? 'Saving…' : 'Generate Spice Suggestions'}</button>
+          <span className="wc-author-hint">{current.marks.length === 0 && state.recipeId && !unsavedBaseline
+            ? 'Tick at least one ingredient.' : 'Your ticks are saved for you.'}</span>
+        </div>
+      </section>
+      <section className={stepClass(3)} aria-current={stepNo === 3 ? 'step' : undefined}>
+        <h4>{badge(3, s3Done)} Amounts for each level</h4>
+        {blocked && !unsavedBaseline && <p className="wc-spice-inline-status" role="status">{blocked}</p>}
+        {stale && <p className="wc-spice-inline-status is-error" role="alert">
+          The saved recipe changed. Reload it before generating suggestions.
+        </p>}
+        {visible?.phase === 'loading' && <p role="status">Generating suggestions for the other Spice Levels…</p>}
+        {visible?.phase === 'error' && !stale && <div role="alert">
+          <p>{visible.error?.isUnauthorized ? 'Your session expired. Sign in again to preview.'
+            : visible.error?.isForbidden ? 'Recipe-authoring access is unavailable.'
+              : 'Suggestions are unavailable. Check your connection and retry.'}</p>
+          <button type="button" className="wc-btn-secondary" disabled={!canPreview} onClick={request}>Retry suggestions</button>
+        </div>}
+        {previewCandidates.length === 0 && !visible && <p className="wc-spice-intro">
+          After you choose the heat ingredients, the suggested amounts for every level appear here. You can change any amount.
+        </p>}
+        {previewCandidates.length > 0 && <>
+          {uniqueProblems.length > 0 && <div className="wc-spice-problem" role="alert">
+            <strong>These spice levels can’t be built yet</strong>
+            <ul>{uniqueProblems.map((text) => <li key={text}>{text}</li>)}</ul>
+            <p>Fix this, then press Generate Spice Suggestions again.</p>
+          </div>}
+          {matrixRows.length > 0 && <div className="wc-spice-table-wrap" aria-live="polite">
+            <table className="wc-spice-table">
+              <thead><tr><th scope="col">Ingredient</th>{FLAME_LEVELS.map((level) =>
+                <th scope="col" key={level} className={level === base ? 'is-base' : ''}>
+                  {spiceLabel(level)}{level === base && <small>as written</small>}
+                </th>)}</tr></thead>
+              <tbody>{matrixRows.map((row) => <tr key={row.usageIndex}>
+                <th scope="row">{row.name}<small>Use {row.usageIndex + 1}</small></th>
+                {FLAME_LEVELS.map((level) => <td key={level} className={level === base ? 'is-base' : ''}>{renderCell(level, row)}</td>)}
+              </tr>)}</tbody>
+            </table>
+          </div>}
+          {notes.length > 0 && <ul className="wc-spice-notes" aria-label="Things to check">
+            {notes.map((text, index) => <li key={index}>{text}</li>)}
+          </ul>}
+          {previewCandidates.map((candidate) => Object.entries(visible?.adjustments?.[candidate.spiceLevel] || {})
+            .filter(([, value]) => parseIngredientQuantity(value) === null).map(([usage]) =>
+              <p role="alert" className="wc-author-field-error" key={candidate.spiceLevel + usage}>
+                Enter a quantity greater than zero for {spiceLabel(candidate.spiceLevel)} (use {Number(usage) + 1}) before saving.
+              </p>))}
+          {!payload && !uniqueProblems.length && <p role="alert">
+            One or more levels cannot be saved as a reviewed draft. Read each level's note and resolve it before generating again.
+          </p>}
+          <button type="button" className="wc-btn-secondary" disabled={privateBusy} onClick={discard}>Discard suggestions</button>
+        </>}
+      </section>
+      <section className={stepClass(4)} aria-current={stepNo === 4 ? 'step' : undefined} aria-label="Private spice review">
+        <h4>{badge(4, s4Done)} Publish</h4>
+        <p className="wc-spice-intro">{stepNo < 4 && !draft ? 'Available once the amounts are ready. Cooks see nothing until you confirm.' : 'Cooks see nothing until you confirm.'}</p>
+        {draft?.status === 'published' && <p role="status">Spice changes published</p>}
+        {(stepNo >= 4 || draft) && draft?.status !== 'published' && !ui.confirmAll && <button type="button" className="wc-btn-primary"
+          disabled={!canPublishAll} onClick={() => toggleConfirmAll(true)}>Review &amp; publish spice levels</button>}
+        {(stepNo >= 4 || draft) && draft?.status !== 'published' && !ui.confirmAll && publishWhy && <p className="wc-spice-inline-status is-warning" role="status">{publishWhy}</p>}
+        {ui.confirmAll && draft?.status !== 'published' && <div className="wc-spice-stage" role="group"
+          aria-label="Confirm spice level publication">
+          <strong>Before cooks can see these levels</strong>
+          <ul>{(draft?.alternatives?.map((entry) => entry.spiceLevel)
+            ?? previewCandidates.filter((entry) => entry.status !== 'unsupported').map((entry) => entry.spiceLevel))
+            .map((level) => <li key={level}>{spiceLabel(level)}</li>)}</ul>
+          <label><input type="checkbox" checked={Boolean(ui.confirmAllReviewed)} disabled={operationBlocked}
+            onChange={(event) => patchPrivate({ confirmAllReviewed: event.target.checked })} />
+            {' '}I checked every level and its warnings, and I want cooks to see them.</label>
+          {needsRemovalConfirm && <label><input type="checkbox" checked={Boolean(ui.confirmRemovals)}
+            onChange={(event) => patchPrivate({ confirmRemovals: event.target.checked })} />
+            {' '}I confirm the impact of removing marked heat ingredients.</label>}
+          {needsBaselineConfirm && <label><input type="checkbox" checked={Boolean(ui.confirmBaseline)}
+            onChange={(event) => patchPrivate({ confirmBaseline: event.target.checked })} />
+            {' '}I confirm this recipe&rsquo;s baseline Spice Level.</label>}
+          <div className="wc-spice-actions">
+            <button type="button" className="wc-btn-secondary" disabled={privateBusy}
+              onClick={() => toggleConfirmAll(false)}>Cancel</button>
+            <button type="button" className="wc-btn-primary" disabled={!canConfirmAll}
+              onClick={publishAll}>{ui.phase === 'publishing' ? 'Publishing…' : 'Publish spice levels'}</button>
+          </div>
+        </div>}
+      <details className="wc-spice-manual">
+      <summary>Step by step instead</summary>
       <p className="wc-spice-explainer"><small>
         Saving keeps your amounts private. Checking confirms you read every level and its warnings. Only Publish makes the levels visible to cooks.
       </small></p>
@@ -683,14 +791,15 @@ export function SpicePreview({
           <button type="button" className="wc-btn-primary" disabled={!canPublish}
             onClick={publishDraft}>Publish Spice Changes</button>
         </div>}
-        {draftStale && <p role="alert">
-          Reload the recipe and generate a new proposal. This saved private draft is unchanged.
-        </p>}
-        {ui.conflict && <p role="alert">This draft changed elsewhere. Open the saved draft again.</p>}
-        {ui.reconcile && <p role="alert">
-          Publication needs confirmation from the server. Reopen the draft or retry the same confirmed publication.
-        </p>}
       </>}
+      </details>
+      {draft && draftStale && <p role="alert">
+        Reload the recipe and generate a new proposal. This saved private draft is unchanged.
+      </p>}
+      {draft && ui.conflict && <p role="alert">This draft changed elsewhere. Open the saved draft again.</p>}
+      {draft && ui.reconcile && <p role="alert">
+        Publication needs confirmation from the server. Reopen the draft or retry the same confirmed publication.
+      </p>}
       {draftHistory}
       {draft && draft.status !== 'published' && <button type="button" className="wc-btn-secondary"
         disabled={operationBlocked || ui.reconcile} onClick={() => {
@@ -700,13 +809,14 @@ export function SpicePreview({
         }}>Start a new proposal</button>}
       {privateBusy && <p role="status">Spice draft operation pending…</p>}
       {ui.error && <p role="alert">{ui.error} Your current suggestions and adjustments are retained.</p>}
-    </section>
-  </div>;
+      </section>
+    </div>}
+  </section>;
   const showReview = view === 'review' && (current.marks.length > 0 || Boolean(ui.draft) || Boolean(visible));
   return <div className={'wc-author-spice-layout ' + (view === 'review' ? 'is-review' : 'is-ingredients')
     + (view === 'ingredients' && !spiceOn ? ' is-empty' : '')}>
     {view === 'ingredients' && ingredientSlot}
-    {view === 'ingredients' ? setup : showReview ? review : null}
+    {(view === 'ingredients' || showReview) && card}
     {view === 'review' && !showReview && <div className="wc-spice-draft-access">{draftHistory}</div>}
     {view === 'review' && children}
   </div>;
@@ -832,7 +942,7 @@ setSelected(event.target.value);
     })}    <button type="button" className="wc-btn-secondary" disabled={busy} onClick={() => setTimers([...cooking.stepTimers, blankStepTimer(cooking.defaultSpiceLevel)])}>Add timer preset</button>  </fieldset>;
 }function metadataSuggestionKey(item) {  return `${item.source}:${item.field}:${item.value}`;
 }export function MetadataSuggestionRow({ item, form, busy, accepted, onAccept }) {  const state = metadataSuggestionState(form, item, accepted);
-  const stateLabel = {    accepted: 'Accepted in current form',    'already-selected': 'Already selected',    'existing-preserved': 'Existing category preserved',  }[state];
+  const stateLabel = {    accepted: 'Accepted in current form',    'already-selected': 'Already selected',    'existing-preserved': `Existing ${item.field === 'region' ? 'region' : 'category'} preserved`,  }[state];
   return <li>    <p>
 <strong>Source:</strong> {item.source} {item.sourceValue}
 </p>    <p>
@@ -895,7 +1005,12 @@ setSelected(event.target.value);
  {preview.nutritionSuggestion.nutrition.carbohydrateGrams} g carbohydrate;
  {preview.nutritionSuggestion.nutrition.fatGrams} g fat;
  {preview.nutritionSuggestion.nutrition.sugarGrams} g sugar;
- {preview.nutritionSuggestion.nutrition.fiberGrams} g fiber.</p>        {acceptedNutrition          ? <p role="status">Accepted in current form. Save the Details step to persist it.</p>          : <button type="button" className="wc-btn-secondary" disabled={busy} onClick={handleNutritionAcceptance}>Accept nutrition suggestion</button>}      </section>}      {unsupportedMetadata.length > 0 && <>
+ {preview.nutritionSuggestion.nutrition.fiberGrams} g fiber.</p>        {acceptedNutrition          ? <p role="status">Accepted in current form. Save the Details step to persist it.</p>          : <button type="button" className="wc-btn-secondary" disabled={busy} onClick={handleNutritionAcceptance}>Accept nutrition suggestion</button>}      </section>}      {preview.substitutionHints?.length > 0 && <>
+<strong>Substitution hints (not imported)</strong>
+<p>Substitutions are catalog records. Add these in the Substitutions tab once the ingredients exist.</p>
+<ul>{preview.substitutionHints.map((hint, index) => <li key={`${index}-${hint}`}>{hint}</li>)}
+</ul>
+</>}      {unsupportedMetadata.length > 0 && <>
 <strong>Unsupported or ambiguous metadata</strong>
 <ul>{unsupportedMetadata.map((item, index) => <li key={`${item.source}-${index}`}>        <p>
 <strong>Source:</strong> {item.source} {item.sourceValue}
@@ -1001,6 +1116,20 @@ function ChoiceChips({ label, field, options, value, onChange, error, disabled, 
   </fieldset>;
 }
 
+// A long, optional list reads better as one dropdown than as a wall of chips.
+function ChoiceSelect({ label, field, options, value, onChange, error, disabled, placeholder }) {
+  return <fieldset className="wc-choice wc-choice-select" aria-invalid={Boolean(error)} tabIndex={error ? -1 : undefined}
+    aria-describedby={error ? fieldErrorId(field) : undefined}>
+    <legend>{label} <span className="wc-optional">(optional)</span></legend>
+    <select aria-label={label} value={value || ''} disabled={disabled} aria-invalid={Boolean(error)}
+      onChange={(event) => onChange(event.target.value)}>
+      <option value="">{placeholder}</option>
+      {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>
+    <FieldError field={field} message={error} />
+  </fieldset>;
+}
+
 function AdvancedSection({ title, status, open, children }) {
   return <details className="wc-adv" open={open || undefined}>
     <summary><span>{title}</span><em>{status}</em><ChevronDown size={16} aria-hidden="true" /></summary>
@@ -1031,7 +1160,7 @@ export default function RecipeAuthoringSteps({ authoring, canUploadRecipeImage, 
       onAcknowledgeDuplicateReview={(value) =>
         dispatch({ type: 'ACKNOWLEDGE_DUPLICATE_REVIEW', value })} />
   </SpicePreview>;
-if (currentStep === 'basics') return <div className="wc-author-fields">    {!state.recipeId && <RecipeIntake form={form} change={change} busy={busy} dispatch={dispatch} />}    <label>Title <span aria-hidden="true">*</span>
+if (currentStep === 'basics') return <div className="wc-author-fields">    {!state.recipeId && <RecipeIntake form={form} change={change} busy={busy} dispatch={dispatch} />}    <label><span>Title <span aria-hidden="true">*</span></span>
 <input autoFocus value={form.title} {...fieldErrorProps(fieldErrors, 'title')} onChange={(e) => change('title', e.target.value)} />
 </label>
 <FieldError field="title" message={fieldErrors.title} />    <label>Description<textarea rows="5" value={form.description} maxLength={MAX_DESCRIPTION_LENGTH} {...fieldErrorProps(fieldErrors, 'description')} onChange={(e) => change('description', e.target.value)} />
@@ -1058,6 +1187,8 @@ if (currentStep === 'basics') return <div className="wc-author-fields">    {!sta
       afterPublication={authoring.acceptSpicePublication}
       onHeatUsagesSaved={authoring.acceptSpiceAutomation}
       change={change} formDirty={authoring.dirty}
+      generateRequested={state.spiceGenerateRequested}
+      onGenerationStarted={() => dispatch({ type: 'SPICE_GENERATION_STARTED' })}
       onSaveRecipe={() => authoring.saveCurrent()}
       onReviewSuggestions={() => dispatch({ type: 'REQUEST_SPICE_GENERATION' })}>
       {({ renderHeatUsageControl, selectedHeatUsageCount }) => <section
@@ -1065,10 +1196,7 @@ if (currentStep === 'basics') return <div className="wc-author-fields">    {!sta
         aria-invalid={Boolean(fieldErrors.ingredients)}
         aria-describedby={fieldErrors.ingredients ? fieldErrorId('ingredients') : undefined}>
         <header className="wc-author-ingredient-heading">
-          <div>
-            <h2>Recipe ingredients</h2>
-            <p>Add each catalog ingredient with its quantity and unit. Mark only the uses that change with Spice Level.</p>
-          </div>
+          <span className="wc-author-ingredient-count">{form.ingredients.length} {form.ingredients.length === 1 ? 'ingredient' : 'ingredients'}</span>
           <button type="button" className="wc-btn-secondary"
             disabled={form.ingredients.length >= MAX_INGREDIENTS || busy}
             onClick={() => change('ingredients', [...form.ingredients, blankIngredient()])}>
@@ -1129,7 +1257,6 @@ if (currentStep === 'basics') return <div className="wc-author-fields">    {!sta
                 <FieldError field={'ingredients.' + index + '.unit'}
                   message={fieldErrors['ingredients.' + index + '.unit']} />
               </label>
-              {renderHeatUsageControl(row, index)}
               <button type="button" className="wc-icon-btn danger"
                 aria-label={'Remove ingredient ' + (index + 1)} disabled={busy}
                 onClick={() => change('ingredients', form.ingredients.length === 1
@@ -1179,9 +1306,7 @@ if (currentStep === 'instructions') {    const move = (from, to) => { const rows
  };
     return <div>
 <div className="wc-author-section-intro">
-<p>Write one step in each box. Blank boxes are ignored and steps are renumbered for you. Tip: press Ctrl+Enter to add the next step.</p>
-<button type="button" className="wc-btn-secondary" disabled={form.instructions.length >= MAX_INSTRUCTIONS || busy} onClick={() => change('instructions', [...form.instructions, ''])}>
-<Plus size={15} /> Add instruction</button>
+<p>Tip: press Ctrl+Enter inside a step to add the next one. Blank steps are ignored and the rest are renumbered for you.</p>
 </div>
 <FieldError field="instructions" message={fieldErrors.instructions} />      {form.instructions.map((text, index) => <div className="wc-author-instruction" key={index}>
 <span>{index + 1}
@@ -1212,6 +1337,7 @@ if (currentStep === 'instructions') {    const move = (from, to) => { const rows
   const advancedHasError = Object.keys(fieldErrors).some((key) => /^(servingTimePolicy|cooking|nutrition)/.test(key));
   return <div className="wc-author-fields wc-author-details wc-details-v2">
     <section className="wc-quick" aria-label="Essentials">
+      <h3 className="wc-author-group">The basics</h3>
       <ChoiceChips label="Difficulty" field="difficulty" options={RECIPE_DIFFICULTIES} value={form.difficulty}
         error={fieldErrors.difficulty} disabled={busy} onChange={(value) => change('difficulty', value)} />
 
@@ -1243,18 +1369,27 @@ if (currentStep === 'instructions') {    const move = (from, to) => { const rows
 
         <fieldset className="wc-choice" aria-invalid={Boolean(fieldErrors.servings)} tabIndex={fieldErrors.servings ? -1 : undefined}>
           <legend>Servings</legend>
-          <div className="wc-stepper-input">
-            <button type="button" aria-label="Fewer servings" disabled={busy || (Number.parseInt(form.servings, 10) || 0) <= 1} onClick={() => bumpServings(-1)}><Minus size={15} /></button>
+          <div className="wc-servings">
+            <div className="wc-stepper-input">
+              <button type="button" aria-label="Fewer servings" disabled={busy || (Number.parseInt(form.servings, 10) || 0) <= 1} onClick={() => bumpServings(-1)}><Minus size={16} /></button>
             <label className="wc-servings-field"><span className="wc-visually-hidden">Servings</span><input type="number" inputMode="numeric" min="1" max={MAX_SERVINGS} step="1" value={form.servings} {...fieldErrorProps(fieldErrors, 'servings')} onChange={(e) => change('servings', e.target.value)} /></label>
-            <button type="button" aria-label="More servings" disabled={busy || (Number.parseInt(form.servings, 10) || 0) >= MAX_SERVINGS} onClick={() => bumpServings(1)}><Plus size={15} /></button>
+              <button type="button" aria-label="More servings" disabled={busy || (Number.parseInt(form.servings, 10) || 0) >= MAX_SERVINGS} onClick={() => bumpServings(1)}><Plus size={16} /></button>
+              <span className="wc-servings-unit">servings</span>
+            </div>
+            <div className="wc-choice-row" role="group" aria-label="Servings presets">
+              {[2, 4, 6, 8, 12].map((count) => <button key={count} type="button" className="wc-chip" disabled={busy}
+                aria-pressed={Number.parseInt(form.servings, 10) === count} onClick={() => change('servings', String(count))}>{count}</button>)}
+            </div>
           </div>
+          <p className="wc-author-hint">How many people this recipe feeds.</p>
           <FieldError field="servings" message={fieldErrors.servings} />
         </fieldset>
       </div>
 
+      <h3 className="wc-author-group">Where it fits</h3>
       <ChoiceChips label="Category" field="category" options={RECIPE_CATEGORIES} value={form.category}
         error={fieldErrors.category} disabled={busy} onChange={(value) => change('category', value)} />
-      <ChoiceChips label="Region" field="region" options={RECIPE_REGIONS} value={form.region}
+      <ChoiceSelect label="Region" field="region" options={RECIPE_REGIONS} value={form.region} placeholder="Not specified"
         error={fieldErrors.region} disabled={busy} onChange={(value) => change('region', value)} />
 
       <fieldset className="wc-choice" aria-invalid={Boolean(fieldErrors.dietaryTags)} aria-describedby={fieldErrors.dietaryTags ? fieldErrorId('dietaryTags') : undefined}>

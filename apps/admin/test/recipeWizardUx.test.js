@@ -43,7 +43,7 @@ test('essentials come first and show the saved choices as selected chips', () =>
   });
   assert.deepEqual(pressed(markup, 'Difficulty'), ['Medium']);
   assert.deepEqual(pressed(markup, 'Category'), ['Dinner']);
-  assert.deepEqual(pressed(markup, 'Region'), ['CALABARZON']);
+  assert.match(markup, /<option value="calabarzon" selected="">CALABARZON<\/option>/);
   assert.deepEqual(pressed(markup, 'Prep time presets'), ['15 min']);
   assert.deepEqual(pressed(markup, 'Cooking time presets'), ['1.5 hr']);
   assert.match(markup, /<input type="checkbox" checked=""[^>]*\/><span>Vegan<\/span>/);
@@ -74,7 +74,7 @@ test('a field error on a chip group marks the group invalid and shows the messag
 
 test('every approved option is offered and nothing is selected for an empty recipe', () => {
   const markup = detailsMarkup();
-  assert.equal(pressed(markup, 'Region').length, 0);
+  assert.match(markup, /<option value="" selected="">Not specified<\/option>/);
   assert.equal(pressed(markup, 'Category').length, 0);
   assert.equal(pressed(markup, 'Difficulty').length, 0);
 });

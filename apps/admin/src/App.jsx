@@ -22,6 +22,7 @@ import SubstitutionsTab from './SubstitutionsTab.jsx';
 import SubstitutionGaps from './SubstitutionGaps.jsx';
 import CatalogHealth from './CatalogHealth.jsx';
 import CatalogActivityChart from './CatalogActivityChart.jsx';
+import { ModeratorKpis, RecipePipelineChart, CatalogCoverageChart, RecentAdditionsChart, SubstitutionGapChart, OwnWorkload } from './ModeratorOverview.jsx';
 import { loadSubstitutionGaps, loadCatalogOverview, loadCatalogActivity } from './catalogInsightsApi.js';
 import RecipesTab from './RecipesTab.jsx';
 const UsersTab = lazy(() => import('./UsersTab.jsx'));
@@ -1494,12 +1495,12 @@ export function ModeratorWorkspace({
           />
         )}
         {tab === 'moderator-home' && (
-          <div className="wc-dashboard wc-moderator-dashboard">
+          <div className="wc-dashboard wc-moderator-dashboard wc-mod-overview">
             <header className="wc-dashboard-header">
               <div>
                 <div className="wc-dashboard-eyebrow"><ShieldCheck size={15} /> Catalog operations</div>
                 <h1>Moderator Overview</h1>
-                <p>Manage the recipe, ingredient, and substitution records that power the shared catalog.</p>
+                <p>The state of the shared catalog at a glance.{catalog.status === 'ready' ? ` ${catalog.total} recipes in the catalog.` : ''}</p>
               </div>
             </header>
             {describeProbation(probation) && (
@@ -1508,56 +1509,30 @@ export function ModeratorWorkspace({
                 New recipes are submitted for an admin to review before they are published. Ingredients and substitutions are read-only for now, and you can only change your own drafts.
               </div>
             )}
-            <Card className="wc-moderator-summary">
-              <ChefHat size={18} aria-hidden="true" /><span>Recipes in catalog</span>
-              <strong>{catalog.status === 'ready' ? catalog.total : '—'}</strong>
-              <small>{catalog.status === 'error' ? 'Catalog total unavailable' : catalog.status === 'ready' ? 'Current server total' : 'Loading catalog…'}</small>
-            </Card>
-            {ownDrafts.status === 'ready' && ownDrafts.summary && (ownDrafts.summary.drafts + ownDrafts.summary.pending + ownDrafts.summary.changesRequested > 0) && (
-              <section className="wc-dashboard-section wc-own-recipes" aria-labelledby="own-recipes-heading">
-                <div className="wc-dashboard-section-heading"><h2 id="own-recipes-heading">Your recipes</h2>
-                  <button className="wc-dashboard-text-action" onClick={() => setTab('recipes')}>Open recipes <ArrowRight size={15} /></button>
-                </div>
-                <p>
-                  {ownDrafts.summary.changesRequested} need changes · {ownDrafts.summary.pending} waiting for review · {ownDrafts.summary.drafts} in progress
-                </p>
-                {ownDrafts.summary.attention.length > 0 && (
-                  <ul className="wc-dashboard-recipe-list">{ownDrafts.summary.attention.map((item) => <li key={item.id}><strong>{item.title}</strong><small>{item.detail}</small></li>)}</ul>
-                )}
-              </section>
+            <ModeratorKpis health={health} activity={catalogActivity} onNavigate={setTab} />
+            <div className="wc-mod-grid wc-mod-grid-main">
+              <CatalogActivityChart state={catalogActivity} />
+              <RecipePipelineChart health={health} />
+            </div>
+            <div className="wc-mod-grid wc-mod-grid-trio">
+              <CatalogCoverageChart health={health} />
+              <RecentAdditionsChart health={health} />
+              <SubstitutionGapChart state={gaps} onOpenSubstitutions={() => setTab('substitutions')} />
+            </div>
+            {ownDrafts.status === 'ready' && ownDrafts.summary && (
+              <OwnWorkload summary={ownDrafts.summary} onOpenRecipes={() => setTab('recipes')} />
             )}
-            <section className="wc-dashboard-section" aria-labelledby="moderator-work-areas">
-              <div className="wc-dashboard-section-heading">
-                <div>
-                  <p className="wc-dashboard-section-label">Work areas</p>
-                  <h2 id="moderator-work-areas">Catalog management</h2>
-                </div>
-                <p>Choose an area to continue.</p>
-              </div>
-              <div className="wc-moderator-areas">
-                {areas.map(({ id, label, description, icon: Icon }) => (
-                  <button
-                    type="button"
-                    className="wc-moderator-area"
-                    key={id}
-                    onClick={() => setTab(id)}
-                  >
-                    <span className="wc-moderator-area-icon"><Icon size={20} /></span>
-                    <span className="wc-moderator-area-copy"><strong>{label}</strong><span>{description}</span></span>
-                    <ArrowRight size={18} aria-hidden="true" />
-                  </button>
-                ))}
-              </div>
-            </section>
-            <CatalogHealth state={health} />
-            <CatalogActivityChart state={catalogActivity} />
-            <SubstitutionGaps state={gaps} onOpenSubstitutions={() => setTab('substitutions')} />
-            <section className="wc-dashboard-section wc-moderator-latest" aria-labelledby="moderator-latest-heading">
-              <div className="wc-dashboard-section-heading"><h2 id="moderator-latest-heading">Latest recipes</h2>
-                <button className="wc-dashboard-text-action" onClick={() => setTab('recipes')}>Open recipes <ArrowRight size={15} /></button>
-              </div>
-              {catalog.status !== 'ready' ? <div className="wc-dashboard-state" role="status">{catalog.status === 'error' ? 'Recipe data is unavailable.' : 'Loading recipe data…'}</div>
-                : catalog.latest.length === 0 ? <div className="wc-dashboard-state">No recipes are currently in the catalog.</div>
+            <details className="wc-mod-text">
+              <summary>View the same numbers as text</summary>
+              <CatalogHealth state={health} />
+              <SubstitutionGaps state={gaps} onOpenSubstitutions={() => setTab('substitutions')} />
+            </details>
+            <section className="wc-ov-card wc-mod-card wc-moderator-latest" aria-labelledby="moderator-latest-heading">
+              <header className="wc-ov-card-head"><div><h2 id="moderator-latest-heading">Latest recipes</h2></div>
+                <button className="wc-ov-link" onClick={() => setTab('recipes')}>Open recipes <ArrowRight size={14} /></button>
+              </header>
+              {catalog.status !== 'ready' ? <p className="wc-ov-empty" role="status">{catalog.status === 'error' ? 'Recipe data is unavailable.' : 'Loading recipe data…'}</p>
+                : catalog.latest.length === 0 ? <p className="wc-ov-empty">No recipes are currently in the catalog.</p>
                   : <ul className="wc-dashboard-recipe-list">{catalog.latest.map((recipe) => <li key={recipe.id}><strong>{recipe.title}</strong><small>{categoryLabel(recipe.category) || regionLabel(recipe.region) || 'Recipe'}</small></li>)}</ul>}
             </section>
           </div>

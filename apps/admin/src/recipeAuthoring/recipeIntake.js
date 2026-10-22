@@ -1,5 +1,5 @@
 import {
-  categoryLabel, DIETARY_TAG_LABELS,
+  categoryLabel, DIETARY_TAG_LABELS, regionLabel, RECIPE_REGIONS,
   MAX_COOK_TIME_MINUTES, MAX_DESCRIPTION_LENGTH, MAX_INSTRUCTION_LENGTH,
   MAX_INSTRUCTIONS, MAX_PREP_TIME_MINUTES, MAX_SERVINGS, MAX_TITLE_LENGTH,
 } from '../recipeOptions.js';
@@ -12,12 +12,35 @@ const supportedProperties = new Set([
   'recipeYield', 'recipeInstructions', 'recipeIngredient', 'nutrition',
 ]);
 const structuralWrapperProperties = new Set(['@context', '@graph']);
-const metadataProperties = new Set(['recipeCategory', 'suitableForDiet', 'recipeCuisine']);
+const substitutionProperties = ['substitutions', 'substitution', 'ingredientSubstitutions', 'recipeSubstitutions'];
+const metadataProperties = new Set(['recipeCategory', 'suitableForDiet', 'recipeCuisine', ...substitutionProperties]);
 const categorySuggestions = new Map([
   ['breakfast', 'breakfast'], ['lunch', 'lunch'], ['dinner', 'dinner'], ['snack', 'snack'],
 ]);
 const dietarySuggestions = new Map([
-  ['VegetarianDiet', 'vegetarian'], ['VeganDiet', 'vegan'], ['GlutenFreeDiet', 'glutenFree'],
+  ['vegetariandiet', 'vegetarian'], ['vegandiet', 'vegan'], ['glutenfreediet', 'glutenFree'],
+  ['vegetarian', 'vegetarian'], ['vegan', 'vegan'], ['pescatarian', 'pescatarian'],
+  ['gluten-free', 'glutenFree'], ['gluten free', 'glutenFree'], ['glutenfree', 'glutenFree'],
+  ['dairy-free', 'dairyFree'], ['dairy free', 'dairyFree'], ['dairyfree', 'dairyFree'],
+  ['nut-free', 'nutFree'], ['nut free', 'nutFree'], ['nutfree', 'nutFree'],
+]);
+// Philippine region aliases (lowercase). Slugs and canonical labels are matched separately.
+const regionAliases = new Map([
+  ['ncr', 'national-capital-region'], ['metro manila', 'national-capital-region'], ['manila', 'national-capital-region'],
+  ['car', 'cordillera-administrative-region'], ['cordillera', 'cordillera-administrative-region'],
+  ['ilocos', 'ilocos-region'], ['ilocano', 'ilocos-region'],
+  ['cagayan', 'cagayan-valley'], ['pampanga', 'central-luzon'], ['kapampangan', 'central-luzon'],
+  ['bulacan', 'central-luzon'], ['batangas', 'calabarzon'], ['cavite', 'calabarzon'], ['laguna', 'calabarzon'],
+  ['quezon', 'calabarzon'], ['rizal', 'calabarzon'], ['mimaropa', 'mimaropa-region'], ['palawan', 'mimaropa-region'],
+  ['bicol', 'bicol-region'], ['bicolano', 'bicol-region'], ['bikol', 'bicol-region'],
+  ['iloilo', 'western-visayas'], ['ilonggo', 'western-visayas'], ['bacolod', 'negros-island-region'],
+  ['negros', 'negros-island-region'], ['nir', 'negros-island-region'], ['cebu', 'central-visayas'],
+  ['cebuano', 'central-visayas'], ['bohol', 'central-visayas'], ['leyte', 'eastern-visayas'],
+  ['samar', 'eastern-visayas'], ['waray', 'eastern-visayas'], ['zamboanga', 'zamboanga-peninsula'],
+  ['chavacano', 'zamboanga-peninsula'], ['cagayan de oro', 'northern-mindanao'], ['davao', 'davao-region'],
+  ['general santos', 'soccsksargen'], ['cotabato', 'soccsksargen'], ['butuan', 'caraga'],
+  ['barmm', 'bangsamoro-autonomous-region-in-muslim-mindanao'], ['bangsamoro', 'bangsamoro-autonomous-region-in-muslim-mindanao'],
+  ['maranao', 'bangsamoro-autonomous-region-in-muslim-mindanao'], ['tausug', 'bangsamoro-autonomous-region-in-muslim-mindanao'],
 ]);
 const MAX_METADATA_SOURCE_DISPLAY = 200;
 const TRUNCATION_MARKER = '… [truncated]';
@@ -25,7 +48,7 @@ const TRUNCATION_MARKER = '… [truncated]';
 function emptyResult(error = null) {
   return {
     ok: !error, error, values: {}, mapped: [], metadata: [], unsupported: [], invalid: [], unresolved: [],
-    nutritionSuggestion: null,
+    nutritionSuggestion: null, substitutionHints: [],
   };
 }
 
@@ -97,11 +120,17 @@ function mapDuration(result, recipe, source, field, minimum, maximum) {
 }
 
 function yieldNumber(value) {
+  if (Array.isArray(value)) {
+    const parsed = [...new Set(value.map(yieldNumber).filter((n) => n != null))];
+    return parsed.length === 1 ? parsed[0] : null;
+  }
+  if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null;
   if (typeof value !== 'string') return null;
   const normalized = value.trim().normalize('NFKC');
-  const match = normalized.match(/^(?:(\d+)\s+(?:servings?|person|people)|serves\s+(\d+)(?:\s+(?:servings?|person|people))?|makes\s+(\d+)\s+servings?)$/iu);
+  const unit = '(?:servings?|serves|portions?|persons?|people|pax)';
+  const match = normalized.match(new RegExp(`^(?:(\\d+)(?:\\s*${unit})?|(?:serves|makes|yields?|serving)\\s*:?\\s*(\\d+)(?:\\s*${unit})?)$`, 'iu'));
   if (!match) return null;
-  const parsed = Number(match[1] ?? match[2] ?? match[3]);
+  const parsed = Number(match[1] ?? match[2]);
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
@@ -141,15 +170,16 @@ function mapIngredients(result, recipe) {
 }
 
 const nutritionMembers = Object.freeze([
-  ['calories', 'caloriesKcal', /^(\d+(?:\.\d+)?|\.\d+)\s*(?:kcal|kilocalories?)$/iu],
-  ['proteinContent', 'proteinGrams', /^(\d+(?:\.\d+)?|\.\d+)\s*(?:g|grams?)$/iu],
-  ['carbohydrateContent', 'carbohydrateGrams', /^(\d+(?:\.\d+)?|\.\d+)\s*(?:g|grams?)$/iu],
-  ['fatContent', 'fatGrams', /^(\d+(?:\.\d+)?|\.\d+)\s*(?:g|grams?)$/iu],
-  ['sugarContent', 'sugarGrams', /^(\d+(?:\.\d+)?|\.\d+)\s*(?:g|grams?)$/iu],
-  ['fiberContent', 'fiberGrams', /^(\d+(?:\.\d+)?|\.\d+)\s*(?:g|grams?)$/iu],
+  ['calories', 'caloriesKcal', /^(\d+(?:\.\d+)?|\.\d+)\s*(?:kcal|kilocalories?|calories?|cal)?$/iu],
+  ['proteinContent', 'proteinGrams', /^(\d+(?:\.\d+)?|\.\d+)\s*(?:g|grams?)?$/iu],
+  ['carbohydrateContent', 'carbohydrateGrams', /^(\d+(?:\.\d+)?|\.\d+)\s*(?:g|grams?)?$/iu],
+  ['fatContent', 'fatGrams', /^(\d+(?:\.\d+)?|\.\d+)\s*(?:g|grams?)?$/iu],
+  ['sugarContent', 'sugarGrams', /^(\d+(?:\.\d+)?|\.\d+)\s*(?:g|grams?)?$/iu],
+  ['fiberContent', 'fiberGrams', /^(\d+(?:\.\d+)?|\.\d+)\s*(?:g|grams?)?$/iu],
 ]);
 
 function parseMeasuredNutrition(value, pattern) {
+  if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? value : null;
   if (typeof value !== 'string') return null;
   const match = value.trim().match(pattern);
   if (!match) return null;
@@ -164,8 +194,10 @@ function mapNutritionSuggestion(result, recipe, sourceUrl) {
     addInvalid(result, 'nutrition', 'Expected one Schema.org NutritionInformation object.');
     return;
   }
-  if (typeof source.servingSize !== 'string' || !/^(?:1\s+serving|per\s+serving)$/iu.test(source.servingSize.trim())) {
-    addInvalid(result, 'nutrition.servingSize', 'Nutrition must explicitly state a per-serving basis.');
+  const hasServingSize = source.servingSize != null && String(source.servingSize).trim() !== '';
+  // Many sites omit servingSize or write "1 serving (250 g)"; Schema.org nutrition is per serving by definition.
+  if (hasServingSize && !/^(?:(?:1|one)\s+)?(?:serving|portion)s?\b|^per\s+(?:serving|portion)\b/iu.test(String(source.servingSize).trim())) {
+    addInvalid(result, 'nutrition.servingSize', 'Nutrition serving size must be one serving or per serving.');
     return;
   }
   const nutrition = { schemaVersion: 1, basis: 'perServing' };
@@ -185,7 +217,9 @@ function mapNutritionSuggestion(result, recipe, sourceUrl) {
       label: 'Schema.org Recipe JSON-LD',
       ...(sourceUrl ? { url: sourceUrl } : {}),
     },
-    reason: 'Complete explicit per-serving nutrition; Moderator acceptance is required.',
+    reason: hasServingSize
+      ? 'Complete explicit per-serving nutrition; Moderator acceptance is required.'
+      : 'Complete nutrition with no serving size stated; Schema.org nutrition is per serving. Moderator acceptance is required.',
   };
 }
 
@@ -238,17 +272,15 @@ function mapCategorySuggestion(result, recipe) {
 }
 
 function dietaryIdentity(value) {
-  if (typeof value === 'string') {
-    const identity = value.trim();
-    if (dietarySuggestions.has(identity)) return identity;
-    const urlMatch = identity.match(/^https:\/\/schema\.org\/(VegetarianDiet|VeganDiet|GlutenFreeDiet)$/u);
-    return urlMatch?.[1] || null;
+  let identity = value;
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const keys = Object.keys(value);
+    if (keys.length !== 1 || keys[0] !== '@id') return null;
+    identity = value['@id'];
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const keys = Object.keys(value);
-  if (keys.length !== 1 || keys[0] !== '@id' || typeof value['@id'] !== 'string') return null;
-  const urlMatch = value['@id'].match(/^https:\/\/schema\.org\/(VegetarianDiet|VeganDiet|GlutenFreeDiet)$/u);
-  return urlMatch?.[1] || null;
+  if (typeof identity !== 'string') return null;
+  const key = identity.trim().replace(/^https?:\/\/schema\.org\//iu, '').toLowerCase();
+  return dietarySuggestions.has(key) ? key : null;
 }
 
 function mapDietarySuggestions(result, recipe) {
@@ -280,14 +312,56 @@ function mapDietarySuggestions(result, recipe) {
   }
 }
 
-function discloseCuisine(result, recipe) {
+function regionFromText(text) {
+  const trimmed = text.trim().toLowerCase();
+  const key = trimmed.replace(/\s+(?:cuisine|region|food|style)$/u, '').trim();
+  if (!key) return null;
+  const slug = key.replace(/\s+/g, '-');
+  const exact = RECIPE_REGIONS.find(({ value, label }) => value === slug || value === `${slug}-region`
+    || label.toLowerCase() === trimmed || label.toLowerCase().replace(/\s*\(.*\)$/u, '') === key);
+  return exact?.value || regionAliases.get(key) || null;
+}
+
+function mapCuisineSuggestion(result, recipe) {
   if (!Object.hasOwn(recipe, 'recipeCuisine')) return;
   const source = recipe.recipeCuisine;
-  addMetadata(result, 'recipeCuisine', source, Array.isArray(source) && source.length > 1 ? 'ambiguous' : 'unsupported', {
-    reason: Array.isArray(source) && source.length > 1
-      ? 'Multiple cuisine values are ambiguous; META2 does not map cuisine to Region.'
-      : 'META2 does not map recipeCuisine to Region.',
+  const items = (Array.isArray(source) ? source : [source]).flatMap((item) => (typeof item === 'string' ? item.split(',') : [item]));
+  const regions = new Set();
+  for (const item of items) {
+    const value = typeof item === 'string' ? regionFromText(item) : null;
+    if (value) regions.add(value);
+  }
+  if (regions.size === 1) {
+    const [value] = regions;
+    addMetadata(result, 'recipeCuisine', source, 'suggested', {
+      field: 'region', value, label: regionLabel(value),
+      reason: 'Matched a supported region; Moderator acceptance is required.',
+    });
+    return;
+  }
+  addMetadata(result, 'recipeCuisine', source, regions.size > 1 ? 'ambiguous' : 'unsupported', {
+    reason: regions.size > 1
+      ? 'Multiple regions matched; no region was suggested.'
+      : 'Cuisine does not match a supported Philippine region (a broad value like "Filipino" is too general); no region was suggested.',
   });
+}
+
+function collectSubstitutions(result, recipe) {
+  const hints = [];
+  for (const property of substitutionProperties) {
+    if (!Object.hasOwn(recipe, property)) continue;
+    const raw = recipe[property];
+    for (const item of Array.isArray(raw) ? raw : [raw]) {
+      if (typeof item === 'string' && item.trim()) hints.push(item.trim());
+      else if (item && typeof item === 'object') {
+        const from = nonblankString(item.ingredient ?? item.original ?? item.from ?? item.source);
+        const to = nonblankString(item.substitute ?? item.replacement ?? item.to);
+        const note = nonblankString(item.text ?? item.note ?? item.ratio);
+        hints.push(from && to ? `${from} → ${to}${note ? ` (${note})` : ''}` : (note || sourceDisplay(item)));
+      }
+    }
+  }
+  result.substitutionHints = [...new Set(hints)];
 }
 
 export function parseRecipeIntake(input, { sourceUrl } = {}) {
@@ -321,7 +395,8 @@ export function parseRecipeIntake(input, { sourceUrl } = {}) {
   mapNutritionSuggestion(result, recipe, sourceUrl);
   mapCategorySuggestion(result, recipe);
   mapDietarySuggestions(result, recipe);
-  discloseCuisine(result, recipe);
+  mapCuisineSuggestion(result, recipe);
+  collectSubstitutions(result, recipe);
   for (const property of Object.keys(recipe)) {
     if (!supportedProperties.has(property) && !metadataProperties.has(property)) {
       result.unsupported.push({ field: property, message: 'Not mapped to the WeCooked Recipe form.' });
@@ -369,8 +444,8 @@ export function applyRecipeIntake(form, result) {
 
 export function metadataSuggestionState(form, suggestion, accepted = false) {
   if (suggestion?.status !== 'suggested') return 'ineligible';
-  if (suggestion.field === 'category') {
-    const current = String(form?.category ?? '').trim();
+  if (suggestion.field === 'category' || suggestion.field === 'region') {
+    const current = String(form?.[suggestion.field] ?? '').trim();
     if (current === suggestion.value) return accepted ? 'accepted' : 'already-selected';
     return current ? 'existing-preserved' : 'eligible';
   }
@@ -385,7 +460,7 @@ export function metadataSuggestionState(form, suggestion, accepted = false) {
 export function acceptMetadataSuggestion({ form, suggestion, change }) {
   const state = metadataSuggestionState(form, suggestion);
   if (state !== 'eligible') return { status: state, changed: false };
-  if (suggestion.field === 'category') change('category', suggestion.value);
+  if (suggestion.field === 'category' || suggestion.field === 'region') change(suggestion.field, suggestion.value);
   else {
     const current = Array.isArray(form?.dietaryTags) ? form.dietaryTags : [];
     change('dietaryTags', [...current, suggestion.value]);

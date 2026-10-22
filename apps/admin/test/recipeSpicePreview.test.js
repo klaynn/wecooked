@@ -88,7 +88,7 @@ test('one staff request generates every unprotected non-base level for a specifi
     targetLevels: ['mild', 'hot', 'extra_hot'],
   }));
   assert.match(text(h.render()), /Mild.*Hot.*Extreme/);
-  assert.match(text(h.render()), /4.5 g/);
+  assert.equal(label(h, 'Temporary Hot quantity for usage 2').props.value, '4.5');
   label(h, 'Temporary Mild quantity for usage 2').props.onChange({ target: { value: '1 1/2' } });
   label(h, 'Temporary Hot quantity for usage 2').props.onChange({ target: { value: '5' } });
   assert.equal(label(h, 'Temporary Mild quantity for usage 2').props.value, '1 1/2');
@@ -130,7 +130,7 @@ test('heat usage selection uses a separate revision-checked save and distinguish
   };
   const h = harness({ state: current, onHeatUsagesSaved: (recipe) => { accepted = recipe; } });
   label(h, heatLabel(1)).props.onChange({ target: { checked: true } });
-  await button(h, 'Save heat selections').props.onClick();
+  await button(h).props.onClick();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].options.method, 'PATCH');
   assert.deepEqual(JSON.parse(calls[0].options.body), {
@@ -141,9 +141,10 @@ test('heat usage selection uses a separate revision-checked save and distinguish
   h.unmount();
 });
 
-test('zero-selection view is compact and generation has an explicit state transition', () => {
-  const current = state(); let navigation = '';
-  const h = harness({ state: current, onReviewSuggestions: () => { navigation = 'review'; } });
+test('zero-selection view is compact and generation has an explicit state transition', async (t) => {
+  const calls = mockBackend(t);
+  const current = state();
+  const h = harness({ state: current });
   assert.match(text(h.render()), /Does this recipe have different spice levels/);
   assert.doesNotMatch(text(h.render()), /Status not refreshed|Select one level|Target spice level/);
   const plainReview = harness({ state: current, view: 'review',
@@ -155,9 +156,10 @@ test('zero-selection view is compact and generation has an explicit state transi
     schemaVersion: 1, heatUsages: [{ usageIndex: 0, ingredientId: HEAT }],
   } };
   assert.equal(button(h).props.disabled, false);
-  button(h).props.onClick(); assert.equal(navigation, 'review');
+  await button(h).props.onClick();
+  assert.equal(calls.length, 1, 'saved ticks go straight to the preview');
   const requested = recipeAuthoringReducer(current, { type: 'REQUEST_SPICE_GENERATION' });
-  assert.equal(requested.currentStep, 'review');
+  assert.equal(requested.currentStep, 'ingredients');
   assert.equal(requested.spiceGenerateRequested, true);
   assert.equal(recipeAuthoringReducer(requested, { type: 'SPICE_GENERATION_STARTED' }).spiceGenerateRequested, false);
   h.unmount();
@@ -187,7 +189,7 @@ test('protected authored levels are shown but excluded from the batch request', 
   const h = harness({ state: state(raw) }); choose(h);
   await button(h).props.onClick();
   assert.deepEqual(JSON.parse(calls[0].options.body).targetLevels, ['mild', 'extra_hot']);
-  assert.match(text(h.render()), /Already set by you — won’t change/);
+  assert.match(text(h.render()), /Set by you/);
   assert.match(text(h.render()), /Mild.*Hot.*Extreme/);
   assert.equal(nodes(h.render()).some((node) => node.props?.['aria-label']
     === 'Temporary Hot quantity for usage 1'), false);
@@ -198,8 +200,10 @@ test('unsupported toTaste and discrete warnings are shown without invented quant
   const raw = rawRecipe(); raw.ingredients[0].unit = 'toTaste'; delete raw.ingredients[0].quantity;
   mockBackend(t, raw);
   const h = harness({ state: state(raw) }); choose(h); await button(h).props.onClick();
-  assert.match(text(h.render()), /Unavailable for automatic suggestions/);
-  assert.match(text(h.render()), /to taste not quantified/);
+  assert.match(text(h.render()), /These spice levels can’t be built yet/);
+  assert.match(text(h.render()), /Chili is “to taste”, so there is no amount to scale/);
+  assert.match(text(h.render()), /Fix the problems under “Amounts for each level” first/);
+  assert.equal(button(h, 'Review & publish spice levels').props.disabled, true);
   assert.equal(button(h, 'Save Private Spice Draft').props.disabled, true);
   assert.equal(nodes(h.render()).some((node) => node.props?.['aria-label']
     === 'Temporary Mild quantity for usage 1'), false);
@@ -208,7 +212,7 @@ test('unsupported toTaste and discrete warnings are shown without invented quant
   mockBackend(t, discrete);
   const d = harness({ state: state(discrete) }); choose(d); await button(d).props.onClick();
   assert.match(text(d.render()), /Fractional discrete-unit suggestion/);
-  assert.match(text(d.render()), /0.5 piece/);
+  assert.equal(label(d, 'Temporary Mild quantity for usage 1').props.value, '0.5');
   d.unmount();
 });
 
@@ -223,7 +227,7 @@ test('relevant unsaved edits and changed row identity block preview without savi
     const h = harness({ state: { ...next, spiceAutomation: {
       schemaVersion: 1, heatUsages: [{ usageIndex: 0, ingredientId: HEAT }],
     } }, view: 'review' });
-    assert.match(text(h.render()), /Save or discard|Ingredient rows changed/);
+    assert.match(text(h.render()), /Save or discard|Ingredient rows changed|not saved yet/);
     assert.equal(nodes(h.render()).some((node) => node.type === 'button'
       && text(node) === 'Generate Spice Suggestions' && !node.props.disabled), false);
     h.unmount();
@@ -356,9 +360,8 @@ test('a baseline that is not saved yet says so, explains each greyed-out control
     cooking: { schemaVersion: 1, defaultSpiceLevel: 'hot', spiceAlternatives: [], stepTimers: [] } } };
   const out = text(h.render());
   assert.match(out, /Hot is chosen but not saved yet/);
-  assert.match(out, /These tick boxes unlock once the baseline in step 1 is saved/);
+  assert.match(out, /These tick boxes unlock once the baseline above is saved/);
   assert.match(out, /Save the baseline first/, 'each disabled tick box says why');
-  assert.match(out, /Save the baseline in step 1 first/);
   assert.doesNotMatch(out, /Save or discard ingredient, serving, instruction and cooking edits/, 'no vague duplicate message');
   assert.equal(label(h, heatLabel(0)).props.disabled, true);
   assert.equal(button(h).props.disabled, true);
@@ -377,22 +380,22 @@ test('the baseline prompt is gone once it is saved, and the screen confirms what
   h.unmount();
 });
 
-test('the progress strip shows plain steps and marks the one you are on from what is saved', () => {
-  const current = (h) => text(nodes(h.render()).find((node) => node.type === 'li' && node.props['aria-current'] === 'step'));
+test('the four numbered sections mark the one you are on from what is saved', () => {
+  const current = (h) => text(nodes(h.render()).find((node) => node.type === 'section' && node.props['aria-current'] === 'step'));
   // No baseline saved yet.
   const raw = rawRecipe(); raw.cooking = null;
   const fresh = harness({ state: state(raw), change: () => {} });
   button(fresh, 'Yes, mild to extreme').props.onClick();
-  assert.match(text(fresh.render()), /Baseline.*Hot ingredients.*Check amounts.*Publish/);
-  assert.match(current(fresh), /Baseline/);
+  assert.match(text(fresh.render()), /How spicy.*Which ingredients.*Amounts for each level.*Publish/);
+  assert.match(current(fresh), /How spicy/);
   fresh.unmount();
   // Baseline saved, nothing ticked.
   const noMarks = harness({ state: state(), change: () => {} });
-  assert.match(current(noMarks), /Hot ingredients/);
+  assert.match(current(noMarks), /Which ingredients/);
   noMarks.unmount();
   // Baseline saved and a heat ingredient saved: next is checking amounts.
   const marked = harness({ state: { ...state(), spiceAutomation: { schemaVersion: 1, heatUsages: [{ usageIndex: 0, ingredientId: HEAT }] } }, change: () => {} });
-  assert.match(current(marked), /Check amounts/);
+  assert.match(current(marked), /Amounts for each level/);
   marked.unmount();
 });
 
@@ -406,13 +409,67 @@ test('the spice section explains the idea in plain words with an example', () =>
   h.unmount();
 });
 
-test('the review screen shows what happens next: save privately, check each level, publish', () => {
+test('the review screen shows the same card: amounts, then publish', () => {
   const h = harness({ state: { ...state(), spiceAutomation: { schemaVersion: 1, heatUsages: [{ usageIndex: 0, ingredientId: HEAT }] } },
     view: 'review', change: () => {}, children: React.createElement('p', null, 'Review the Recipe') });
   const out = text(h.render());
-  assert.match(out, /Save privately.*Check each level.*Publish/);
-  assert.match(out, /Only Publish makes the levels visible to cooks/);
-  const current = nodes(h.render()).find((node) => node.type === 'li' && node.props['aria-current'] === 'step');
-  assert.match(text(current), /Save privately/);
+  assert.match(out, /Amounts for each level.*Publish.*Cooks see nothing until you confirm/);
+  const current = nodes(h.render()).find((node) => node.type === 'section' && node.props['aria-current'] === 'step');
+  assert.match(text(current), /Amounts for each level/);
   h.unmount();
+});
+
+test('hot ingredients are ticked from a checklist inside the spice card', () => {
+  const h = harness({ state: state(), change: () => {} });
+  const checklist = nodes(h.render()).find((node) => node.type === 'ul' && node.props.className === 'wc-spice-checklist');
+  assert.ok(checklist, 'checklist is part of the spice card');
+  assert.match(text(checklist), /Chili/);
+  h.unmount();
+});
+
+test('Generate shows the amounts table inside the same card, with one row per hot ingredient', async (t) => {
+  mockBackend(t);
+  const h = harness({ state: { ...state(), spiceAutomation: { schemaVersion: 1, heatUsages: [{ usageIndex: 0, ingredientId: HEAT }] } },
+    change: () => {} });
+  assert.equal(nodes(h.render()).some((node) => node.type === 'table'), false);
+  await button(h).props.onClick();
+  const out = h.render();
+  const table = nodes(out).find((node) => node.type === 'table');
+  assert.ok(table, 'amounts table appears');
+  assert.equal(nodes(table).filter((node) => node.type === 'tr' && node.props.children).length, 2, 'header row and one ingredient row');
+  assert.match(text(table), /Mild.*Medium.*Hot.*Extreme/);
+  assert.ok(nodes(out).find((node) => node.type === 'ul' && node.props.className === 'wc-spice-checklist'), 'setup stays on the same screen');
+  h.unmount();
+});
+
+test('when ticking is blocked by unsaved edits, the reason and a Save button appear beside the checklist', () => {
+  let saves = 0;
+  const original = state();
+  const edited = recipeAuthoringReducer(original, { type: 'CHANGE', field: 'servings', value: '5' });
+  const h = harness({ state: edited, change: () => {}, onSaveRecipe: () => { saves += 1; } });
+  const out = text(h.render());
+  assert.match(out, /Ingredients can’t be ticked yet\. Save or discard/);
+  assert.equal(label(h, heatLabel(0)).props.disabled, true);
+  button(h, 'Save recipe changes').props.onClick();
+  assert.equal(saves, 1);
+  h.unmount();
+  // A clean recipe shows no such message and the boxes are live.
+  const clean = harness({ state: state(), change: () => {}, onSaveRecipe: () => {} });
+  assert.doesNotMatch(text(clean.render()), /can’t be ticked yet/);
+  assert.equal(label(clean, heatLabel(0)).props.disabled, false);
+  clean.unmount();
+});
+
+test('a to-taste ingredient cannot be newly ticked, but an existing tick can be removed', () => {
+  const checklistBox = (h) => {
+    const list = nodes(h.render()).find((node) => node.type === 'ul' && node.props.className === 'wc-spice-checklist');
+    return nodes(list).find((node) => node.type === 'input' && node.props.type === 'checkbox');
+  };
+  const raw = rawRecipe(); raw.ingredients[0].unit = 'toTaste'; delete raw.ingredients[0].quantity;
+  const h = harness({ state: state(raw), change: () => {} });
+  assert.equal(checklistBox(h).props.disabled, true);
+  assert.match(text(h.render()), /“To taste” has no amount to scale/);
+  const ticked = harness({ state: { ...state(raw), spiceAutomation: { schemaVersion: 1, heatUsages: [{ usageIndex: 0, ingredientId: HEAT }] } }, change: () => {} });
+  assert.equal(checklistBox(ticked).props.disabled, false, 'an existing tick can still be unticked');
+  h.unmount(); ticked.unmount();
 });

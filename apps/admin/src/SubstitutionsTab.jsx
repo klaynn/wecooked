@@ -1215,7 +1215,7 @@ export function SubstitutionModal({
               ariaDescribedBy={`substitution-source-hint substitution-duplicate-guidance${fieldErrors.source ? ' substitution-source-error' : ''}`}
             />
             <div id="substitution-source-hint" className="wc-sub-modal-hint">
-              The ingredient a recipe calls for. Only active ingredients can be used.
+              What the recipe calls for.
             </div>
             <div id="substitution-source-error" className="wc-sub-field-error" role={fieldErrors.source ? 'alert' : undefined}>{fieldErrors.source || ''}</div>
           </div>
@@ -1232,7 +1232,7 @@ export function SubstitutionModal({
               ariaDescribedBy={`substitution-substitute-hint substitution-duplicate-guidance${fieldErrors.substitute ? ' substitution-substitute-error' : ''}`}
             />
             <div id="substitution-substitute-hint" className="wc-sub-modal-hint">
-              What can be used instead. This relationship is one-directional.
+              What can be used instead (one direction only).
             </div>
             <div id="substitution-substitute-error" className="wc-sub-field-error" role={fieldErrors.substitute ? 'alert' : undefined}>{fieldErrors.substitute || ''}</div>
           </div>
@@ -1308,9 +1308,7 @@ export function SubstitutionModal({
               </div>
             </div>
             <div id="substitution-ratio-hint" className="wc-sub-modal-hint">
-              “{form.sourceAmount || '1'} : {form.substituteAmount || '?'}” means use that many parts
-              substitute for every {form.sourceAmount || '1'} part source. Each amount must be a
-              finite number greater than 0. No unit conversion is applied.
+              Use {form.substituteAmount || '?'} of the substitute for every {form.sourceAmount || '1'} of the source.
             </div>
             <div id="substitution-ratio-error" className="wc-sub-field-error" role={fieldErrors.ratio ? 'alert' : undefined}>{fieldErrors.ratio || ''}</div>
           </div>
@@ -1326,8 +1324,8 @@ export function SubstitutionModal({
               aria-describedby="substitution-contexts-hint substitution-contexts-error"
             />
             <div id="substitution-contexts-hint" className="wc-sub-modal-hint">
-              Separate with commas. Optional — when this swap only applies to certain uses.{' '}
-              {contextCount}/{MAX_CONTEXTS} contexts; {MAX_CONTEXT_LENGTH} characters each.
+              Optional. Separate with commas when the swap only fits certain uses.
+              {contextCount >= MAX_CONTEXTS * 0.8 && <> {contextCount}/{MAX_CONTEXTS} contexts; {MAX_CONTEXT_LENGTH} characters each.</>}
             </div>
             <div id="substitution-contexts-error" className="wc-sub-field-error" role={fieldErrors.contexts ? 'alert' : undefined}>{fieldErrors.contexts || ''}</div>
           </div>
@@ -1345,7 +1343,7 @@ export function SubstitutionModal({
               aria-describedby="substitution-notes-hint substitution-notes-error"
             />
             <div id="substitution-notes-hint" className="wc-sub-modal-hint">
-              Optional. {canonicalNotesLength}/{MAX_NOTES_LENGTH} trimmed characters.
+              {canonicalNotesLength >= MAX_NOTES_LENGTH * 0.8 ? <>Optional. {canonicalNotesLength}/{MAX_NOTES_LENGTH} trimmed characters.</> : 'Optional.'}
             </div>
             <div id="substitution-notes-error" className="wc-sub-field-error" role={fieldErrors.notes ? 'alert' : undefined}>{fieldErrors.notes || ''}</div>
           </div>

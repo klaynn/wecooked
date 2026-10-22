@@ -857,7 +857,7 @@ export function IngredientModal({ ingredient, initialValues, sourceContext, elev
               autoFocus
             />
             <div id="ingredient-name-hint" className="wc-ing-modal-hint">
-              {canonicalNameLength}/{INGREDIENT_FORM_LIMITS.name} trimmed characters.
+              {canonicalNameLength >= INGREDIENT_FORM_LIMITS.name * 0.8 && <>{canonicalNameLength}/{INGREDIENT_FORM_LIMITS.name} trimmed characters.</>}
             </div>
             <div id="ingredient-name-error" className="wc-ing-field-error" role="alert">{fieldErrors.name || ''}</div>
           </div>
@@ -876,8 +876,8 @@ export function IngredientModal({ ingredient, initialValues, sourceContext, elev
               aria-describedby="ingredient-aliases-hint ingredient-aliases-error ingredient-alias-collisions"
             />
             <div id="ingredient-aliases-hint" className="wc-ing-modal-hint">
-              Separate with commas. {aliasAnalysis.entries.length}/{INGREDIENT_FORM_LIMITS.aliases}{' '}
-              entries; {INGREDIENT_FORM_LIMITS.alias} characters each. Blank entries are ignored.
+              Optional. Separate with commas.
+              {aliasAnalysis.entries.length >= INGREDIENT_FORM_LIMITS.aliases * 0.8 && <> {aliasAnalysis.entries.length}/{INGREDIENT_FORM_LIMITS.aliases} entries; {INGREDIENT_FORM_LIMITS.alias} characters each.</>}
               {aliasAnalysis.duplicateCount > 0 && (
                 <> {aliasAnalysis.duplicateCount} case-insensitive duplicate{aliasAnalysis.duplicateCount === 1 ? '' : 's'} will be removed, keeping the first spelling.</>
               )}
@@ -936,7 +936,7 @@ export function IngredientModal({ ingredient, initialValues, sourceContext, elev
               ))}
             </div>
             <div id="ingredient-allergens-hint" className="wc-ing-modal-hint">
-              Set explicitly by a Moderator — never inferred automatically.
+              Set by you, never guessed.
             </div>
             <div id="ingredient-allergens-error" className="wc-ing-field-error" role="alert">{fieldErrors.allergenTags || ''}</div>
           </div>

@@ -144,7 +144,7 @@ export function recipeAuthoringReducer(state, action) {
     }
     case 'SET_STEP': return { ...state, currentStep: action.step, manageCooking: action.step === 'ingredients' ? state.manageCooking : false,
       spiceGenerateRequested: false, fieldErrors: {}, formError: '', publishAcknowledged: false, publishAcknowledgementError: '' };
-    case 'REQUEST_SPICE_GENERATION': return { ...state, currentStep: 'review', manageCooking: false,
+    case 'REQUEST_SPICE_GENERATION': return { ...state, currentStep: 'ingredients', manageCooking: false,
       spiceGenerateRequested: true, fieldErrors: {}, formError: '' };
     case 'SPICE_GENERATION_STARTED': return { ...state, spiceGenerateRequested: false };
     case 'OPEN_COOKING_MAINTENANCE': return { ...state, currentStep: 'ingredients', manageCooking: true, fieldErrors: {}, formError: '', publishAcknowledged: false, publishAcknowledgementError: '' };

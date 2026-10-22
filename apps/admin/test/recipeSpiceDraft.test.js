@@ -234,7 +234,7 @@ test('protected authored alternatives are excluded; unsupported quantities block
   const protectedStore = environment(t, raw); const protectedPanel = harness({ state: authorState(raw) });
   await preview(protectedPanel);
   assert.deepEqual(protectedStore.calls[0].body.targetLevels, ['mild', 'extra_hot']);
-  assert.match(text(protectedPanel.render()), /Already set by you — won’t change/);
+  assert.match(text(protectedPanel.render()), /Set by you/);
   assert.equal(protectedPanel.props.state.form.cooking.spiceAlternatives.length, 1);
   protectedPanel.unmount();
   const unsupportedRecipe = rawRecipe(); unsupportedRecipe.ingredients[0].unit = 'toTaste';
@@ -290,4 +290,20 @@ test('private DTO identities and model overrides remain strictly validated', asy
   assert.equal(spiceDraftPayload(record.previewInput, record.preview, { mild: { 0: '0' } }), null);
   assert.equal(spiceDraftPayload(record.previewInput, record.preview, { mild: { 1: '4' } }), null);
   h.unmount();
+});
+
+test('Review & publish saves, approves and publishes in one confirmed action', async (t) => {
+  const store = environment(t); const current = authorState(store.recipe); const published = [];
+  const h = harness({ state: current, afterPublication: (recipe) => published.push(recipe) });
+  await preview(h);
+  assert.equal(button(h, 'Review & publish spice levels').props.disabled, false);
+  button(h, 'Review & publish spice levels').props.onClick();
+  assert.equal(store.writes, 0);
+  assert.equal(button(h, 'Publish spice levels').props.disabled, true, 'needs the review confirmation first');
+  checkText(h, 'I checked every level').props.onChange({ target: { checked: true } });
+  await button(h, 'Publish spice levels').props.onClick();
+  assert.equal(store.draft.status, 'published');
+  assert.equal(store.writes, 1);
+  assert.equal(published.length, 1);
+  assert.equal(toPublicRecipe(store.recipe, { includeCooking: true }).cooking.spiceAlternatives.length, 3);
 });

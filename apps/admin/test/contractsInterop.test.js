@@ -130,7 +130,7 @@ test('Staff development config optimizes and resolves the contracts workspace de
       ['bangsamoro-autonomous-region-in-muslim-mindanao', 'Bangsamoro Autonomous Region in Muslim Mindanao (BARMM)'],
     ]);
     assert.deepEqual(options.RECIPE_CATEGORIES.map(({ value, label }) => [value, label]), [
-      ['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snack', 'Snack'],
+      ['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snack', 'Snack'], ['dessert', 'Dessert'], ['ulam', 'Ulam'], ['soup', 'Soup & Broth'],
     ]);
     assert.deepEqual(options.RECIPE_DIETARY_TAGS.map(({ value }) => value), [
       'vegetarian', 'vegan', 'pescatarian', 'glutenFree', 'dairyFree', 'nutFree',

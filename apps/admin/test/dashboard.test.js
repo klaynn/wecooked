@@ -205,7 +205,11 @@ test('Admin metadata controls render the exact ordered Region/category labels an
     assert.ok(section, group + ' chips');
     return [...section.matchAll(/<button[^>]*aria-pressed="false"[^>]*>([^<]*)<\/button>/g)].map((match) => match[1]);
   };
-  assert.deepEqual(chipLabels('Region'), [
+  // Region is a dropdown whose first choice is the explicit "unset" option.
+  const regionSelect = markup.match(/<select aria-label="Region"[^>]*>([\s\S]*?)<\/select>/)?.[1];
+  assert.ok(regionSelect, 'Region dropdown');
+  assert.deepEqual([...regionSelect.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((match) => match[1]), [
+    'Not specified',
     'National Capital Region (NCR)', 'Cordillera Administrative Region (CAR)',
     'Ilocos Region', 'Cagayan Valley', 'Central Luzon', 'CALABARZON',
     'MIMAROPA Region', 'Bicol Region', 'Western Visayas', 'Negros Island Region (NIR)',
@@ -213,7 +217,7 @@ test('Admin metadata controls render the exact ordered Region/category labels an
     'Davao Region', 'SOCCSKSARGEN', 'Caraga',
     'Bangsamoro Autonomous Region in Muslim Mindanao (BARMM)',
   ]);
-  assert.deepEqual(chipLabels('Category'), ['Breakfast', 'Lunch', 'Dinner', 'Snack']);
+  assert.deepEqual(chipLabels('Category'), ['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Dessert', 'Ulam', 'Soup &amp; Broth']);
   assert.deepEqual(chipLabels('Difficulty'), ['Easy', 'Medium', 'Hard']);
   assert.ok(!markup.includes('aria-pressed="true"'), 'nothing is selected when the recipe has no value');
 });
