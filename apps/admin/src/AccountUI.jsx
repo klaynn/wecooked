@@ -286,7 +286,7 @@ export function SettingsModal({ account, onClose, onUpdateProfile, onChangePassw
 
   return (
     <AccountDialog onClose={onClose} label="Settings and privacy">
-      <ModalFrame title="Settings & privacy" subtitle="Manage your admin profile and password." onClose={onClose}>
+      <ModalFrame title="Settings & privacy" subtitle={mfa ? `Manage your ${roleLabel(account.role).toLowerCase()} profile, password and two-factor sign-in.` : `Manage your ${roleLabel(account.role).toLowerCase()} profile and password.`} onClose={onClose}>
         <div className="wc-acct-tabs" role="tablist" aria-label="Settings sections" onKeyDown={onTabKeyDown}>
           {tabs.map(([id, label]) => <button key={id} type="button" role="tab" id={`settings-tab-${id}`} aria-selected={tab === id}
             aria-controls={`settings-panel-${id}`} tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}>{label}</button>)}

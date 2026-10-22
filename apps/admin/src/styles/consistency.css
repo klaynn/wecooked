@@ -272,3 +272,10 @@
 .wc-admin .wc-hub-full .wc-legacy-cooking-review > :not(summary) { margin: 10px 0 0; }
 .wc-admin .wc-hub-full .wc-author-audit { margin-top: 20px; }
 .wc-admin .wc-hub-full .wc-author-nutrition-review { margin-top: 20px; }
+
+/* ---------- 16. Settings & privacy: the Two-factor tab is a panel, not a section under another form ---------- */
+.wc-admin #settings-panel-security .wc-mfa-settings { margin-top: 0; padding-top: 0; border-top: 0; }
+.wc-admin #settings-panel-security .wc-mfa-settings > h3 { margin-bottom: 8px; font-size: 15px; }
+.wc-admin #settings-panel-security :is(p, li) { color: var(--text-secondary); font-size: 13px; line-height: 1.55; }
+.wc-admin #settings-panel-security .wc-btn-primary, .wc-admin #settings-panel-security .wc-btn-secondary { width: 100%; justify-content: center; margin-top: 12px; }
+@media (max-width: 420px) { .wc-admin .wc-acct-tabs button { font-size: 12.5px; padding-inline: 4px; } }
