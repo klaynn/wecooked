@@ -146,6 +146,7 @@ const envSchema = z
     CLOUDINARY_AVATAR_FOLDER: z.string().trim().max(255).optional().default('wecooked/avatars'),
     OPENAI_API_KEY: z.string().trim().optional().default(''),
     OPENAI_MODEL: z.string().trim().optional().default(''),
+    AI_MONTHLY_CREDITS: z.coerce.number().int().min(1).max(100000000).default(1000),
     EXPO_PUSH_ACCESS_TOKEN: z.string().trim().max(2048).optional().default(''),
     AUDIT_HMAC_KEYS: auditKeyringSchema,
     AUDIT_HMAC_CURRENT_KEY_ID: auditKeyIdSchema,
@@ -290,6 +291,9 @@ function parseEnv(source) {
     openai: {
       apiKey: parsed.OPENAI_API_KEY,
       model: parsed.OPENAI_MODEL,
+    },
+    aiUsage: {
+      monthlyCredits: parsed.AI_MONTHLY_CREDITS,
     },
     expoPushAccessToken: parsed.EXPO_PUSH_ACCESS_TOKEN,
     audit: {

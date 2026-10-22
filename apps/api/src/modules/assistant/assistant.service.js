@@ -16,12 +16,24 @@ function notConfiguredError() {
   });
 }
 
+// The assistant stays free of persistence: whoever wires the API registers a usage
+// listener here (see routes/v1.routes.js) and is told about each billable provider call.
+let usageListener = null;
+function setUsageListener(listener) {
+  usageListener = typeof listener === 'function' ? listener : null;
+}
+
 function createAssistantService({
   getConfig = () => loadEnv().openai,
   requestReply = openAiProvider.requestAssistantReply,
   log = (entry) => console.info(entry),
   now = Date.now,
+  recordUsage = (entry) => usageListener?.(entry),
 } = {}) {
+  // Usage bookkeeping must never break or slow a chat reply.
+  const spend = (feature) => {
+    Promise.resolve().then(() => recordUsage({ feature, credits: 1 })).catch(() => {});
+  };
   return async function chat(messages) {
     const startedAt = now();
     let failureCategory;
@@ -43,6 +55,7 @@ function createAssistantService({
         instructions: SCOPE_CLASSIFIER_INSTRUCTIONS,
         maxOutputTokens: 200,
       });
+      spend('Assistant scope check');
       if (!parseScopeVerdict(verdict)) {
         log({ event: 'assistant.chat', outcome: 'refused', reason: 'classifier', latencyMs: Math.max(0, now() - startedAt) });
         return OFF_TOPIC_REPLY;
@@ -52,6 +65,7 @@ function createAssistantService({
         model: config.model,
         messages,
       });
+      spend('Cooking assistant');
       log({ event: 'assistant.chat', outcome: 'success', latencyMs: Math.max(0, now() - startedAt) });
       return reply;
     } catch (error) {
@@ -80,4 +94,4 @@ function createAssistantService({
 
 const chat = createAssistantService();
 
-module.exports = { createAssistantService, chat };
+module.exports = { createAssistantService, chat, setUsageListener };
