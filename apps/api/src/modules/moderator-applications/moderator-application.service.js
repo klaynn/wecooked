@@ -58,7 +58,7 @@ function requireApplicationDetails({ statement, guidelinesAccepted }) {
   return normalized;
 }
 
-async function apply(userId, { statement, guidelinesAccepted, now = new Date() } = {}) {
+async function apply(userId, { statement, guidelinesAccepted, actorSessionId = null, now = new Date() } = {}) {
   const normalizedStatement = requireApplicationDetails({ statement, guidelinesAccepted });
   const user = await userRepository.findModeratorApplicantById(userId);
   if (!user || user.status !== 'active' || user.role !== 'user') {
@@ -119,6 +119,16 @@ async function apply(userId, { statement, guidelinesAccepted, now = new Date() }
       guidelinesAcceptedAt: now,
       guidelinesVersion: MODERATOR_GUIDELINES_VERSION,
     });
+    // The application is already stored, so a dropped audit write must not fail the
+    // request; insertV2 reports its own drops.
+    if (created?._id && actorSessionId) {
+      await auditService.insertV2({
+        eventType: 'staff.application.submitted', actorKind: 'verified_user',
+        actorUserId: userId, actorRole: user.role, actorSessionId,
+        targetType: 'moderator_application', targetId: created._id,
+        outcome: 'success', reasonCode: null, metadata: {},
+      });
+    }
     staffNotifications.notifyAdmins({
       type: 'applicationSubmitted',
       eventKey: `applicationSubmitted:${created?._id ?? userId}`,

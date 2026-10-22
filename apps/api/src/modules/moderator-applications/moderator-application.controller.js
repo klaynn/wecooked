@@ -12,6 +12,7 @@ const apply = asyncHandler(async (req, res) => {
   const application = await service.apply(req.auth.userId, {
     statement: req.body.statement,
     guidelinesAccepted: req.body.guidelinesAccepted,
+    actorSessionId: req.auth.sessionId,
   });
   sendSuccess(res, { application: toApplication(application) }, 201);
 });

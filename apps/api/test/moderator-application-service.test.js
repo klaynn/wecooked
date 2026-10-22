@@ -673,3 +673,21 @@ test('a failed audit write cannot change the approval refusal, and unrelated err
     { code: 'MODERATOR_APPLICATION_NOT_FOUND' });
   assert.equal(calls, 1);
 });
+
+test('a submitted application is audited as staff.application.submitted for the applicant session', async (t) => {
+  const SESSION_ID = '507f1f77bcf86cd799439205';
+  t.mock.method(userRepository, 'findModeratorApplicantById', async () => eligibleUser());
+  t.mock.method(applicationRepository, 'findPendingByUserId', async () => null);
+  t.mock.method(applicationRepository, 'findLatestByUserId', async () => null);
+  t.mock.method(applicationRepository, 'createPending', async () => application());
+  const rows = [];
+  t.mock.method(auditService, 'insertV2', async (input) => { rows.push(input); return input; });
+  await service.apply(USER_ID, { ...VALID_APPLICATION, actorSessionId: SESSION_ID, now: NOW });
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0], {
+    eventType: 'staff.application.submitted', actorKind: 'verified_user',
+    actorUserId: USER_ID, actorRole: 'user', actorSessionId: SESSION_ID,
+    targetType: 'moderator_application', targetId: APPLICATION_ID,
+    outcome: 'success', reasonCode: null, metadata: {},
+  });
+});
