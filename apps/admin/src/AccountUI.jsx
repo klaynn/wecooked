@@ -5,6 +5,7 @@ import {
 import { containDialogTab } from './dialogFocus.js';
 import { ThemeControl, applyTheme } from './ThemeControl.jsx';
 import { FieldErrors } from './StaffPortalScreens.jsx';
+import { MfaSettingsSection } from './StaffMfaScreens.jsx';
 import {
   hasStaffAuthErrors, passwordRequirementState, STAFF_PASSWORD_UI_MESSAGES, validateCurrentPassword, validateStaffName,
 } from './staffContracts.js';
@@ -204,7 +205,7 @@ function RequirementChips({ state }) {
   </div>;
 }
 
-export function SettingsModal({ account, onClose, onUpdateProfile, onChangePassword }) {
+export function SettingsModal({ account, onClose, onUpdateProfile, onChangePassword, mfa = null, onStartMfa, onConfirmMfa }) {
   const [tab, setTab] = useState('profile');
   const [name, setName] = useState(account.name || '');
   const [profileFieldErrors, setProfileFieldErrors] = useState({});
@@ -224,7 +225,7 @@ export function SettingsModal({ account, onClose, onUpdateProfile, onChangePassw
   const confirmTouched = confirmNewPassword.length > 0;
   const passwordsMatch = newPassword === confirmNewPassword;
   const passwordReady = currentPassword.length > 0 && passwordState.meetsRequirements && passwordsMatch && confirmTouched;
-  const tabs = [['profile', 'Profile'], ['password', 'Password']];
+  const tabs = [['profile', 'Profile'], ['password', 'Password'], ...(mfa ? [['security', 'Two-factor']] : [])];
 
   async function submitProfile(e) {
     e.preventDefault();
@@ -349,6 +350,10 @@ export function SettingsModal({ account, onClose, onUpdateProfile, onChangePassw
             <button type="submit" className="wc-acct-btn primary" disabled={savingPassword || !passwordReady}>{savingPassword ? 'Updating…' : 'Update password'}</button>
           </footer>
         </form>}
+
+        {tab === 'security' && mfa && <div id="settings-panel-security" role="tabpanel" aria-labelledby="settings-tab-security">
+          <MfaSettingsSection mfa={mfa} onStart={onStartMfa} onConfirm={onConfirmMfa} />
+        </div>}
       </ModalFrame>
     </AccountDialog>
   );
