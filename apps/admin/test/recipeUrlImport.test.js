@@ -155,7 +155,7 @@ test('URL and paste candidates produce identical metadata suggestions and disclo
   assert.deepEqual(imported.preview.metadata, pasted.metadata);
   assert.deepEqual(imported.preview.metadata.map(({ status, value }) => [status, value]), [
     ['suggested', 'dinner'], ['suggested', 'vegan'], ['suggested', 'glutenFree'],
-    ['unsupported', undefined], ['unsupported', undefined],
+    ['unsupported', undefined], ['suggested', 'ilocos-region'],
   ]);
   assert.equal(imported.preview.values.category, undefined);
   assert.equal(imported.preview.values.dietaryTags, undefined);

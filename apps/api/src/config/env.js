@@ -146,7 +146,11 @@ const envSchema = z
     CLOUDINARY_AVATAR_FOLDER: z.string().trim().max(255).optional().default('wecooked/avatars'),
     OPENAI_API_KEY: z.string().trim().optional().default(''),
     OPENAI_MODEL: z.string().trim().optional().default(''),
-    AI_MONTHLY_CREDITS: z.coerce.number().int().min(1).max(100000000).default(1000),
+    // Spend shown on the admin AI usage page, in US dollars. Prices are per 1M tokens
+    // and default to gpt-4.1-mini; change them if OPENAI_MODEL changes.
+    OPENAI_MONTHLY_BUDGET_USD: z.coerce.number().min(0.01).max(1000000).default(5),
+    OPENAI_INPUT_USD_PER_MTOK: z.coerce.number().min(0).max(10000).default(0.4),
+    OPENAI_OUTPUT_USD_PER_MTOK: z.coerce.number().min(0).max(10000).default(1.6),
     EXPO_PUSH_ACCESS_TOKEN: z.string().trim().max(2048).optional().default(''),
     AUDIT_HMAC_KEYS: auditKeyringSchema,
     AUDIT_HMAC_CURRENT_KEY_ID: auditKeyIdSchema,
@@ -293,7 +297,9 @@ function parseEnv(source) {
       model: parsed.OPENAI_MODEL,
     },
     aiUsage: {
-      monthlyCredits: parsed.AI_MONTHLY_CREDITS,
+      monthlyBudgetUsd: parsed.OPENAI_MONTHLY_BUDGET_USD,
+      inputUsdPerMTok: parsed.OPENAI_INPUT_USD_PER_MTOK,
+      outputUsdPerMTok: parsed.OPENAI_OUTPUT_USD_PER_MTOK,
     },
     expoPushAccessToken: parsed.EXPO_PUSH_ACCESS_TOKEN,
     audit: {

@@ -3,6 +3,14 @@ const AiUsageEvent = require('./ai-usage-event.model');
 const { assertCurrentAdmin } = require('../analytics/analytics.service');
 
 const RECENT_LIMIT = 20;
+// Cost is stored as whole units of $0.0001 so every figure stays an exact integer.
+const CREDITS_PER_USD = 10000;
+
+function costCredits({ inputTokens, outputTokens }, { inputUsdPerMTok, outputUsdPerMTok }) {
+  const usd = (inputTokens * inputUsdPerMTok + outputTokens * outputUsdPerMTok) / 1e6;
+  const credits = Math.round(usd * CREDITS_PER_USD);
+  return credits === 0 && (inputTokens > 0 || outputTokens > 0) ? 1 : credits;
+}
 
 /** Calendar month in UTC: the allowance resets on the 1st at 00:00:00.000Z. */
 function monthPeriod(now) {
@@ -11,21 +19,24 @@ function monthPeriod(now) {
   return { start, end };
 }
 
-async function recordUsage({ feature, credits = 1 }, { model = AiUsageEvent, now = Date.now } = {}) {
-  await model.create({ feature, credits, createdAt: new Date(now()) });
+async function recordUsage({ feature, inputTokens, outputTokens }, {
+  model = AiUsageEvent, now = Date.now, prices = loadEnv().aiUsage,
+} = {}) {
+  const credits = costCredits({ inputTokens, outputTokens }, prices);
+  await model.create({ feature, credits, inputTokens, outputTokens, createdAt: new Date(now()) });
 }
 
 async function getUsage(auth, {
   model = AiUsageEvent,
   now = () => new Date(),
-  monthlyCredits = loadEnv().aiUsage.monthlyCredits,
+  monthlyBudgetUsd = loadEnv().aiUsage.monthlyBudgetUsd,
   assertAdmin = assertCurrentAdmin,
 } = {}) {
   await assertAdmin(auth);
   const { start, end } = monthPeriod(now());
   const inPeriod = { createdAt: { $gte: start, $lt: end } };
   const [totals, byFeature, daily, recent] = await Promise.all([
-    model.aggregate([{ $match: inPeriod }, { $group: { _id: null, credits: { $sum: '$credits' } } }]),
+    model.aggregate([{ $match: inPeriod }, { $group: { _id: null, credits: { $sum: '$credits' }, inputTokens: { $sum: '$inputTokens' }, outputTokens: { $sum: '$outputTokens' } } }]),
     model.aggregate([
       { $match: inPeriod },
       { $group: { _id: '$feature', credits: { $sum: '$credits' }, requests: { $sum: 1 } } },
@@ -40,7 +51,9 @@ async function getUsage(auth, {
   ]);
   return {
     usage: {
-      creditsTotal: monthlyCredits,
+      creditsTotal: Math.round(monthlyBudgetUsd * CREDITS_PER_USD),
+      creditsPerUsd: CREDITS_PER_USD,
+      tokens: { input: totals[0]?.inputTokens ?? 0, output: totals[0]?.outputTokens ?? 0 },
       creditsUsed: totals[0]?.credits ?? 0,
       periodStart: start.toISOString(),
       periodEnd: end.toISOString(),
@@ -53,4 +66,4 @@ async function getUsage(auth, {
   };
 }
 
-module.exports = { RECENT_LIMIT, monthPeriod, recordUsage, getUsage };
+module.exports = { RECENT_LIMIT, CREDITS_PER_USD, costCredits, monthPeriod, recordUsage, getUsage };

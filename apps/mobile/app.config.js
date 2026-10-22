@@ -74,6 +74,11 @@ module.exports = () => {
     [
       'expo-build-properties',
       {
+        // Cleartext HTTP is only enabled for the LAN-testing EAS profile
+        // (WECOOKED_ALLOW_CLEARTEXT=1) so a phone can reach a local API.
+        android: {
+          usesCleartextTraffic: process.env.WECOOKED_ALLOW_CLEARTEXT === '1',
+        },
         ios: {
           extraPods: [
             {

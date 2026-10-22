@@ -204,7 +204,7 @@ test('active staff access states use the shared supporting-auth treatment and re
   }));
 
   for (const markup of [consumer, verify, pending, rejected, bootstrapError]) {
-    assert.ok(markup.includes('class="wc-support-auth"'));
+    assert.ok(markup.includes('class="wc-ticket-auth"'));
     assert.ok(markup.includes('Sign Out'));
   }
   assert.ok(consumer.includes('Account active'));

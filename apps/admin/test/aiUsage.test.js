@@ -81,19 +81,19 @@ test('usage level and fraction reflect how much is left', () => {
   assert.equal(usageFraction({ creditsTotal: 0, creditsUsed: 0 }), 0);
 });
 
-test('meter shows used and remaining credits accessibly', () => {
+test('meter shows spent and remaining budget accessibly', () => {
   const html = renderToStaticMarkup(React.createElement(AiUsageMeter, { usage: validateAiUsageResponse(usage()) }));
-  assert.match(html, /<b>120<\/b> used/);
-  assert.match(html, /<b>380<\/b> left/);
+  assert.match(html, /<b>\$0\.0120<\/b> spent/);
+  assert.match(html, /<b>\$0\.0380<\/b> left/);
   assert.match(html, /role="progressbar"/);
   assert.match(html, /aria-valuenow="120"/);
   assert.match(html, /width:24%/);
 });
 
-test('meter warns when credits run out', () => {
+test('meter warns when the budget runs out', () => {
   const html = renderToStaticMarkup(React.createElement(AiUsageMeter, { usage: validateAiUsageResponse(usage({ creditsUsed: 500 })) }));
   assert.match(html, /wc-ai-empty/);
-  assert.match(html, /No credits left/);
+  assert.match(html, /Monthly budget reached/);
 });
 
 const withFeatures = () => validateAiUsageResponse(usage({
@@ -105,10 +105,10 @@ test('byFeature is optional and validated', () => {
   assert.throws(() => validateAiUsageResponse(usage({ byFeature: [{ feature: 'x', credits: 1 }] })), /Invalid AI usage response/);
 });
 
-test('recent usage renders a table of spent credits', () => {
+test('recent usage renders a table of spend', () => {
   const html = renderToStaticMarkup(React.createElement(RecentUsage, { usage: withFeatures(), now: Date.parse('2026-10-21T12:00:00.000Z') }));
-  assert.match(html, /<th scope="col">Credits<\/th>/);
-  assert.match(html, /−10/);
+  assert.match(html, /<th scope="col">Spend<\/th>/);
+  assert.match(html, /−\$0\.0010/);
 });
 
 test('AI usage is an admin-only destination', () => {
@@ -130,10 +130,10 @@ test('overview alert stays hidden while credits are healthy', () => {
 test('overview alert warns when low and is an assertive alert when empty', () => {
   const low = alertMarkup(420);
   assert.match(low, /running low/);
-  assert.match(low, /80 of 500 left/);
+  assert.match(low, /\$0\.0080 of \$0\.0500 left/);
   assert.match(low, /role="status"/);
   const empty = alertMarkup(500);
-  assert.match(empty, /used up/);
+  assert.match(empty, /budget reached/);
   assert.match(empty, /role="alert"/);
   assert.match(empty, /View usage/);
 });

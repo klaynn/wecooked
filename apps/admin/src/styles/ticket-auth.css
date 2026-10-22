@@ -463,3 +463,204 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Account-state screens (no Staff access, verify email, under review, 2FA) reuse the ticket. */
+.wc-ticket-auth__content > * + * {
+  margin-top: var(--space-4);
+}
+
+.wc-ticket-auth__support strong {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.wc-ticket-auth .wc-support-auth__prompt {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+
+.wc-ticket-auth .wc-support-auth__notice,
+.wc-ticket-auth .wc-support-auth__reason,
+.wc-ticket-auth .wc-support-auth__step {
+  padding: var(--space-3);
+  border: var(--border-width) dashed var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background-subtle);
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.wc-ticket-auth .wc-support-auth__step,
+.wc-ticket-auth .wc-support-auth__reason {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.wc-ticket-auth .wc-support-auth__reason {
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.wc-ticket-auth .wc-support-auth__step svg {
+  flex: 0 0 auto;
+  margin-top: 0.125rem;
+  color: var(--primary);
+}
+
+.wc-ticket-auth .wc-auth-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--destructive);
+  font-size: 0.85rem;
+}
+
+.wc-ticket-auth .wc-auth-field-error {
+  margin-top: var(--space-1);
+  color: var(--destructive);
+  font-size: 0.8rem;
+}
+
+/* Shared primary / secondary buttons and sign-out row, restyled to match the ticket. */
+.wc-ticket-auth .wc-auth-submit {
+  display: inline-flex;
+  width: 100%;
+  height: 3.25rem;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--primary-foreground);
+  background: var(--primary);
+  box-shadow: var(--shadow-soft);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.wc-ticket-auth .wc-auth-submit:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.wc-ticket-auth .wc-auth-submit.wc-btn-secondary {
+  border: var(--border-width) solid var(--border-strong);
+  color: var(--text-primary);
+  background: transparent;
+  box-shadow: none;
+}
+
+.wc-ticket-auth .wc-auth-submit.wc-btn-secondary:hover:not(:disabled) {
+  background: var(--background-subtle);
+}
+
+.wc-ticket-auth .wc-auth-submit:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.wc-ticket-auth .wc-auth-switch {
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: var(--border-width) dashed var(--border);
+  text-align: left;
+}
+
+.wc-ticket-auth .wc-auth-switch button {
+  padding: 0;
+  border: 0;
+  color: var(--text-primary);
+  background: transparent;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* Moderator application form + 2FA fields. */
+.wc-ticket-field textarea,
+.wc-ticket-auth .wc-auth-field input {
+  width: 100%;
+  min-width: 0;
+  color: var(--text-primary);
+  border: var(--border-width) solid var(--input-border);
+  border-radius: var(--radius-md);
+  background: var(--input-background);
+  font: inherit;
+  font-size: 0.95rem;
+}
+
+.wc-ticket-field textarea {
+  box-sizing: border-box;
+  padding: var(--space-3) var(--space-4);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.wc-ticket-auth .wc-auth-field input {
+  height: 3rem;
+  padding: 0 var(--space-4);
+}
+
+.wc-ticket-auth .wc-auth-field label {
+  display: block;
+  margin-bottom: var(--space-2);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.wc-ticket-field textarea:focus-visible,
+.wc-ticket-auth .wc-auth-field input:focus-visible {
+  border-color: var(--input-border-focus);
+  outline: var(--border-width-strong) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.wc-ticket-auth .wc-apply-form__help {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.wc-ticket-auth .wc-apply-form__guidelines {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-width) dashed var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background-subtle);
+}
+
+.wc-ticket-auth .wc-apply-form__guidelines legend {
+  padding: 0 var(--space-1);
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.wc-ticket-auth .wc-apply-form__guidelines ul {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-4);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.wc-ticket-auth .wc-apply-form__check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--text-primary);
+  font-size: 0.82rem;
+}

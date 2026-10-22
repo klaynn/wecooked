@@ -121,10 +121,10 @@ test('CSV export quotes values and neutralises spreadsheet formulas', () => {
     entry('3', 'Time estimate', 2, '2026-10-20T03:00:00.000Z'),
   ] });
   const lines = insights.usageToCsv(usage).split('\n');
-  assert.equal(lines[0], 'when_utc,feature,credits');
-  assert.equal(lines[1], '2026-10-20T01:00:00.000Z,"\'=HYPERLINK(""http://evil"")",5');
-  assert.equal(lines[2], '2026-10-20T02:00:00.000Z,"Spice, automation",5');
-  assert.equal(lines[3], '2026-10-20T03:00:00.000Z,Time estimate,2');
+  assert.equal(lines[0], 'when_utc,feature,cost_usd');
+  assert.equal(lines[1], '2026-10-20T01:00:00.000Z,"\'=HYPERLINK(""http://evil"")",0.0005');
+  assert.equal(lines[2], '2026-10-20T02:00:00.000Z,"Spice, automation",0.0005');
+  assert.equal(lines[3], '2026-10-20T03:00:00.000Z,Time estimate,0.0002');
 });
 
 test('daily series from the backend is validated', () => {
@@ -148,11 +148,11 @@ test('the page shows every section from the design with real numbers', () => {
   const markup = render(build({ byFeature: featureMix, daily: [{ date: '2026-10-20', credits: 120 }] }));
   for (const text of [
     'AI usage <em>this period</em>', 'Oct 1 – Oct 31', 'Export CSV', 'Refresh',
-    'Credits remaining', '>380<', 'of 500', 'Healthy · on track', 'Resets <b>Nov 1</b> · in 11 days', '24%',
-    'Credits used', '20 requests', 'avg <b>6</b> per request',
-    'Daily burn rate', '5.7', 'Projected ≈ <b>177</b> used by Nov 1',
-    'Top feature', 'Recipe URL import', '83%',
-    'Daily credits', 'Cumulative', 'Projected', 'Per day', 'View data table',
+    'Budget remaining', '$0.0380', 'of $0.0500', 'Healthy · on track', 'Resets <b>Nov 1</b> · in 11 days', '24%',
+    'Spent this month', '20 requests', 'avg <b>$0.0006</b> per request',
+    'Daily burn rate', '$0.0006</strong> <span>/ day', 'Projected ≈ <b>$0.0177</b> by Nov 1',
+    'Top feature', 'Recipe URL import', '<b>83%</b> of spend',
+    'Daily spend', 'Cumulative', 'Projected', 'Per day', 'View data table',
     'Recent activity',
   ]) assert.ok(markup.includes(text), `missing: ${text}`);
 });
@@ -164,7 +164,7 @@ test('the filter chips and feature rows expose their pressed state', () => {
   assert.match(markup, />Recipe import</);
   assert.match(markup, />Time</);
   assert.equal((markup.match(/aria-pressed="false"/g) || []).length >= 2, true);
-  assert.match(markup, /role="img" aria-label="24% of credits used"/);
+  assert.match(markup, /role="img" aria-label="24% of budget used"/);
 });
 
 test('an empty period and an exhausted allowance render honestly', () => {
@@ -177,9 +177,9 @@ test('an empty period and an exhausted allowance render honestly', () => {
   assert.doesNotMatch(render(build()), /<button[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Export CSV/);
 
   const out = render(build({ creditsUsed: 500 }));
-  assert.match(out, /Out of credits/);
+  assert.match(out, /Over budget/);
   assert.match(out, /role="alert"/);
-  assert.match(out, />0</);
+  assert.ok(out.includes('$0.00</strong> <span>of $0.0500'));
 });
 
 test('chart axis uses three round steps that cover the data', () => {
