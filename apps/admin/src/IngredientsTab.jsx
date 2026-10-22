@@ -462,13 +462,13 @@ export default function IngredientsTab({ canWrite = false, onAuthorityLost }) {
 
   return (
     <div className="wc-management-page wc-ingredients-page wc-ing2">
-      <header className="wc-ing2-head">
-        <div className="wc-ing2-head-copy">
-          <p className="wc-ing2-eyebrow">Catalog</p>
+      <header className="wc-page-head wc-ing2-head">
+        <div className="wc-page-head-copy wc-ing2-head-copy">
+          <p className="wc-page-eyebrow wc-ing2-eyebrow">Catalog</p>
           <h1>Ingredients</h1>
           <p>The canonical ingredients every recipe and swap points to, with their local names, categories and allergen tags.</p>
         </div>
-        <div className="wc-ing2-head-actions">
+        <div className="wc-page-head-actions wc-ing2-head-actions">
           {!canWrite && <span className="wc-ing2-readonly"><Lock size={13} aria-hidden="true" /> Read-only</span>}
           {canWrite && (
             <Button className="wc-btn-primary wc-ing-add" onClick={(event) => openModal('new', event.currentTarget)}>

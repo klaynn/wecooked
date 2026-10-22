@@ -65,3 +65,28 @@ test('recipe actions retain the existing role gate', () => {
   assert.match(recipes, /\{canWrite && \(selected\.isActive/);
   assert.match(recipes, /modal && !canWrite && <RecipeDetailsModal/);
 });
+
+test('every signed-in page uses the one shared page header', () => {
+  const pages = ['RecipesTab.jsx', 'IngredientsTab.jsx', 'SubstitutionsTab.jsx', 'UsersTab.jsx', 'StaffManagementTab.jsx',
+    'CommunityTab.jsx', 'AuditLogsTab.jsx', 'AiUsageTab.jsx', 'App.jsx'];
+  for (const file of pages) {
+    const contents = source(file);
+    assert.match(contents, /<header className="wc-page-head/, `${file} renders the shared header`);
+    assert.match(contents, /className="wc-page-eyebrow/, `${file} header has an eyebrow`);
+  }
+  // Admin Overview keeps its original greeting hero; only the Moderator Overview uses the shared box.
+  assert.equal((source('App.jsx').match(/<header className="wc-page-head/g) || []).length, 1);
+});
+
+test('shared look sheets load last', () => {
+  const main = source('main.jsx');
+  assert.ok(main.indexOf('consistency.css') > main.indexOf('density.css'));
+  assert.ok(main.indexOf('consistency-forms.css') > main.indexOf('consistency.css'));
+});
+
+test('density rules that would defeat the mobile list layouts are reset for small screens', () => {
+  const css = source('styles/consistency.css');
+  for (const selector of ['.wc-rcp2-card', '.wc-usr2-row', '.wc-stf2-row', '.wc-ing2-layout', '.wc-ov-analytics-body']) {
+    assert.ok(css.includes(selector), `${selector} has a small-screen rule`);
+  }
+});

@@ -107,7 +107,8 @@ test('login renders the editorial sign-in state and preserves every auth entry p
   assert.ok(markup.includes('Forgot password?'));
   assert.ok(markup.includes('Start my shift'));
   assert.ok(markup.includes('Apply to be a Moderator'));
-  assert.ok(markup.includes('Sign-ins are recorded in the audit log'));
+  assert.ok(markup.includes('Staff only'));
+  assert.ok(!markup.includes('recorded in the audit log'));
   assert.ok(markup.includes('fetchpriority="high"'));
   assert.ok(!markup.includes('Password requirements'));
   assert.ok(!markup.includes('staff-apply-name'));

@@ -240,9 +240,14 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  margin: var(--space-6) 0 0;
+  width: 100%;
+  margin: var(--space-6) auto 0;
   color: var(--text-secondary);
   font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
 }
 
 /* Form */
@@ -663,4 +668,38 @@
   gap: var(--space-2);
   color: var(--text-primary);
   font-size: 0.82rem;
+}
+
+/* Same look on every access screen: sign in, apply, forgot password, verify email, MFA, pending, rejected, reset.
+   Some of these render while the workspace tokens (.wc-staff-authenticated) are active, e.g. the two-factor gate,
+   so the ticket pins the sign-in palette itself instead of inheriting whichever one is active. */
+.wc-admin .wc-ticket-auth {
+  --background: #fff4e6; --background-subtle: #faf0e2; --surface: #fffaf3; --surface-elevated: #ffffff; --surface-strong: #f1e4d2;
+  --text-primary: #023820; --text-secondary: #4a5d4e; --text-muted: #706d62; --text-inverse: #fff4e6;
+  --border: #d8cbbb; --border-strong: #4a5d4e;
+  --primary: #023820; --primary-hover: #06492b; --primary-active: #012b18; --primary-foreground: #fff4e6;
+  --accent: #ee3f24; --highlight: #f9a11b; --success: #2f6b45; --warning: #9a5c00; --destructive: #b15a3e;
+  --input-background: #ffffff; --input-border: #b9ad9e; --input-border-focus: #023820; --focus-ring: #8a5a00;
+  --shadow-soft: 0 4px 16px rgba(2, 56, 32, 0.1); --shadow-dialog: 0 24px 64px rgba(2, 30, 19, 0.24);
+  --cream: #faf9f6; --parchment: #f1ece1; --sage-deep: #4a5d4e; --sage-mid: #6b8069; --sage-light: #c0d5c2; --ink: #2a2f28;
+  --stone: #8c8577; --stone-light: #dad3c4; --saffron: #c9962e; --clay: #b15a3e; --field-bg: #ffffff;
+  --font-ui: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: var(--font-ui);
+  font-size: 16px;
+}
+/* On phones the decorative plate would push the form below the fold. */
+@media (max-width: 37.5rem) {
+  .wc-ticket-auth__plate { display: none; }
+  .wc-ticket-auth { min-height: 100svh; }
+}
+.wc-admin.wc-dark .wc-ticket-auth {
+  --background: #121a16; --background-subtle: #18231d; --surface: #1e2a23; --surface-elevated: #25342b; --surface-strong: #31453a;
+  --text-primary: #fff4e6; --text-secondary: #d9d1c4; --text-muted: #aaa69b; --text-inverse: #102219;
+  --border: #46594d; --border-strong: #8ca58f;
+  --primary: #8fb89a; --primary-hover: #a4c8ad; --primary-active: #769f81; --primary-foreground: #102219;
+  --accent: #f26a53; --highlight: #f9b84b; --success: #79b98d; --warning: #f2b84b; --destructive: #dc8065;
+  --input-background: #202d26; --input-border: #52675a; --input-border-focus: #f9b84b; --focus-ring: #f9b84b;
+  --shadow-soft: 0 4px 18px rgba(0, 0, 0, 0.28); --shadow-dialog: 0 24px 70px rgba(0, 0, 0, 0.48);
+  --cream: #1e211d; --parchment: #262b24; --sage-mid: #7c9478; --sage-light: #9dbb9c; --ink: #ede9e0;
+  --stone: #a39c8c; --stone-light: #3a392f; --saffron: #d9a64b; --clay: #c97558; --field-bg: #2f342b;
 }

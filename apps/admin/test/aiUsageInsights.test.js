@@ -147,7 +147,7 @@ const render = (usage, extra = {}) => renderToStaticMarkup(React.createElement(A
 test('the page shows every section from the design with real numbers', () => {
   const markup = render(build({ byFeature: featureMix, daily: [{ date: '2026-10-20', credits: 120 }] }));
   for (const text of [
-    'AI usage <em>this period</em>', 'Oct 1 – Oct 31', 'Export CSV', 'Refresh',
+    'AI usage', 'Oct 1 – Oct 31', 'Export CSV', 'Refresh',
     'Budget remaining', '$0.0380', 'of $0.0500', 'Healthy · on track', 'Resets <b>Nov 1</b> · in 11 days', '24%',
     'Spent this month', '20 requests', 'avg <b>$0.0006</b> per request',
     'Daily burn rate', '$0.0006</strong> <span>/ day', 'Projected ≈ <b>$0.0177</b> by Nov 1',

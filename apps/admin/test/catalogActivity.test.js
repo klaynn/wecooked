@@ -63,5 +63,5 @@ test('chart shows states, the three series, the total and a data table', () => {
   assert.match(html, /<strong>31<\/strong><span>recipes added in the last 30 days/);
   assert.match(html, /data-bar="recipes"/);
   assert.match(html, /View data table \(30 days\)/);
-  assert.equal((html.match(/<tr>/g) || []).length, 31);
+  assert.equal((html.match(/<tr[ >]/g) || []).length, 31);
 });

@@ -119,11 +119,17 @@ export default function RecipesTab({ canWrite = false, canUploadRecipeImage = fa
 
   if (view === 'draftReview' && canWrite) {
     return <div className="wc-management-page wc-recipes-page wc-draft-page">
-      <header className="wc-page-heading">
-        <div><p className="wc-page-eyebrow">Recipe management</p><h1>Draft review</h1><p>Review saved Drafts against current server readiness before publishing.</p></div>
-        <div className="wc-view-tabs" role="group" aria-label="Recipe view">
-          <button className="wc-btn-secondary" aria-pressed="false" onClick={() => setView('catalog')}>Catalog</button>
-          <button className="wc-btn-secondary active" aria-pressed="true">Draft review</button>
+      <header className="wc-page-head wc-page-heading">
+        <div className="wc-page-head-copy">
+          <p className="wc-page-eyebrow">Catalog</p>
+          <h1>Recipes</h1>
+          <p>Review saved Drafts against current server readiness before publishing.</p>
+        </div>
+        <div className="wc-page-head-actions">
+          <div className="wc-view-tabs" role="group" aria-label="Recipe view">
+            <button className="wc-btn-secondary" aria-pressed="false" onClick={() => setView('catalog')}>Catalog</button>
+            <button className="wc-btn-secondary active" aria-pressed="true">Draft review</button>
+          </div>
         </div>
       </header>
       <RecipeDraftReview onOpenDraft={open} onAuthorityLost={onAuthorityLost} refreshToken={draftRefreshToken} />
@@ -186,22 +192,27 @@ export default function RecipesTab({ canWrite = false, canUploadRecipeImage = fa
   const ingredientName = (line) => line?.ingredient?.name || line?.name || line?.ingredientName || '';
 
   return <div className="wc-management-page wc-recipes-page wc-rcp2">
-    <header className="wc-rcp2-head">
-      <div className="wc-rcp2-head-copy">
-        <p className="wc-rcp2-eyebrow">Recipe management</p>
+    <header className="wc-page-head wc-rcp2-head">
+      <div className="wc-page-head-copy wc-rcp2-head-copy">
+        <p className="wc-page-eyebrow wc-rcp2-eyebrow">Catalog</p>
         <h1>Recipes</h1>
         <p>Browse the catalog, preview a recipe, then open it to review or edit.</p>
-        <div className="wc-rcp2-head-actions">
-          {!canWrite && <span className="wc-rcp2-readonly"><Lock size={13} aria-hidden="true" /> Read-only</span>}
-          {canWrite && <button type="button" className="wc-btn-primary wc-add-recipe" onClick={() => open('new')}><Plus size={16} /> Add recipe</button>}
-          {canWrite && <div className="wc-view-tabs" role="group" aria-label="Recipe view"><button className="wc-btn-secondary active" aria-pressed="true">Catalog</button><button className="wc-btn-secondary" aria-pressed="false" onClick={() => setView('draftReview')}>Draft review</button></div>}
-        </div>
       </div>
-      <div className="wc-rcp2-stats" role="group" aria-label="Recipe lifecycle">
-        {statusTabs.map(([value, label, count]) => <button key={value} type="button" aria-pressed={filters.status === value}
-          onClick={() => patchFilters({ status: value })}><strong>{count ?? '—'}</strong><span>{label}</span></button>)}
+      <div className="wc-page-head-actions wc-rcp2-head-actions">
+        {!canWrite && <span className="wc-rcp2-readonly"><Lock size={13} aria-hidden="true" /> Read-only</span>}
+        {canWrite && <div className="wc-view-tabs" role="group" aria-label="Recipe view"><button className="wc-btn-secondary active" aria-pressed="true">Catalog</button><button className="wc-btn-secondary" aria-pressed="false" onClick={() => setView('draftReview')}>Draft review</button></div>}
+        {canWrite && <button type="button" className="wc-btn-primary wc-add-recipe" onClick={() => open('new')}><Plus size={16} /> Add recipe</button>}
       </div>
     </header>
+
+    <div className="wc-toolbar wc-rcp2-toolbar">
+      <div className="wc-search"><Search size={15} aria-hidden="true" /><input aria-label="Search recipe titles and descriptions" maxLength={150} placeholder="Find a recipe…" value={filters.search} onChange={(e) => patchFilters({ search: e.target.value })} /></div>
+      <div className="wc-seg-tabs wc-rcp2-tabs" role="group" aria-label="Recipe lifecycle">
+        {statusTabs.map(([value, label, count]) => <button key={value} type="button" aria-pressed={filters.status === value}
+          onClick={() => patchFilters({ status: value })}>{label} <span>{count ?? '—'}</span></button>)}
+      </div>
+      <select className="wc-rcp-select" aria-label="Sort recipes" value={filters.sort} onChange={(e) => patchFilters({ sort: e.target.value })}>{RECIPE_SORTS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
+    </div>
 
     <div className="wc-rcp2-chips" role="group" aria-label="Recipe category">
       <button type="button" aria-pressed={filters.category === ''} onClick={() => patchFilters({ category: '' })}><ChefHat size={15} aria-hidden="true" /> All recipes</button>
@@ -210,13 +221,11 @@ export default function RecipesTab({ canWrite = false, canUploadRecipeImage = fa
     </div>
 
     <div className="wc-rcp2-filters">
-      <div className="wc-search"><Search size={15} aria-hidden="true" /><input aria-label="Search recipe titles and descriptions" maxLength={150} placeholder="Find a recipe…" value={filters.search} onChange={(e) => patchFilters({ search: e.target.value })} /></div>
       <IngredientPicker value={filters.ingredient} onChange={(ingredient) => patchFilters({ ingredient })} placeholder="Uses ingredient…" ariaLabel="Filter by ingredient used" searchStatus="all" compact />
       <select className="wc-rcp-select" aria-label="Filter by region" value={filters.region} onChange={(e) => patchFilters({ region: e.target.value })}><option value="">Any region</option>{RECIPE_REGIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
       <select className="wc-rcp-select" aria-label="Filter by difficulty" value={filters.difficulty} onChange={(e) => patchFilters({ difficulty: e.target.value })}><option value="">Any difficulty</option>{RECIPE_DIFFICULTIES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
       <select className="wc-rcp-select" aria-label="Filter by dietary tag" value={filters.dietaryTag} onChange={(e) => patchFilters({ dietaryTag: e.target.value })}><option value="">Any dietary tag</option>{RECIPE_DIETARY_TAGS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
       <input className="wc-rcp-num" type="number" min="0" max={MAX_PREP_TIME_MINUTES} aria-label="Filter by maximum prep time" placeholder="Max prep (min)" value={filters.maxPrepTimeMinutes} onChange={(e) => patchFilters({ maxPrepTimeMinutes: e.target.value })} />
-      <select className="wc-rcp-select" aria-label="Sort recipes" value={filters.sort} onChange={(e) => patchFilters({ sort: e.target.value })}>{RECIPE_SORTS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
     </div>
     {activeFilters.length > 0 && <div className="wc-recipe-active-filters" role="group" aria-label="Active recipe filters">
       <span className="wc-recipe-active-label">Showing:</span>

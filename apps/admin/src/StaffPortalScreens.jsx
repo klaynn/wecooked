@@ -152,7 +152,7 @@ function StaffSignInFrame({ children, variant = 'signin', custom = null }) {
           )}
           {children}
         </div>
-        <p className="wc-ticket-auth__note"><Lock size={13} aria-hidden="true" /> Staff only. Sign-ins are recorded in the audit log.</p>
+        <p className="wc-ticket-auth__note"><Lock size={13} aria-hidden="true" /> Staff only</p>
       </section>
     </main>
   );

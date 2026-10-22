@@ -352,7 +352,14 @@ async function listUsers({ search, role, status, sort, page, limit }) {
   if (role) {
     filter.role = role;
   }
-  if (status) {
+  if (status === 'deactivated') {
+    // Owner-paused accounts keep status "active"; an admin suspension wins over it.
+    filter.status = 'active';
+    filter.deactivatedAt = { $ne: null };
+  } else if (status === 'active') {
+    filter.status = 'active';
+    filter.deactivatedAt = null;
+  } else if (status) {
     filter.status = status;
   }
   if (search) {

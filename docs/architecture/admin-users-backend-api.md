@@ -71,7 +71,7 @@ therefore gets `403 FORBIDDEN` before any query/body parsing.
 | `limit` | integer 1–100 (coerced) | `20` |
 | `search` | trimmed string, 1–100 chars | — |
 | `role` | `user` \| `admin` (the actual `User` role enum) | — |
-| `status` | `active` \| `suspended` (the actual `User` status enum) | — |
+| `status` | `active` \| `suspended` (the stored `User` status enum) \| `deactivated` (read-only filter: an owner-paused account, stored as `status: active` plus a deactivation marker). `active` excludes deactivated accounts; `suspended` is an admin block. | — |
 | `sort` | `newest` \| `oldest` \| `nameAsc` \| `nameDesc` (explicit allow-list) | `newest` |
 
 `.strict()` → any unknown parameter (`?isActive`, `?sortBy`, `?limit[]`) is a
@@ -110,6 +110,7 @@ therefore gets `403 FORBIDDEN` before any query/body parsing.
   "email": "ada@example.com",
   "role": "user",
   "status": "active",
+  "accountState": "active",  // derived: suspended | deactivated | active (the deactivation timestamp is never exposed)
   "emailVerified": false,
   "createdAt": "2026-01-02T03:04:05.000Z",
   "updatedAt": "2026-02-02T03:04:05.000Z"

@@ -167,7 +167,7 @@ test('Admin Overview presents only supported REST-backed totals and latest recip
   assert.match(markup, /Latest recipes/);
   assert.equal((markup.match(/class="wc-ov-stat"/g) || []).length, 4);
   assert.match(markup, /Active status/);
-  assert.match(markup, /Retained accounts, posts and catalog activity/);
+  assert.doesNotMatch(markup, /Retained accounts, posts and catalog activity/);
   assert.match(markup, /Olive Oil/);
   assert.match(markup, />1 : 0.75</);
 });
@@ -288,6 +288,11 @@ test('Moderator home exposes only its three catalog work areas', () => {
   assert.match(markup, /Ingredients/);
   assert.match(markup, /Substitutions/);
   assert.doesNotMatch(markup, /User Management|Staff Management|Audit Logs|Monitoring/);
+  // Same account block as the Admin sidebar: avatar button with the account menu, not a bare sign-out row.
+  assert.match(markup, /class="wc-profile-btn"/);
+  assert.match(markup, /Morgan Cook/);
+  assert.doesNotMatch(markup, /wc-signout-item/);
+  assert.match(markup, /class="wc-nav-label">Overview</);
   assert.match(appSource, /\{ id: 'recipes', label: 'Recipes'/);
   assert.match(appSource, /\{ id: 'ingredients', label: 'Ingredients'/);
   assert.match(appSource, /\{ id: 'substitutions', label: 'Substitutions'/);

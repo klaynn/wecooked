@@ -83,10 +83,22 @@ function toAdminUserSummary(user) {
     email: user.email,
     role: user.role,
     status: user.status,
+    accountState: toAccountState(user),
     emailVerified: user.emailVerified,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   };
+}
+
+/**
+ * The one state an admin sees for an account: suspended (an admin blocked it),
+ * deactivated (the owner paused it themselves; signing in again reactivates it)
+ * or active. Only this derived label leaves the server; the deactivation
+ * timestamp itself stays private.
+ */
+function toAccountState(user) {
+  if (user.status === 'suspended') return 'suspended';
+  return user.deactivatedAt ? 'deactivated' : 'active';
 }
 
 module.exports = { toPublicUser, toAdminUserSummary };

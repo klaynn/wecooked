@@ -8,6 +8,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 
 const adminRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// Table rows read like "Thu, Sep 24" (a Manila calendar day, no timezone shift).
+const tableDay = (localDate) => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' })
+  .format(new Date(`${localDate}T00:00:00.000Z`));
 const rechartsMock = {
   name: 'analytics-recharts-interaction-test',
   enforce: 'pre',
@@ -306,7 +309,6 @@ test('renders the retained account and post analytics card from a successful res
   assert.equal(state.status, 'ready');
   const html = markup(state);
   for (const label of [
-    'Retained accounts, posts and catalog activity', 'Asia/Manila', 'Counts are retained records, not usage',
     'Community posts', 'New accounts', 'Daily average', 'Accounts by role',
     'Active status', 'Suspended', 'Retained posts', 'Today \\(partial day\\)',
   ]) assert.match(html, new RegExp(label));
@@ -324,6 +326,7 @@ test('renders the retained account and post analytics card from a successful res
   assert.deepEqual([7, 30, 90].map((days) => selectedDailyBuckets(state.data, days).length),
     [7, 30, 90]);
   assert.doesNotMatch(html, /Active users|DAU|MAU|forecast|prediction/i);
+  assert.doesNotMatch(html, /retained records|Based on retained|account-days|Asia\/Manila/);
 });
 
 test('zero is displayed only after a successful response', async () => {
@@ -393,7 +396,7 @@ test('mounted selectors change the period, series, chart data and table without 
         const cells = descendants(rows[index + 1],
           (node) => node.tagName === 'TH' || node.tagName === 'TD');
         assert.deepEqual(cells.map((cell) => cell.textContent),
-          [selected[index].localDate, String(selected[index][field])]);
+          [tableDay(selected[index].localDate), String(selected[index][field])]);
       }
       const unit = field === 'postsCreated' ? 'posts' : 'accounts';
       assert.ok(mounted.container.textContent.includes(`${total}${unit} in the last ${days} days`));
@@ -451,7 +454,7 @@ test('a reliable estimate continues the chart with projected days, a range, a le
   assert.equal(projected[0].localDate, '2026-10-13'); // the day after the partial "today"
   assert.ok(projected.every((point) => point.low <= point.projected && point.projected <= point.high));
   assert.match(html, /Estimate, next 30 days/);
-  assert.ok(html.includes('2026-10-13 (estimate)'));
+  assert.ok(html.includes('Tue, Oct 13 (estimate)'));
   assert.match(html, /data-series-key="range"/);
 });
 
@@ -471,7 +474,7 @@ test('activity series appear as extra tabs only when that data covers the same d
   }));
   const activity = { status: 'ready', data: { daily: { buckets } } };
   const withActivity = renderToStaticMarkup(React.createElement(AnalyticsOverview, { state: { status: 'ready', data: base }, activity }));
-  for (const label of ['First publications', 'Favorite adds', 'Cook Finish account-days']) assert.ok(withActivity.includes(label), label);
+  for (const label of ['First publications', 'Favorite adds', 'Cooks finished']) assert.ok(withActivity.includes(label), label);
   const shifted = { status: 'ready', data: { daily: { buckets: buckets.map((bucket, index) => ({ ...bucket, localDate: index === 3 ? '2000-01-01' : bucket.localDate })) } } };
   const mismatched = renderToStaticMarkup(React.createElement(AnalyticsOverview, { state: { status: 'ready', data: base }, activity: shifted }));
   assert.ok(!mismatched.includes('Favorite adds'));

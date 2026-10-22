@@ -214,3 +214,19 @@ test('user-facing post lookups use the visible-only predicate', (t) => {
   assert.deepEqual(captured, { _id: POST, removedAt: null });
   assert.equal(typeof communityRepository.findAnyById, 'function');
 });
+
+test('moderation detail includes the attached recipe photo so reviewers can see what was posted', async (t) => {
+  const recipeService = require('../src/modules/recipes/recipe.service');
+  const RECIPE = '507f1f77bcf86cd799439077';
+  mockDetailReads(t, { postDoc: post({ recipeId: RECIPE }) });
+  t.mock.method(recipeService, 'findUsableRecipeById', async () => ({ title: 'Adobo', imageUrl: 'https://img.example/adobo.jpg' }));
+  const res = await request(app).get(`/api/v1/admin/community/posts/${POST}`).set('Authorization', adminAuth(t));
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.data.post.recipe, { id: RECIPE, title: 'Adobo', imageUrl: 'https://img.example/adobo.jpg' });
+});
+
+test('a post without a recipe has recipe: null', async (t) => {
+  mockDetailReads(t);
+  const res = await request(app).get(`/api/v1/admin/community/posts/${POST}`).set('Authorization', adminAuth(t));
+  assert.equal(res.body.data.post.recipe, null);
+});

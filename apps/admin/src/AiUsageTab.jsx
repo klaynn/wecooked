@@ -135,7 +135,7 @@ export function DailyChart({ usage, now }) {
     </header>
     <div className="wc-aiu-plot" aria-hidden="true">
       <ResponsiveContainer width="100%" height={270}>
-        <ComposedChart data={series} margin={{ top: 12, right: 12, bottom: 0, left: -16 }}>
+        <ComposedChart data={series} margin={{ top: 12, right: 12, bottom: 0, left: 0 }}>
           <defs>
             <linearGradient id="aiu-fill" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--aiu-green)" stopOpacity="0.28" />
@@ -145,7 +145,7 @@ export function DailyChart({ usage, now }) {
           <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 5" />
           <XAxis dataKey="date" ticks={ticks} tickLine={false} axisLine={false} tickMargin={10}
             tickFormatter={(date) => monthDay.format(new Date(`${date}T00:00:00Z`))} />
-          <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={44} domain={[0, yTicks[3]]} ticks={yTicks} tickFormatter={formatUsd} />
+          <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={60} domain={[0, yTicks[3]]} ticks={yTicks} tickFormatter={formatUsd} />
           <Tooltip content={<ChartTooltip />} cursor={{ stroke: 'var(--border-strong)' }} />
           <Bar dataKey="credits" fill="var(--aiu-bar)" radius={[4, 4, 0, 0]} barSize={9} isAnimationActive={false} />
           <Area type="monotone" dataKey="cumulative" stroke="var(--aiu-line)" strokeWidth={2.5} fill="url(#aiu-fill)"
@@ -207,12 +207,13 @@ export function AiUsageView({ usage, now, onRefresh = () => {}, onExport = (data
   const [selected, setSelected] = useState(null);
   const level = usageLevel(usage);
   return <>
-    <header className="wc-aiu-head">
-      <div>
-        <h1 id="ai-usage-title">AI usage <em>this period</em></h1>
+    <header className="wc-page-head wc-aiu-head">
+      <div className="wc-page-head-copy">
+        <p className="wc-page-eyebrow">Monitoring</p>
+        <h1 id="ai-usage-title">AI usage</h1>
         <p>{monthDay.format(new Date(usage.periodStart))} – {monthDay.format(new Date(Date.parse(usage.periodEnd) - 1))} · Estimated OpenAI spend, from the token counts OpenAI reports for each request.</p>
       </div>
-      <div className="wc-aiu-actions">
+      <div className="wc-page-head-actions wc-aiu-actions">
         <Button variant="outline" size="sm" onClick={() => onExport(usage)} disabled={usage.recent.length === 0}><Download size={14} aria-hidden="true" /> Export CSV</Button>
         <Button size="sm" onClick={onRefresh}><RotateCcw size={14} aria-hidden="true" /> Refresh</Button>
       </div>
@@ -232,12 +233,12 @@ export default function AiUsageTab() {
 
   return <section className="wc-aiu" aria-labelledby="ai-usage-title">
     {state.status === 'loading' && <>
-      <header className="wc-aiu-head"><h1 id="ai-usage-title">AI usage</h1></header>
+      <header className="wc-page-head wc-aiu-head"><div className="wc-page-head-copy"><p className="wc-page-eyebrow">Monitoring</p><h1 id="ai-usage-title">AI usage</h1></div></header>
       <p role="status">Loading AI usage…</p>
     </>}
     {state.status === 'error' && <>
-      <header className="wc-aiu-head"><h1 id="ai-usage-title">AI usage</h1>
-        <div className="wc-aiu-actions"><Button size="sm" onClick={() => state.refresh()}><RotateCcw size={14} aria-hidden="true" /> Refresh</Button></div></header>
+      <header className="wc-page-head wc-aiu-head"><div className="wc-page-head-copy"><p className="wc-page-eyebrow">Monitoring</p><h1 id="ai-usage-title">AI usage</h1></div>
+        <div className="wc-page-head-actions wc-aiu-actions"><Button size="sm" onClick={() => state.refresh()}><RotateCcw size={14} aria-hidden="true" /> Refresh</Button></div></header>
       <p className="wc-ai-error" role="alert"><AlertCircle size={15} aria-hidden="true" /> AI usage could not be loaded. Try refreshing.</p>
     </>}
     {state.status === 'ready' && <AiUsageView usage={state.usage} now={now} onRefresh={() => state.refresh()} />}

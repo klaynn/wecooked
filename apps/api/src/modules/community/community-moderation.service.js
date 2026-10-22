@@ -2,6 +2,7 @@ const communityRepository = require('./community.repository');
 const communityCommentRepository = require('./community-comment.repository');
 const communityReportRepository = require('./community-report.repository');
 const userService = require('../users/user.service');
+const recipeService = require('../recipes/recipe.service');
 const auditService = require('../audit/audit.service');
 const { AppError } = require('../../shared/errors/app-error');
 
@@ -33,12 +34,28 @@ async function publicUsersById(ids) {
   return new Map(users.map((user) => [user.id, user]));
 }
 
-function toModerationPost(post, { author, removedBy, openReportCount, commentCount = null }) {
+// Posts have no photo of their own; the only image a reviewer can see is the attached recipe's photo.
+// A recipe that is no longer available simply has no summary.
+async function recipeSummariesById(posts) {
+  const ids = [...new Set(posts.filter((post) => post.recipeId).map((post) => String(post.recipeId)))];
+  const entries = await Promise.all(ids.map(async (id) => {
+    try {
+      const recipe = await recipeService.findUsableRecipeById(id);
+      return [id, recipe ? { id, title: recipe.title, imageUrl: recipe.imageUrl ?? null } : null];
+    } catch {
+      return [id, null];
+    }
+  }));
+  return new Map(entries);
+}
+
+function toModerationPost(post, { author, removedBy, openReportCount, commentCount = null, recipe = null }) {
   return {
     id: String(post._id),
     caption: post.caption,
     createdAt: post.createdAt,
     recipeId: post.recipeId ? String(post.recipeId) : null,
+    recipe,
     author: author ? { id: author.id, name: author.name } : { id: String(post.authorId), name: null },
     openReportCount,
     commentCount,
@@ -69,9 +86,10 @@ async function listPosts({ status, page, limit }) {
     ]);
   }
   const ids = posts.map((post) => post._id);
-  const [counts, users] = await Promise.all([
+  const [counts, users, recipes] = await Promise.all([
     communityReportRepository.countOpenForPosts(ids),
     publicUsersById(posts.flatMap((post) => [post.authorId, post.removedBy])),
+    recipeSummariesById(posts),
   ]);
   const countById = new Map(counts.map((row) => [String(row._id), row.openReportCount]));
   return {
@@ -79,6 +97,7 @@ async function listPosts({ status, page, limit }) {
       author: users.get(String(post.authorId)),
       removedBy: users.get(String(post.removedBy)),
       openReportCount: countById.get(String(post._id)) || 0,
+      recipe: post.recipeId ? recipes.get(String(post.recipeId)) ?? null : null,
     })),
     total,
     page,
@@ -93,13 +112,14 @@ async function getPostDetail(postId) {
     communityReportRepository.findByPostId(post._id),
     communityCommentRepository.findAllByPostId(post._id),
   ]);
-  const [users, commentReportCounts] = await Promise.all([
+  const [users, commentReportCounts, recipes] = await Promise.all([
     publicUsersById([
       post.authorId, post.removedBy,
       ...reports.map((report) => report.reporterId),
       ...comments.flatMap((comment) => [comment.authorId, comment.removedBy]),
     ]),
     communityReportRepository.countOpenForComments(comments.map((comment) => comment._id)),
+    recipeSummariesById([post]),
   ]);
   const commentCounts = new Map(commentReportCounts.map((row) => [String(row._id), row.openReportCount]));
   const openReportCount = reports.filter((report) => report.status === 'open').length;
@@ -109,6 +129,7 @@ async function getPostDetail(postId) {
       removedBy: users.get(String(post.removedBy)),
       openReportCount,
       commentCount: comments.filter((comment) => !comment.removedAt).length,
+      recipe: post.recipeId ? recipes.get(String(post.recipeId)) ?? null : null,
     }),
     reports: reports.map((report) => ({
       id: String(report._id),

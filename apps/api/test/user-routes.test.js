@@ -301,6 +301,7 @@ test('GET /api/v1/users never serializes passwordHash or other private fields', 
   assert.equal(raw.includes('__v'), false);
 
   assert.deepEqual(Object.keys(res.body.data.users[0]).sort(), [
+    'accountState',
     'createdAt',
     'email',
     'emailVerified',

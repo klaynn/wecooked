@@ -293,10 +293,10 @@ export function AuditLogsView({
 }) {
   return (
     <div className="wc-audit wc-management-page">
-      <header className="wc-audit-header">
-        <div>
-          <p className="wc-audit-eyebrow">Monitoring</p>
-          <h1>Audit Logs</h1>
+      <header className="wc-page-head wc-audit-header">
+        <div className="wc-page-head-copy">
+          <p className="wc-page-eyebrow wc-audit-eyebrow">Monitoring</p>
+          <h1>Audit logs</h1>
           <p>See what happened in the system: who did what, when, and whether it worked. Newest first. Read-only.</p>
         </div>
       </header>
