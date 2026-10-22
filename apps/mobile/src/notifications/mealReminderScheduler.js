@@ -348,6 +348,8 @@ async function reconcileLocked({ binding, remindersEnabled, stillCurrent, manual
         }
       } catch { /* an incomplete reread cannot verify any schedule */ }
     }
+    // Diagnostic only: failure message, never tokens or credentials.
+    console.warn('[meal-reminders] reconcile degraded', error?.name, error?.code, error?.status, error?.message);
     if (stillCurrent()) onStatus({ kind: 'degraded', message: error.message,
       ...(scheduledIds ? { scheduledIds, permission: eligible } : {}) });
   }

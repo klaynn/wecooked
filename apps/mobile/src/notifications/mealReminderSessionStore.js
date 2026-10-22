@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
-import { Buffer } from 'buffer';
+import { toBase64Url } from '../utils/base64url';
 
 const SESSION_KEY = 'wecooked.meal4.session.v1';
 const JOURNAL_KEY = 'wecooked.meal4.journal.v1';
@@ -47,7 +47,7 @@ export const saveJournal = (value) => validJournal(value) && write(JOURNAL_KEY, 
 export async function clearBinding() {
   try { await SecureStore.deleteItemAsync(SESSION_KEY); return true; } catch { return false; }
 }
-export async function randomNonce() { return Buffer.from(await Crypto.getRandomBytesAsync(32)).toString('base64url'); }
+export async function randomNonce() { return toBase64Url(await Crypto.getRandomBytesAsync(32)); }
 export async function newBinding(ownerId, sessionId) {
   const value = { version: 1, ownerId, sessionId, epoch: await randomNonce() };
   if (!validBinding(value) || !(await saveBinding(value))) throw new Error('Reminder session binding unavailable.');

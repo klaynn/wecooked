@@ -18,7 +18,7 @@
 
 import { api, setAuthAdapter, ApiError } from './client';
 import * as tokenStore from './tokenStore';
-import { Buffer } from 'buffer';
+import { fromBase64Url } from '../utils/base64url';
 
 // Notifies the React layer that the session ended non-interactively (a refresh
 // was definitively rejected). Set by AuthContext while mounted.
@@ -358,7 +358,7 @@ export function getLocalSessionId() {
     const token = tokenStore.getAccessToken();
     const parts = token?.split('.');
     if (parts?.length !== 3) return null;
-    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    const payload = JSON.parse(fromBase64Url(parts[1]).toString('utf8'));
     return /^[0-9a-f]{24}$/i.test(payload.sessionId) ? payload.sessionId : null;
   } catch { return null; }
 }

@@ -139,6 +139,21 @@ it('writes one canonical preference leaf and strictly validates the full authori
   await expect(service.updateNotificationPreference('email', false)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
 });
 
+it('accepts the real API user shape including pendingEmailChange (null or pending) and still rejects malformed values', async () => {
+  api.patch.mockResolvedValue({ user: publicUser({ pendingEmailChange: null }) });
+  await expect(service.updateNotificationPreference('push', true)).resolves.toEqual(expect.objectContaining({ id: '507f1f77bcf86cd799439001' }));
+
+  api.patch.mockResolvedValue({ user: publicUser({ pendingEmailChange: { email: 'new@example.com', expiresAt: ISO } }) });
+  await expect(service.updateNotificationPreference('push', true)).resolves.toBeDefined();
+
+  for (const bad of [{ email: 'new@example.com' }, { email: '', expiresAt: ISO }, 'x', { email: 'a@b.c', expiresAt: 'nope' }]) {
+    api.patch.mockResolvedValue({ user: publicUser({ pendingEmailChange: bad }) });
+    await expect(service.updateNotificationPreference('push', true)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  }
+  api.patch.mockResolvedValue({ user: publicUser({ somethingElse: 1 }) });
+  await expect(service.updateNotificationPreference('push', true)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+});
+
 it('rejects unsupported/non-Boolean preference input before transport', async () => {
   await expect(service.updateNotificationPreference('enabled', true)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
   await expect(service.updateNotificationPreference('push', 'yes')).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });

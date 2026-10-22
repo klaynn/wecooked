@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
-import { Buffer } from 'buffer';
+import { toBase64Url } from '../utils/base64url';
 
 const STORAGE_KEY = 'wecooked.pushInstallation.v1';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -59,7 +59,7 @@ export async function createInstallationRecord() {
   return {
     version: 1,
     installationId: uuidFrom(idBytes),
-    bindingCredential: Buffer.from(credentialBytes).toString('base64url'),
+    bindingCredential: toBase64Url(credentialBytes),
     bindingGeneration: 1,
   };
 }

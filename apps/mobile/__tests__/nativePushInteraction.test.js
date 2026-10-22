@@ -238,6 +238,32 @@ it('granted permission registers the exact project token and runtime rotation ad
   renderer.unmount();
 });
 
+it('a native device token event never re-runs registration (getExpoPushTokenAsync re-emits it after every fetch)', async () => {
+  let tokenListener;
+  Notifications.addPushTokenListener.mockImplementation((listener) => {
+    tokenListener = listener;
+    return { remove: jest.fn() };
+  });
+  Notifications.getPermissionsAsync.mockResolvedValue({ status: 'granted', granted: true, canAskAgain: true });
+  Notifications.getExpoPushTokenAsync.mockResolvedValue({ data: 'ExpoPushToken[first]' });
+  mockPreferences = { push: true };
+  mockAuth = loggedInAuth();
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(<NativePushProvider><React.Fragment /></NativePushProvider>);
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  const fetches = Notifications.getExpoPushTokenAsync.mock.calls.length;
+  await act(async () => {
+    tokenListener({ type: 'android', data: 'fcm-native-device-token:APA91bExample' });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(Notifications.getExpoPushTokenAsync).toHaveBeenCalledTimes(fetches);
+  renderer.unmount();
+});
+
 it('a non-requestable denial never prompts or obtains a token and unregisters the exact persisted binding', async () => {
   const record = await pushInstallationStore.createInstallationRecord();
   pushInstallationStore.loadInstallationRecord.mockResolvedValue({ kind: 'valid', record });

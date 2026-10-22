@@ -110,11 +110,22 @@ function validStringArray(value) {
   return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
 }
 
+const PUBLIC_USER_KEYS = [
+  'id', 'name', 'email', 'avatarUrl', 'bio', 'cookingLevel', 'role', 'status',
+  'preferences', 'authIdentities', 'emailVerified', 'createdAt', 'updatedAt',
+];
+
+// The account-settings API also returns `pendingEmailChange` (null or { email, expiresAt }); rejecting it
+// made every preference save look like a failure even though the server had applied it.
+function validPendingEmailChange(value) {
+  return value === null || (exact(value, ['email', 'expiresAt'])
+    && typeof value.email === 'string' && !!value.email && timestamp(value.expiresAt));
+}
+
 function validPublicUser(user) {
-  if (!exact(user, [
-    'id', 'name', 'email', 'avatarUrl', 'bio', 'cookingLevel', 'role', 'status',
-    'preferences', 'authIdentities', 'emailVerified', 'createdAt', 'updatedAt',
-  ])) return false;
+  const hasPending = record(user) && Object.prototype.hasOwnProperty.call(user, 'pendingEmailChange');
+  if (!exact(user, hasPending ? [...PUBLIC_USER_KEYS, 'pendingEmailChange'] : PUBLIC_USER_KEYS)) return false;
+  if (hasPending && !validPendingEmailChange(user.pendingEmailChange)) return false;
   const notifications = user.preferences?.notifications;
   return objectId(user.id)
     && typeof user.name === 'string' && !!user.name

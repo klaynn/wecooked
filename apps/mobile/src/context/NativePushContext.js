@@ -21,6 +21,11 @@ const IS_NATIVE = Platform.OS === 'ios' || Platform.OS === 'android';
 const PROJECT_ID = '2fd3ccda-ee13-4acb-9766-7f892c50fc09';
 const CHANNEL_ID = 'general';
 
+// Diagnostic only: name/code/message of a failed push step. Never logs tokens or credentials.
+function logPushFailure(stage, err) {
+  console.warn(`[push] ${stage} failed`, err?.name, err?.code, err?.status, err?.message);
+}
+
 async function rotateLostContinuity(stillCurrent = () => true) {
   if (!stillCurrent()) return null;
   try { await Notifications.unregisterForNotificationsAsync(); } catch { /* best effort */ }
@@ -179,7 +184,8 @@ export function NativePushProvider({ children }) {
         return;
       }
       await registerCurrentToken(undefined, { captured, operation });
-    } catch {
+    } catch (err) {
+      logPushFailure('reconcile', err);
       if (owned(captured, operation)) {
         setStatus('error');
         setError('Push notifications are unavailable. Please retry.');
@@ -259,10 +265,16 @@ export function NativePushProvider({ children }) {
   useEffect(() => {
     if (!IS_NATIVE) return undefined;
     const tokenSubscription = Notifications.addPushTokenListener((token) => {
+      // getExpoPushTokenAsync() re-emits the native FCM/APNs device token after every fetch. Reacting to
+      // it would re-run registration forever, cancelling each attempt before it can finish. Expo's own
+      // auto-registration already syncs native token changes, so only an Expo-format token is acted on.
+      const providedToken = tokenValue(token);
+      if (!providedToken) return;
       if (stateRef.current.ownerId && stateRef.current.pushEnabled) {
         const captured = captureLifecycle();
         const operation = ++lifecycleOperationRef.current;
-        void registerCurrentToken(tokenValue(token), { captured, operation }).catch(() => {
+        void registerCurrentToken(providedToken, { captured, operation }).catch((err) => {
+          logPushFailure('token-refresh', err);
           if (owned(captured, operation)) {
             setStatus('error');
             setError('Push notifications are unavailable. Please retry.');
