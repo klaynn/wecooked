@@ -41,6 +41,8 @@ export default function RecipeAuthoringWizard({ recipe, onClose, onSaved, onPubl
   const pill = !state.recipeId ? ['Not saved yet', ''] : reviewing ? [reviewing.label, 'is-review']
     : state.publicationStatus === 'draft' ? ['Draft', ''] : ['Published', 'is-live'];
   const saveText = !state.recipeId ? 'Not saved yet' : authoring.dirty ? 'Unsaved changes' : 'All changes saved';
+  // A brand-new recipe opens on the overview, like every other recipe.
+  useEffect(() => { if (!recipe?.id) authoring.setStep('review'); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (Object.keys(state.fieldErrors).length) dialogRef.current?.querySelector('[aria-invalid="true"]')?.focus();
   }, [state.fieldErrors]);

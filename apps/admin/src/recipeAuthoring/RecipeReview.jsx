@@ -146,6 +146,7 @@ export default function RecipeReview({
         </div>
         <section className="wc-hub-list" aria-labelledby="readiness-heading">
           <div className="wc-hub-listhead"><h3 id="readiness-heading">What to fill in</h3><small>{HUB_ROWS.filter(([step]) => readiness.sections[step]?.complete).length} of {HUB_ROWS.length} done</small></div>
+          {!recipeMeta?.recipeId && onNavigate && !readOnly && <div className="wc-hub-start"><b>Already have the recipe online?</b><span>Paste the page address and we fill in what we can. You can change anything after.</span><button type="button" className="wc-btn-secondary" onClick={() => onNavigate('basics')}>Start from a link</button></div>}
           <p className="wc-review-summary" role="status">{(() => {
             const todo = Object.values(readiness.sections).filter((item) => !item.complete).length;
             return todo === 0 ? 'All sections are filled in. You can publish when you are happy with it.' : `${todo} ${todo === 1 ? 'section needs' : 'sections need'} attention. Tap one to fix it.`;

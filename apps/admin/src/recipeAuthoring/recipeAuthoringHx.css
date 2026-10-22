@@ -93,3 +93,8 @@
   .wc-admin.wc-staff-authenticated .wc-author-hx.is-focus .wc-author-column > main { padding: 8px 16px 20px; }
   .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-stephead { padding: 6px 16px 0; }
 }
+
+.wc-hub-start { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
+.wc-hub-start b { font-size: 16px; }
+.wc-hub-start span { font-size: 14px; color: var(--text-secondary); }
+.wc-hub-start button { margin-top: 6px; min-height: 44px; }
