@@ -102,6 +102,8 @@ export function SpicePreview({
   const savedBaseline = state.saved?.cooking?.defaultSpiceLevel;
   const baselineSaved = FLAME_LEVELS.includes(savedBaseline);
   const unsavedBaseline = FLAME_LEVELS.includes(formBaseline) && formBaseline !== (baselineSaved ? savedBaseline : '');
+  const waitingOnSave = Boolean(onSaveRecipe) && formDirty && Boolean(state.recipeId)
+    && typeof blocked === 'string' && blocked.startsWith('Save or discard');
   const key = JSON.stringify([contextKey, current.marks, base, targets]);
   const identity = useRef({ key });
   const flight = useRef(null);
@@ -112,6 +114,8 @@ export function SpicePreview({
   const privateFlight = useRef(null);
   const metadataFlight = useRef(null);
   const [heatSaveError, setHeatSaveError] = useState('');
+  // Ticks made while recipe edits are still unsaved. They are kept here and applied once those edits save.
+  const [pendingTicks, setPendingTicks] = useState([]);
   const [heatSaving, setHeatSaving] = useState(false);
   const formDirtyRef = useRef(formDirty);
   formDirtyRef.current = formDirty;
@@ -180,6 +184,18 @@ export function SpicePreview({
     onGenerationStarted();
     if (canPreview) void request();
   }, [generateRequested]);
+  // Once the edits are saved the rows match again, so the ticks made earlier become real selections.
+  useEffect(() => {
+    if (!pendingTicks.length || blocked || !heatRowsMatch || privateBusy) return;
+    const rows = state.saved?.ingredients || [];
+    const marks = [...new Set(pendingTicks)].filter((index) => /^[a-f\d]{24}$/i.test(rows[index]?.ingredient?.id || '')
+      && rows[index]?.unit !== TO_TASTE_UNIT).sort((a, b) => a - b);
+    setPendingTicks([]);
+    if (!marks.length) return;
+    identity.current = { key: null };
+    flight.current = null;
+    setSelection({ owner: context.current, marks: [...new Set([...current.marks, ...marks])].sort((a, b) => a - b), anchor: current.anchor });
+  }, [pendingTicks, blocked, heatRowsMatch, privateBusy]); // eslint-disable-line react-hooks/exhaustive-deps
   const discard = () => {
     if (privateFlight.current || identity.current !== visible?.identity) return;
     identity.current = { key: null };
@@ -602,22 +618,24 @@ export function SpicePreview({
           These tick boxes unlock once the baseline above is saved.
         </p>}
         {blocked && !unsavedBaseline && state.recipeId && <div className="wc-spice-save-baseline" role="status">
-          <p>{formDirty && onSaveRecipe ? 'You have edits that aren’t saved yet. Save them, then tick the heat ingredients.' : 'Ingredients can’t be ticked yet. ' + blocked}</p>
+          <p>{formDirty && onSaveRecipe ? 'You have edits that aren’t saved yet. Tick the heat ingredients now; your ticks are kept and applied when you save.' : 'Ingredients can’t be ticked yet. ' + blocked}</p>
           {formDirty && onSaveRecipe && <button type="button" className="wc-btn-primary" disabled={Boolean(busy)}
-            onClick={onSaveRecipe}>Save edits and continue</button>}
+            onClick={onSaveRecipe}>{pendingTicks.length ? 'Save edits and keep my ticks' : 'Save edits and continue'}</button>}
         </div>}
         {!blocked && privateBusy && <p className="wc-spice-inline-status" role="status">Working… ingredients unlock in a moment.</p>}
         <ul className="wc-spice-checklist">{formRows.map((row, index) => {
           const ingredientId = row.ingredient?.id || '';
           if (!/^[a-f\d]{24}$/i.test(ingredientId)) return null;
           const name = row.ingredient?.name || 'Ingredient ' + (index + 1);
-          const checked = heatRowsMatch && current.marks.includes(index);
+          const checked = waitingOnSave ? pendingTicks.includes(index) : heatRowsMatch && current.marks.includes(index);
           const noAmount = row.unit === TO_TASTE_UNIT;
           return <li key={index}><label className={checked ? 'is-checked' : ''}>
             <input type="checkbox" aria-label={'Adjust with Spice Level — ' + name + ', usage ' + (index + 1)}
-              disabled={Boolean(blocked || privateBusy || !state.recipeId || !heatRowsMatch || (noAmount && !checked))}
+              disabled={waitingOnSave ? Boolean(privateBusy || busy || noAmount) : Boolean(blocked || privateBusy || !state.recipeId || !heatRowsMatch || (noAmount && !checked))}
               checked={checked}
-              onChange={(event) => setMark(index, event.target.checked)} />
+              onChange={(event) => waitingOnSave
+                ? setPendingTicks((previous) => event.target.checked ? [...new Set([...previous, index])] : previous.filter((value) => value !== index))
+                : setMark(index, event.target.checked)} />
             <Flame size={13} aria-hidden="true" />
             <span>{name}{noAmount ? <small className="wc-heat-tag">“To taste” has no amount to scale</small>
               : looksSpicy(row.ingredient) && <small className="wc-heat-tag">Usually adds heat</small>}</span>

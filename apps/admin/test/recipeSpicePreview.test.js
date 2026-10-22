@@ -448,9 +448,15 @@ test('when ticking waits on unsaved edits, one Save button appears beside the ch
   const edited = recipeAuthoringReducer(original, { type: 'CHANGE', field: 'servings', value: '5' });
   const h = harness({ state: edited, change: () => {}, onSaveRecipe: () => { saves += 1; } });
   const out = text(h.render());
-  assert.match(out, /You have edits that aren’t saved yet\. Save them, then tick the heat ingredients\./);
-  assert.equal(label(h, heatLabel(0)).props.disabled, true);
-  button(h, 'Save edits and continue').props.onClick();
+  assert.match(out, /You have edits that aren’t saved yet\. Tick the heat ingredients now/);
+  // Ticking is allowed while edits are unsaved: the tick is kept and shown as checked.
+  const box = () => { const list = nodes(h.render()).find((node) => node.type === 'ul' && node.props.className === 'wc-spice-checklist');
+    return nodes(list).find((node) => node.type === 'input' && node.props.type === 'checkbox'); };
+  assert.equal(box().props.disabled, false);
+  assert.equal(box().props.checked, false);
+  box().props.onChange({ target: { checked: true } });
+  assert.equal(box().props.checked, true);
+  button(h, 'Save edits and keep my ticks').props.onClick();
   assert.equal(saves, 1);
   h.unmount();
   // A clean recipe shows no such message and the boxes are live.
