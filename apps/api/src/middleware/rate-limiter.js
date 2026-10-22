@@ -1,7 +1,12 @@
-const rateLimit = require('express-rate-limit');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const { AppError } = require('../shared/errors/app-error');
 const crypto = require('node:crypto');
 const { loadEnv } = require('../config/env');
+const { getClientIp } = require('./client-ip');
+
+function clientIpRateLimitKey(req) {
+  return ipKeyGenerator(getClientIp(req) || 'unknown');
+}
 
 /**
  * Wraps express-rate-limit so a limited request is routed through the same
@@ -15,6 +20,7 @@ function createRateLimiter(options) {
   return rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
+    keyGenerator: clientIpRateLimitKey,
     ...options,
     handler: (req, res, next) => {
       next(
@@ -161,7 +167,7 @@ function createAuditReadRateLimiter() {
 const auditReadRateLimiter = createAuditReadRateLimiter();
 
 // Single-process anonymous budget. Keys are hashed from Express's normalized
-// req.ip and evicted at the end of their fixed window.
+// the resolved client IP and evicted at the end of their fixed window.
 function createAnonymousAuditBudget({ now = Date.now, key = () => loadEnv().audit.sourceHashKey } = {}) {
   const sources = new Map();
   let minute = -1;
@@ -170,7 +176,7 @@ function createAnonymousAuditBudget({ now = Date.now, key = () => loadEnv().audi
     const time = now();
     const currentMinute = Math.floor(time / 60000);
     if (currentMinute !== minute) { minute = currentMinute; minuteCount = 0; }
-    const source = crypto.createHmac('sha256', key()).update(String(req.ip || '')).digest('hex');
+    const source = crypto.createHmac('sha256', key()).update(String(getClientIp(req))).digest('hex');
     const window = Math.floor(time / 900000);
     for (const [hash, state] of sources) if (state.window !== window) sources.delete(hash);
     const state = sources.get(source) || { window, count: 0 };
@@ -200,6 +206,7 @@ const {
 
 module.exports = {
   createRateLimiter,
+  clientIpRateLimitKey,
   authenticatedUserKey,
   MODERATOR_APPLY_RATE_LIMITS,
   RECIPE_IMAGE_UPLOAD_RATE_LIMIT,

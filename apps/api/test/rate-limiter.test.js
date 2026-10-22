@@ -49,6 +49,7 @@ test('audit read limiter is a dedicated per-user 60/15-minute limiter', async ()
 });
 const { errorMiddleware } = require('../src/middleware/error.middleware');
 const { createApp, configureProxyTrust } = require('../src/app');
+const { getClientIp } = require('../src/middleware/client-ip');
 
 // A tiny test-only app with a 1-request limit, so the standardized 429
 // behavior can be proven with two requests instead of hundreds.
@@ -56,7 +57,7 @@ function buildTestApp({ nodeEnv = 'test' } = {}) {
   const app = express();
   configureProxyTrust(app, nodeEnv);
   app.use(createRateLimiter({ windowMs: 60_000, limit: 1 }));
-  app.get('/ping', (req, res) => res.json({ success: true, data: { pong: true, ip: req.ip } }));
+  app.get('/ping', (req, res) => res.json({ success: true, data: { pong: true, ip: getClientIp(req) } }));
   app.use(errorMiddleware);
   return app;
 }
@@ -74,46 +75,63 @@ test('requests beyond the limit receive the standard 429 error envelope', async 
   assert.equal(second.body.error.message, 'Too many requests. Please try again later.');
 });
 
-test('Render proxy trust uses the first forwarded address as the intended client IP', async () => {
+test('production uses the trusted Render ingress address and disables Express proxy trust', async () => {
   const app = buildTestApp({ nodeEnv: 'production' });
 
   const response = await request(app)
     .get('/ping')
+    .set('CF-Connecting-IP', '203.0.113.10')
     .set('X-Forwarded-For', '203.0.113.10, 198.51.100.99');
 
   assert.equal(response.status, 200);
   assert.equal(response.body.data.ip, '203.0.113.10');
+  assert.equal(app.get('trust proxy'), false);
 });
 
-test('changing trailing spoofed forwarding entries cannot bypass a client rate limit', async () => {
+test('changing any X-Forwarded-For entry cannot bypass a client rate limit', async () => {
   const app = buildTestApp({ nodeEnv: 'production' });
 
   const first = await request(app)
     .get('/ping')
+    .set('CF-Connecting-IP', '203.0.113.10')
     .set('X-Forwarded-For', '203.0.113.10, 198.51.100.1');
   const second = await request(app)
     .get('/ping')
-    .set('X-Forwarded-For', '203.0.113.10, 192.0.2.200');
+    .set('CF-Connecting-IP', '203.0.113.10')
+    .set('X-Forwarded-For', '192.0.2.200, 198.51.100.2');
 
   assert.equal(first.status, 200);
   assert.equal(second.status, 429);
   assert.equal(second.body.error.code, 'RATE_LIMIT_EXCEEDED');
 });
 
-test('proxied rate-limit keys remain independent for different intended clients', async () => {
+test('trusted ingress addresses have independent rate-limit keys', async () => {
   const app = buildTestApp({ nodeEnv: 'production' });
 
   const firstClient = await request(app)
     .get('/ping')
+    .set('CF-Connecting-IP', '203.0.113.10')
     .set('X-Forwarded-For', '203.0.113.10, 198.51.100.1');
   const secondClient = await request(app)
     .get('/ping')
-    .set('X-Forwarded-For', '203.0.113.11, 198.51.100.1');
+    .set('CF-Connecting-IP', '203.0.113.11')
+    .set('X-Forwarded-For', '203.0.113.10, 198.51.100.1');
 
   assert.equal(firstClient.status, 200);
   assert.equal(secondClient.status, 200);
   assert.equal(firstClient.body.data.ip, '203.0.113.10');
   assert.equal(secondClient.body.data.ip, '203.0.113.11');
+});
+
+test('missing or malformed ingress addresses fall back to the socket key', async () => {
+  const app = buildTestApp({ nodeEnv: 'production' });
+  const first = await request(app).get('/ping').set('X-Forwarded-For', '203.0.113.10');
+  const second = await request(app).get('/ping')
+    .set('CF-Connecting-IP', '203.0.113.11, 192.0.2.1')
+    .set('X-Forwarded-For', '192.0.2.2');
+
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 429);
 });
 
 test('social authentication limiter definitions match the locked budgets', () => {
@@ -213,14 +231,14 @@ test('Assistant limiters have independent frozen user and IP budgets', async () 
   assert.equal(limited.body.error.code, 'RATE_LIMIT_EXCEEDED');
 });
 
-test('the existing global limiter permits 300 requests per IP and rejects request 301', async () => {
+test('the global limiter rejects request 301 while health remains available', async () => {
   const app = createApp();
   for (let count = 1; count <= 300; count += 1) {
-    const response = await request(app).get('/api/v1/health');
-    assert.equal(response.status, 200, `request ${count}`);
+    const response = await request(app).get('/api/v1/does-not-exist');
+    assert.equal(response.status, 404, `request ${count}`);
   }
 
-  const limited = await request(app).get('/api/v1/health');
+  const limited = await request(app).get('/api/v1/does-not-exist');
   assert.equal(limited.status, 429);
   assert.deepEqual(limited.body, {
     success: false,
@@ -229,4 +247,5 @@ test('the existing global limiter permits 300 requests per IP and rejects reques
       message: 'Too many requests. Please try again later.',
     },
   });
+  assert.equal((await request(app).get('/api/v1/health')).status, 200);
 });

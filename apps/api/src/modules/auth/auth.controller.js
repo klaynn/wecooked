@@ -5,6 +5,7 @@ const { sendSuccess } = require('../../shared/http/response');
 const { asyncHandler } = require('../../shared/http/async-handler');
 const auditService = require('../audit/audit.service');
 const { allowAnonymousAudit } = require('../../middleware/rate-limiter');
+const { getClientIp } = require('../../middleware/client-ip');
 
 const { CHALLENGE_INTENT } = socialAuthChallengeService;
 
@@ -16,7 +17,7 @@ function mfaClientContext(req) {
     const { AppError } = require('../../shared/errors/app-error');
     throw new AppError('MFA request is invalid.', { code: 'MFA_INVALID_REQUEST', statusCode: 400 });
   }
-  return { ip: req.ip, clientFamily: family };
+  return { ip: getClientIp(req), clientFamily: family };
 }
 
 function sendLoginResult(res, result) {
@@ -235,7 +236,7 @@ const deactivate = asyncHandler(async (req, res) => {
 
 function mfaManagementContext(req) {
   // Principal and Session are always supplied by authenticate, never body data.
-  return { userId: req.auth.userId, sessionId: req.auth.sessionId, ip: req.ip };
+  return { userId: req.auth.userId, sessionId: req.auth.sessionId, ip: getClientIp(req) };
 }
 function provisioning(result, idField) {
   return { [idField]: result[idField], expiresAt: result.expiresAt,
