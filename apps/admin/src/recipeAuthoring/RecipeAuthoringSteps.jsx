@@ -573,11 +573,10 @@ export function SpicePreview({
   const stepNo = !s1Done ? 1 : !s2Done ? 2 : !s3Done ? 3 : !s4Done ? 4 : 5;
   const stepClass = (n) => 'wc-spice-step' + (stepNo === n ? ' is-current' : stepNo < n ? ' is-locked' : ' is-done');
   const badge = (n, done) => <b aria-hidden="true">{done ? '✓' : n}</b>;
-  const card = <section className={'wc-spice-card' + (spiceOn ? '' : ' is-off')} aria-labelledby="wc-spice-setup-title">
+  const card = <section id="wc-spice-card" className={'wc-spice-card' + (spiceOn ? '' : ' is-off')} aria-labelledby="wc-spice-setup-title">
     <header className="wc-spice-card-head">
       <div>
-        <span className="wc-spice-eyebrow">Spice levels · optional</span>
-        <h3 id="wc-spice-setup-title">Does this recipe have different spice levels?</h3>
+        <h3 id="wc-spice-setup-title">Spice levels <span className="wc-spice-opt">Optional</span></h3>
       </div>
       <div className="wc-spice-choice" role="group" aria-label="Does this recipe have different spice levels?">
         <button type="button" className="wc-spice-choice-btn" aria-pressed={!spiceOn}
@@ -1120,8 +1119,8 @@ const QUANTITY_QUICK = [['¼', '1/4'], ['½', '1/2'], ['¾', '3/4'], ['1', '1'],
 const presetLabel = (minutes) => (minutes >= 60 ? `${minutes / 60 % 1 ? (minutes / 60).toFixed(1) : minutes / 60} hr` : `${minutes} min`);
 
 // Tap-to-choose group for single-value fields (tap the chosen one again to clear it).
-function ChoiceChips({ label, field, options, value, onChange, error, disabled, hint }) {
-  return <fieldset className="wc-choice" aria-invalid={Boolean(error)} tabIndex={error ? -1 : undefined}
+function ChoiceChips({ label, field, options, value, onChange, error, disabled, hint, segmented = false }) {
+  return <fieldset className={'wc-choice' + (segmented ? ' wc-choice-seg' : '')} aria-invalid={Boolean(error)} tabIndex={error ? -1 : undefined}
     aria-describedby={error ? fieldErrorId(field) : undefined}>
     <legend>{label}</legend>
     {hint && <p className="wc-author-hint">{hint}</p>}
@@ -1332,9 +1331,9 @@ if (currentStep === 'instructions') {    const move = (from, to) => { const rows
 <label className="wc-author-instruction-field">
 <span className="wc-visually-hidden">Instruction {index + 1}
 </span>
-<textarea rows="3" value={text} maxLength={MAX_INSTRUCTION_LENGTH} disabled={busy} aria-label={`Instruction ${index + 1}`} {...fieldErrorProps(fieldErrors, `instructions.${index}`)} onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && form.instructions.length < MAX_INSTRUCTIONS) { e.preventDefault(); change('instructions', [...form.instructions.slice(0, index + 1), '', ...form.instructions.slice(index + 1)]); } }} onChange={(e) => change('instructions', form.instructions.map((value, i) => i === index ? e.target.value : value))} />
+<textarea rows={1} ref={(el) => { if (el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 2 + 'px'; } }} value={text} maxLength={MAX_INSTRUCTION_LENGTH} disabled={busy} aria-label={`Instruction ${index + 1}`} {...fieldErrorProps(fieldErrors, `instructions.${index}`)} onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && form.instructions.length < MAX_INSTRUCTIONS) { e.preventDefault(); change('instructions', [...form.instructions.slice(0, index + 1), '', ...form.instructions.slice(index + 1)]); } }} onChange={(e) => change('instructions', form.instructions.map((value, i) => i === index ? e.target.value : value))} />
 <FieldError field={`instructions.${index}`} message={fieldErrors[`instructions.${index}`]} />
-<span className="wc-author-hint wc-author-count">{text.length}/{MAX_INSTRUCTION_LENGTH}</span>
+{text.length > MAX_INSTRUCTION_LENGTH * 0.8 && <span className="wc-author-hint wc-author-count">{text.length}/{MAX_INSTRUCTION_LENGTH}</span>}
 </label>        <div>
 <button type="button" aria-label="Move up" disabled={index === 0 || busy} onClick={() => move(index, index - 1)}>
 <ArrowUp size={14} />
@@ -1356,7 +1355,7 @@ if (currentStep === 'instructions') {    const move = (from, to) => { const rows
   return <div className="wc-author-fields wc-author-details wc-details-v2">
     <section className="wc-quick" aria-label="Essentials">
       <h3 className="wc-author-group">The basics</h3>
-      <ChoiceChips label="Difficulty" field="difficulty" options={RECIPE_DIFFICULTIES} value={form.difficulty}
+      <ChoiceChips label="Difficulty" field="difficulty" options={RECIPE_DIFFICULTIES} value={form.difficulty} segmented
         error={fieldErrors.difficulty} disabled={busy} onChange={(value) => change('difficulty', value)} />
 
       <div className="wc-quick-grid">
@@ -1405,7 +1404,7 @@ if (currentStep === 'instructions') {    const move = (from, to) => { const rows
       </div>
 
       <h3 className="wc-author-group">Where it fits</h3>
-      <ChoiceChips label="Category" field="category" options={RECIPE_CATEGORIES} value={form.category}
+      <ChoiceSelect label="Category" field="category" options={RECIPE_CATEGORIES} value={form.category} placeholder="Not specified"
         error={fieldErrors.category} disabled={busy} onChange={(value) => change('category', value)} />
       <ChoiceSelect label="Region" field="region" options={RECIPE_REGIONS} value={form.region} placeholder="Not specified"
         error={fieldErrors.region} disabled={busy} onChange={(value) => change('region', value)} />

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, CheckCircle2, ChevronRight, CircleAlert, Clock, ListChecks, NotebookText, SlidersHorizontal, Image as ImageIcon } from 'lucide-react';
+import { Camera, Flame, CheckCircle2, ChevronRight, CircleAlert, Clock, ListChecks, NotebookText, SlidersHorizontal, Image as ImageIcon } from 'lucide-react';
 import { getRecipe } from '../recipeApi.js';
 import { categoryLabel, DIETARY_TAG_LABELS, DIFFICULTY_LABELS, regionLabel, UNIT_LABELS } from '../recipeOptions.js';
 import { NUTRIENT_FIELDS, combineDuration, formatDuration, statusLabel } from './recipeAuthoringModel.js';
@@ -159,6 +159,7 @@ export default function RecipeReview({
                 : <div key={step} className={item.complete ? 'complete' : 'incomplete'}>{content}</div>;
             })}
           </div>
+          {onNavigate && !readOnly && <div className="wc-hub-spice"><span className="wc-hub-ico"><Flame size={19} aria-hidden="true" /></span><div className="wc-hub-text"><b>Spice levels <span className="wc-hub-opt">Optional</span></b><span>{form.cooking?.spiceAlternatives?.length ? `${form.cooking.spiceAlternatives.length} spice versions set` : 'Let cooks choose mild, medium, hot or extreme.'}</span></div><button type="button" className="wc-btn-secondary" onClick={() => { onNavigate('ingredients'); setTimeout(() => document.getElementById('wc-spice-card')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 150); }}>{form.cooking?.spiceAlternatives?.length ? 'Edit' : 'Set up'}</button></div>}
           <p className="wc-author-muted">These checks guide editing. The server runs the final publish check on the saved draft.</p>
         </section>
       </div>

@@ -217,7 +217,11 @@ test('Admin metadata controls render the exact ordered Region/category labels an
     'Davao Region', 'SOCCSKSARGEN', 'Caraga',
     'Bangsamoro Autonomous Region in Muslim Mindanao (BARMM)',
   ]);
-  assert.deepEqual(chipLabels('Category'), ['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Dessert', 'Ulam', 'Soup &amp; Broth']);
+  // Category is a dropdown too, with the same explicit "unset" first choice.
+  const categorySelect = markup.match(/<select aria-label="Category"[^>]*>([\s\S]*?)<\/select>/)?.[1];
+  assert.ok(categorySelect, 'Category dropdown');
+  assert.deepEqual([...categorySelect.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((match) => match[1]),
+    ['Not specified', 'Breakfast', 'Lunch', 'Dinner', 'Snack', 'Dessert', 'Ulam', 'Soup &amp; Broth']);
   assert.deepEqual(chipLabels('Difficulty'), ['Easy', 'Medium', 'Hard']);
   assert.ok(!markup.includes('aria-pressed="true"'), 'nothing is selected when the recipe has no value');
 });

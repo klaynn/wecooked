@@ -98,3 +98,132 @@
 .wc-hub-start b { font-size: 16px; }
 .wc-hub-start span { font-size: 14px; color: var(--text-secondary); }
 .wc-hub-start button { margin-top: 6px; min-height: 44px; }
+
+/* ===== Form controls ===== */
+/* Banner: calm, theme-aware, one compact block. */
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-published-warning { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin: 10px auto 0; max-width: 740px; width: calc(100% - 48px); box-sizing: border-box; padding: 10px 14px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-elevated); color: var(--text-secondary); font-size: 13px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-published-warning strong { color: var(--text-primary); }
+.wc-admin.wc-staff-authenticated .wc-author-hx.is-overview .wc-author-published-warning { max-width: 1040px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-statusstrip { padding: 0; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-statusstrip:empty { display: none; }
+
+/* Difficulty: three big segments. */
+.wc-choice-seg .wc-choice-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.wc-choice-seg .wc-chip { min-height: 46px; border-radius: 12px; font-size: 15px; }
+
+/* Facts: time and servings in a roomy two-column grid, quick picks demoted under the fields. */
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-quick-grid > fieldset:last-child { grid-column: 1 / -1; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-quick-grid .wc-choice { display: flex; flex-direction: column; gap: 8px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-quick-grid .wc-choice > legend { margin-bottom: 8px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-quick-grid .wc-choice > .wc-choice-row[aria-label$="presets"] { order: 3; opacity: .9; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-quick-grid .wc-chip { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-inline-field { font-size: 13px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-inline-field input { min-height: 46px; border-radius: 12px; font-size: 16px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-stepper-input { display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px auto; gap: 8px; align-items: center; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-stepper-input > button { width: 46px; height: 46px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-servings-field input { width: 100%; text-align: center; font-size: 18px; font-weight: 700; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-group { margin: 10px 0 0; padding-top: 18px; border-top: 1px solid var(--border); font-size: 13px; letter-spacing: 0; text-transform: none; color: var(--text-primary); font-weight: 700; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-group:first-child { border-top: 0; padding-top: 0; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-tag-chips .wc-chip-check > span { min-height: 38px; padding: 0 15px; font-size: 14px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-choice-select select { width: 100%; }
+
+/* Ingredients: one tidy row per ingredient. */
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-panel { border: 0; padding: 0; background: transparent; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-heading { margin-bottom: 8px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-card { padding: 14px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-card:last-child { border-bottom: 1px solid var(--border); }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main { grid-template-columns: minmax(0, 1.6fr) minmax(0, .7fr) minmax(0, .8fr) 40px; align-items: end; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > .wc-icon-btn { align-self: end; margin-bottom: 3px; background: transparent; color: var(--clay); width: 40px; height: 40px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main input:not([type="checkbox"]), .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main select { min-height: 46px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-picker-field input { padding-left: 12px; padding-right: 36px; line-height: 1.2; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-qty-quick { margin-top: 6px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-qty-quick button { min-height: 28px; min-width: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--text-secondary); font-size: 12px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-ingredient-extra > summary { min-height: 36px; display: flex; align-items: center; color: var(--text-secondary); font-size: 13px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-add-row { min-height: 46px; width: 100%; border: 1.5px dashed var(--border-strong); background: transparent; color: var(--primary); font-weight: 600; justify-content: center; }
+
+/* Method: roomy numbered steps. */
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-instruction { grid-template-columns: 34px minmax(0, 1fr) auto; gap: 12px; margin-bottom: 14px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-instruction > span:first-child { width: auto; height: auto; background: none; border: 0; border-radius: 0; font-size: 26px; line-height: 44px; font-weight: 700; color: var(--accent); text-align: right; letter-spacing: -.02em; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-instruction textarea { min-height: 46px; resize: none; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-instruction > div:last-child { display: flex; gap: 2px; align-items: flex-start; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-instruction > div:last-child button { width: 40px; height: 40px; border: 0; background: transparent; color: var(--text-secondary); border-radius: 10px; display: grid; place-items: center; cursor: pointer; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-instruction > div:last-child button:hover:not(:disabled) { background: var(--surface-strong); color: var(--text-primary); }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-section-intro p { margin: 0 0 8px; font-size: 13px; color: var(--text-muted); }
+
+/* ===== Spice section ===== */
+.wc-hub-spice { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 1.5px dashed var(--border-strong); border-radius: 16px; }
+.wc-hub-spice .wc-hub-ico { color: var(--clay); }
+.wc-hub-spice .wc-hub-text { flex: 1; min-width: 0; }
+.wc-hub-spice .wc-hub-text > span:not(.wc-hub-opt) { white-space: normal; }
+.wc-hub-opt, .wc-spice-opt { display: inline-block; margin-left: 8px; padding: 1px 9px; border-radius: 999px; background: var(--surface-strong); color: var(--text-secondary); font-size: 11px; font-weight: 600; vertical-align: middle; }
+.wc-hub-spice button { min-height: 44px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-card { margin-top: 24px; padding: 20px; border-radius: 16px; background: var(--surface); }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-card-head h3 { margin: 0; font-size: 18px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-explainer { font-size: 14px; line-height: 1.55; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-explainer small { display: block; margin-top: 6px; color: var(--text-muted); }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-choice-btn { min-height: 44px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-card .wc-spice-step { padding: 20px 0 20px 48px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-card .wc-spice-step h4 { font-size: 16px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-card .wc-spice-step h4 b { width: 28px; height: 28px; font-size: 13px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-level-btn { min-height: 46px; border-radius: 12px; font-size: 15px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-checklist label { min-height: 48px; border-radius: 12px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-table th, .wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-table td { padding: 12px 10px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-cell-input input { min-height: 42px; width: 78px; text-align: center; border-radius: 10px; font-size: 15px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-card :is(.wc-btn-primary, .wc-btn-secondary) { min-height: 44px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-draft-access { order: 99; margin-top: 16px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-spice-layout.is-review { display: flex; flex-direction: column; }
+
+@media (max-width: 760px) {
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-quick-grid { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > .wc-author-picker-field { grid-column: 1 / -1; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > .wc-qty { grid-column: 1; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > label:not(.wc-heat-usage-control) { grid-column: 2; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > .wc-icon-btn { grid-column: 3; width: 44px; height: 44px; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-card { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-card .wc-author-row-number { display: none; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-instruction { grid-template-columns: 26px minmax(0, 1fr); }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-instruction > div:last-child { grid-column: 2; justify-content: flex-end; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-published-warning { width: calc(100% - 32px); }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-card { padding: 14px; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-card .wc-spice-step { padding-left: 40px; }
+  .wc-hub-spice { flex-wrap: wrap; }
+}
+
+/* Polish after visual check */
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-published-warning { max-width: 692px; width: calc(100% - 48px); }
+.wc-admin.wc-staff-authenticated .wc-author-hx.is-overview .wc-author-published-warning { max-width: 1044px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main { align-items: start; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > .wc-icon-btn { align-self: start; margin-top: 25px; margin-bottom: 0; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-card .wc-author-row-number { margin-top: 30px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-picker-field::before { content: 'Ingredient'; display: block; margin-bottom: 4px; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-ipick-selected { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 46px; box-sizing: border-box; padding: 0 6px 0 12px; border: 1px solid var(--input-border); border-radius: 12px; background: var(--input-background); font-size: 16px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-ipick-clear { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-ipick-clear:hover { background: var(--surface-strong); }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-ipick-input input { min-height: 46px; width: 100%; box-sizing: border-box; }
+@media (max-width: 760px) {
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > .wc-icon-btn { margin-top: 25px; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-published-warning { width: calc(100% - 32px); }
+}
+@media (max-width: 760px) {
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-card { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-card > * { grid-column: 1 / -1; min-width: 0; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main { grid-template-columns: minmax(0, 1fr) 44px; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > .wc-author-picker-field { grid-column: 1 / -1; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > .wc-qty { grid-column: 1 / -1; display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; align-items: end; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > .wc-qty .wc-qty-quick { margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > label:not(.wc-heat-usage-control) { grid-column: 1; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > .wc-icon-btn { grid-column: 2; margin-top: 25px; }
+}
+@media (max-width: 760px) {
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > .wc-author-picker-field { grid-column: 1; grid-row: 1; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > .wc-icon-btn { grid-column: 2; grid-row: 1; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > .wc-qty { grid-column: 1 / -1; grid-row: 2; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-ingredient-main > label:not(.wc-heat-usage-control) { grid-column: 1 / -1; grid-row: 3; }
+}
+@media (max-width: 760px) {
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-card .wc-spice-step { padding-left: 0; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-card .wc-spice-step h4 { padding-left: 38px; min-height: 28px; line-height: 1.3; margin: 0; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-spice-card .wc-spice-step h4 b { top: 20px; }
+}

@@ -42,7 +42,7 @@ test('essentials come first and show the saved choices as selected chips', () =>
     servings: '4', region: 'calabarzon', category: 'dinner', dietaryTags: ['vegan'],
   });
   assert.deepEqual(pressed(markup, 'Difficulty'), ['Medium']);
-  assert.deepEqual(pressed(markup, 'Category'), ['Dinner']);
+  assert.match(markup, /<option value="dinner" selected="">Dinner<\/option>/);
   assert.match(markup, /<option value="calabarzon" selected="">CALABARZON<\/option>/);
   assert.deepEqual(pressed(markup, 'Prep time presets'), ['15 min']);
   assert.deepEqual(pressed(markup, 'Cooking time presets'), ['1.5 hr']);
@@ -68,13 +68,12 @@ test('technical extras start collapsed with a plain status, and open themselves 
 
 test('a field error on a chip group marks the group invalid and shows the message', () => {
   const markup = detailsMarkup({}, { category: 'Choose a supported category.' });
-  assert.match(markup, /<fieldset class="wc-choice" aria-invalid="true"[^>]*><legend>Category<\/legend>/);
+  assert.match(markup, /<fieldset class="wc-choice wc-choice-select" aria-invalid="true"[^>]*><legend>Category /);
   assert.match(markup, /Choose a supported category\./);
 });
 
 test('every approved option is offered and nothing is selected for an empty recipe', () => {
   const markup = detailsMarkup();
   assert.match(markup, /<option value="" selected="">Not specified<\/option>/);
-  assert.equal(pressed(markup, 'Category').length, 0);
   assert.equal(pressed(markup, 'Difficulty').length, 0);
 });

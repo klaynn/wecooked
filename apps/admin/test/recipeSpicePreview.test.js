@@ -145,7 +145,7 @@ test('zero-selection view is compact and generation has an explicit state transi
   const calls = mockBackend(t);
   const current = state();
   const h = harness({ state: current });
-  assert.match(text(h.render()), /Does this recipe have different spice levels/);
+  assert.match(text(h.render()), /Spice levels Optional/);
   assert.doesNotMatch(text(h.render()), /Status not refreshed|Select one level|Target spice level/);
   const plainReview = harness({ state: current, view: 'review',
     children: React.createElement('p', null, 'Review the Recipe') });
@@ -328,7 +328,7 @@ test('spice section starts behind a Yes/No question and shows four baseline butt
   const raw = rawRecipe(); raw.cooking = null;
   const h = harness({ state: state(raw), change: () => {} });
   const first = text(h.render());
-  assert.match(first, /Does this recipe have different spice levels/);
+  assert.match(first, /Spice levels Optional/);
   assert.doesNotMatch(first, /How spicy is the recipe as written/);
   assert.equal(nodes(h.render()).some((node) => node.props?.className === 'wc-heat-usage-control'), false);
   button(h, 'Yes, mild to extreme').props.onClick();
