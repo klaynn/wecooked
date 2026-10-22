@@ -16,12 +16,25 @@ function notConfiguredError() {
   });
 }
 
+// The assistant stays free of persistence: whoever wires the API registers a usage
+// listener here (see routes/v1.routes.js) and is told about each billable provider call.
+let usageListener = null;
+function setUsageListener(listener) {
+  usageListener = typeof listener === 'function' ? listener : null;
+}
+
 function createAssistantService({
   getConfig = () => loadEnv().openai,
   requestReply = openAiProvider.requestAssistantReply,
   log = (entry) => console.info(entry),
   now = Date.now,
+  recordUsage = (entry) => usageListener?.(entry),
 } = {}) {
+  // Usage bookkeeping must never break or slow a chat reply.
+  const spend = (feature, usage) => {
+    if (!usage) return;
+    Promise.resolve().then(() => recordUsage({ feature, ...usage })).catch(() => {});
+  };
   return async function chat(messages) {
     const startedAt = now();
     let failureCategory;
@@ -36,22 +49,28 @@ function createAssistantService({
         log({ event: 'assistant.chat', outcome: 'refused', reason: 'blocklist', latencyMs: Math.max(0, now() - startedAt) });
         return OFF_TOPIC_REPLY;
       }
+      let scopeUsage;
       const verdict = await requestReply({
         apiKey: config.apiKey,
         model: config.model,
         messages: buildScopeContext(messages),
         instructions: SCOPE_CLASSIFIER_INSTRUCTIONS,
         maxOutputTokens: 200,
+        onUsage: (usage) => { scopeUsage = usage; },
       });
+      spend('Assistant scope check', scopeUsage);
       if (!parseScopeVerdict(verdict)) {
         log({ event: 'assistant.chat', outcome: 'refused', reason: 'classifier', latencyMs: Math.max(0, now() - startedAt) });
         return OFF_TOPIC_REPLY;
       }
+      let replyUsage;
       const reply = await requestReply({
         apiKey: config.apiKey,
         model: config.model,
         messages,
+        onUsage: (usage) => { replyUsage = usage; },
       });
+      spend('Cooking assistant', replyUsage);
       log({ event: 'assistant.chat', outcome: 'success', latencyMs: Math.max(0, now() - startedAt) });
       return reply;
     } catch (error) {
@@ -80,4 +99,4 @@ function createAssistantService({
 
 const chat = createAssistantService();
 
-module.exports = { createAssistantService, chat };
+module.exports = { createAssistantService, chat, setUsageListener };

@@ -26,7 +26,8 @@
     "provision:dev-comm7-indexes": "node scripts/provision-dev-comm7-indexes.js",
     "provision:dev-extra-indexes": "node scripts/provision-dev-extra-indexes.js",
     "provision:staging-indexes": "node scripts/provision-staging-indexes.js",
-    "create-admin": "node scripts/create-admin.js"
+    "create-admin": "node scripts/create-admin.js",
+    "create-moderator": "node scripts/create-moderator.js"
   },
   "dependencies": {
     "@js-temporal/polyfill": "0.5.1",

@@ -1,13 +1,12 @@
 import React, { Suspense, lazy, useState, useEffect } from 'react';
 import {
-  LayoutDashboard, ChefHat, Users, X, Menu, Search, Bell, Sun, Moon, Monitor,
+  LayoutDashboard, ChefHat, Users, X, Menu, Search, Bell,
   Leaf, Check, CheckCircle2, LogOut, Mail, Lock, Eye, EyeOff,
-  AlertCircle, ArrowRight, User, Settings, HelpCircle,
-  Accessibility, ChevronDown, Carrot, ShieldAlert, Replace, ShieldCheck, UserCog, ScrollText, MessagesSquare,
-  ArrowUpRight, Download, CalendarDays, ChevronRight,
+  AlertCircle, ArrowRight, User,
+  Carrot, ShieldAlert, Replace, ShieldCheck, UserCog, ScrollText, MessagesSquare,
+  ArrowUpRight, Download, CalendarDays, ChevronRight, Sparkles,
 } from 'lucide-react';
 import { useCallback, useRef } from 'react';
-import { flushSync } from 'react-dom';
 import { useBackendAuth } from './backendAuth.js';
 import IdleSessionGuard from './IdleSessionGuard.jsx';
 import { listRecipes } from './recipeApi.js';
@@ -69,47 +68,20 @@ import {
   validateStaffName,
 } from './staffContracts.js';
 import { completeStaffPasswordChange, updateStaffName } from './staffAccountActions.js';
+import { ThemeControl } from './ThemeControl.jsx';
+import { containDialogTab } from './dialogFocus.js';
+import { ProfileMenu, SettingsModal, HelpModal, DisplayModal, LogoutConfirmModal, initials } from './AccountUI.jsx';
+import AiUsageCard from './AiUsageCard.jsx';
+import AiUsageTab from './AiUsageTab.jsx';
+import { AiUsageProvider, useAiUsage } from './useAiUsage.jsx';
+
+// The account menu, dialogs, theme switch and focus trap live in their own modules; they stay
+// exported from here because other modules and tests import them from App.
+export { ThemeControl, containDialogTab, ProfileMenu };
 import { Button } from './components/ui/button.jsx';
 import { Card } from './components/ui/card.jsx';
 
 const DISPLAY_PREFS_KEY = 'wecooked-admin-display-prefs';
-
-export function ThemeControl({ value = 'system', onChange }) {
-  function changeTheme(theme, event) {
-    const rect = event.currentTarget.getBoundingClientRect();
-    const root = document.documentElement;
-    root.style.setProperty('--theme-reveal-x', `${rect.left + rect.width / 2}px`);
-    root.style.setProperty('--theme-reveal-y', `${rect.top + rect.height / 2}px`);
-    const reducedMotion = document.querySelector('.wc-admin')?.classList.contains('wc-reduce-motion')
-      || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (!document.startViewTransition || reducedMotion) {
-      onChange?.(theme);
-      return;
-    }
-    document.startViewTransition(() => flushSync(() => onChange?.(theme)));
-  }
-
-  return <div className="wc-theme-control" role="group" aria-label="Color theme">
-    {[['light', Sun], ['dark', Moon], ['system', Monitor]].map(([theme, Icon]) => (
-      <Button key={theme} variant="ghost" size="icon" aria-label={`${theme[0].toUpperCase()}${theme.slice(1)} theme`}
-        aria-pressed={value === theme} onClick={(event) => changeTheme(theme, event)}><Icon size={15} aria-hidden="true" /></Button>
-    ))}
-  </div>;
-}
-
-export function containDialogTab(event) {
-  if (event.key !== 'Tab') return;
-  const dialog = event.currentTarget;
-  const controls = Array.from(dialog.querySelectorAll('button, a[href], input, select, textarea, [tabindex]'))
-    .filter((node) => !node.disabled && node.tabIndex >= 0 && node.getClientRects().length);
-  const first = controls[0];
-  const last = controls[controls.length - 1];
-  const active = dialog.ownerDocument.activeElement;
-  if (controls.length && ((!event.shiftKey && active === last) || (event.shiftKey && active === first))) {
-    event.preventDefault();
-    (event.shiftKey ? last : first).focus();
-  }
-}
 
 export function StaffShell({ identity, navigation, account, theme, onThemeChange, activeTab, onNavigate = () => {}, children }) {
   const [narrow, setNarrow] = useState(false);
@@ -119,11 +91,12 @@ export function StaffShell({ identity, navigation, account, theme, onThemeChange
   const [searchQuery, setSearchQuery] = useState('');
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const staffNotifications = useStaffNotifications({ enabled: identity?.role === 'admin' || identity?.role === 'moderator' });
+  const aiUsage = useAiUsage({ enabled: identity?.role === 'admin' });
   const drawer = useRef(null);
   const menuTrigger = useRef(null);
   const role = identity?.role === 'admin' ? 'ADMIN' : identity?.role === 'moderator' ? 'MODERATOR' : 'STAFF';
   const searchablePages = role === 'ADMIN'
-    ? [['overview', 'Overview'], ['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['substitutions', 'Substitutions'], ['users', 'Users'], ['staff', 'Staff management'], ['community', 'Community'], ['audit-logs', 'Audit logs']]
+    ? [['overview', 'Overview'], ['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['substitutions', 'Substitutions'], ['users', 'Users'], ['staff', 'Staff management'], ['community', 'Community'], ['audit-logs', 'Audit logs'], ['ai-usage', 'AI usage']]
     : [['moderator-home', 'Overview'], ['recipes', 'Recipes'], ['ingredients', 'Ingredients'], ['substitutions', 'Substitutions']];
   const currentPage = (searchablePages.find(([id]) => id === activeTab) || searchablePages[0])[1];
   const todayLabel = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date());
@@ -165,11 +138,12 @@ export function StaffShell({ identity, navigation, account, theme, onThemeChange
     </div>
     {narrow && <Button className="wc-drawer-close" variant="ghost" size="icon" aria-label="Close navigation" onClick={() => setDrawerOpen(false)}><X size={17} /></Button>}
     <div className="wc-shell-navigation" onClick={(event) => { if (event.target.closest('button')) setDrawerOpen(false); }}>{navigation}</div>
+    {role === 'ADMIN' && <AiUsageCard state={aiUsage} />}
     <div className="wc-sidebar-footer" onClick={(event) => {
       if (event.target.closest('.wc-dropdown-item, .wc-signout-item')) setDrawerOpen(false);
     }}>{account}</div>
   </aside>;
-  return <div className="wc-shell-layout">
+  return <AiUsageProvider value={aiUsage}><div className="wc-shell-layout">
     {narrow ? <dialog ref={drawer} className="wc-nav-drawer" aria-label={`${role} navigation`} onKeyDown={containDialogTab}
       onCancel={(event) => { event.preventDefault(); setDrawerOpen(false); }}
       onClose={() => {
@@ -224,14 +198,14 @@ export function StaffShell({ identity, navigation, account, theme, onThemeChange
       {notice && <div className="wc-shell-notice" role="status"><span>{notice}</span><Button variant="ghost" size="icon" aria-label="Dismiss message" onClick={() => setNotice('')}><X size={15} /></Button></div>}
       <main className="wc-main wc-staff-main" id="staff-main">{children}</main>
     </div>
-  </div>;
+  </div></AiUsageProvider>;
 }
 
 const ADMIN_NAV = [
   ['Main', [['overview', 'Overview', LayoutDashboard]]],
   ['Catalog', [['recipes', 'Recipes', ChefHat, 'recipes'], ['ingredients', 'Ingredients', Carrot, 'ingredients'], ['substitutions', 'Substitutions', Replace, 'substitutions']]],
   ['Management', [['users', 'Users', Users, 'users'], ['staff', 'Staff management', UserCog], ['community', 'Community', MessagesSquare]]],
-  ['Monitoring', [['audit-logs', 'Audit logs', ScrollText]]],
+  ['Monitoring', [['audit-logs', 'Audit logs', ScrollText], ['ai-usage', 'AI usage', Sparkles]]],
 ];
 
 export function AdminNavigation({ tab, setTab, counts, pendingReviewCount = 0 }) {
@@ -1310,6 +1284,8 @@ function WeCookedAdminApp() {
                 onOpenSettings={() => { setSettingsOpen(true); setProfileMenuOpen(false); }}
                 onOpenHelp={() => { setHelpOpen(true); setProfileMenuOpen(false); }}
                 onOpenDisplay={() => { setDisplayOpen(true); setProfileMenuOpen(false); }}
+                theme={displayPrefs.theme}
+                onThemeChange={(theme) => updateDisplayPrefs({ theme })}
               />}>
             {tab === 'overview' && (
               <OverviewTab
@@ -1368,6 +1344,7 @@ function WeCookedAdminApp() {
             {tab === 'community' && <LazyArea><CommunityTab onAuthorityLost={refreshAuthority} /></LazyArea>}
 
             {tab === 'audit-logs' && <LazyArea><AuditLogsTab onAuthorityLost={refreshAuthority} /></LazyArea>}
+            {tab === 'ai-usage' && <AiUsageTab />}
           </StaffShell>
 
           {settingsOpen && (
@@ -1538,357 +1515,6 @@ export function ModeratorWorkspace({
           </div>
         )}
     </StaffShell>
-  );
-}
-
-function initials(name, email) {
-  const source = (name || '').trim();
-  if (source) {
-    const parts = source.split(/\s+/);
-    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-  }
-  return (email || '?').trim().slice(0, 2).toUpperCase();
-}
-
-export function ProfileMenu({
-  account, open, onToggle, onClose, onSignOut,
-  onOpenSettings, onOpenHelp, onOpenDisplay,
-}) {
-  const container = useRef(null);
-  const trigger = useRef(null);
-  useEffect(() => {
-    if (!open) return undefined;
-    const outside = (event) => { if (!container.current?.contains(event.target)) onClose(); };
-    const escape = (event) => {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(); trigger.current?.focus(); }
-    };
-    document.addEventListener('pointerdown', outside);
-    const current = container.current;
-    current?.addEventListener('keydown', escape);
-    return () => { document.removeEventListener('pointerdown', outside); current?.removeEventListener('keydown', escape); };
-  }, [open, onClose]);
-  if (!account) return null;
-
-  return (
-    <div className="wc-profile" ref={container} onBlur={(event) => {
-      if (open && !event.currentTarget.contains(event.relatedTarget)) onClose();
-    }}>
-      <button
-        ref={trigger}
-        className="wc-profile-btn"
-        onClick={onToggle}
-        aria-label={open ? 'Close account menu' : 'Open account menu'}
-        aria-expanded={open}
-        aria-controls={open ? 'wc-account-menu' : undefined}
-      >
-        <span className="wc-profile-avatar">{initials(account.name, account.email)}</span>
-        <span className="wc-profile-info">
-          <span className="wc-profile-name">{account.name || 'Admin'}</span>
-          <span className="wc-profile-email">{account.email}</span>
-        </span>
-        <ChevronDown size={15} className={`wc-profile-chevron ${open ? 'open' : ''}`} />
-      </button>
-
-      {open && (
-        <>
-          <div className="wc-profile-dropdown" id="wc-account-menu">
-            <button className="wc-dropdown-item" onClick={onOpenSettings}>
-              <Settings size={15} /> Settings &amp; privacy
-            </button>
-            <button className="wc-dropdown-item" onClick={onOpenHelp}>
-              <HelpCircle size={15} /> Help &amp; support
-            </button>
-            <button className="wc-dropdown-item" onClick={onOpenDisplay}>
-              <Accessibility size={15} /> Display &amp; accessibility
-            </button>
-            <div className="wc-dropdown-divider" />
-            <button className="wc-dropdown-item danger" onClick={onSignOut}>
-              <LogOut size={15} /> Log out
-            </button>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-function AccountDialog({ onClose, label, children }) {
-  const dialog = useRef(null);
-  useEffect(() => {
-    const current = dialog.current;
-    const restore = document.querySelector('.wc-profile-btn') || document.querySelector('.wc-mobile-menu');
-    current.showModal();
-    return () => {
-      current.close();
-      if (restore?.isConnected && restore.getClientRects().length) restore.focus();
-      else document.querySelector('.wc-mobile-menu')?.focus();
-    };
-  }, []);
-  return <dialog ref={dialog} className="wc-modal-overlay wc-account-dialog" aria-label={label} onKeyDown={containDialogTab}
-    onCancel={(event) => { event.preventDefault(); onClose(); }}
-    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>{children}</dialog>;
-}
-
-function SettingsModal({
-  account,
-  onClose,
-  onUpdateProfile,
-  onChangePassword,
-  mfa,
-  onStartMfa,
-  onConfirmMfa,
-}) {
-  const [name, setName] = useState(account.name || '');
-  const [profileFieldErrors, setProfileFieldErrors] = useState({});
-  const [profileError, setProfileError] = useState('');
-  const [profileSaved, setProfileSaved] = useState(false);
-  const [savingProfile, setSavingProfile] = useState(false);
-
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmNewPassword, setConfirmNewPassword] = useState('');
-  const [passwordFieldErrors, setPasswordFieldErrors] = useState({});
-  const [passwordError, setPasswordError] = useState('');
-  const [savingPassword, setSavingPassword] = useState(false);
-
-  async function submitProfile(e) {
-    e.preventDefault();
-    const fieldErrors = { name: validateStaffName(name) };
-    setProfileFieldErrors(fieldErrors);
-    setProfileError('');
-    setProfileSaved(false);
-    if (hasStaffAuthErrors(fieldErrors)) return;
-    setSavingProfile(true);
-    try {
-      await onUpdateProfile({ name });
-      setName(name.trim());
-      setProfileSaved(true);
-    } catch (err) {
-      const apiFieldErrors = staffFieldErrors(err, ['name']);
-      setProfileFieldErrors(apiFieldErrors);
-      if (!hasStaffAuthErrors(apiFieldErrors)) {
-        setProfileError(staffErrorMessage(err, 'Unable to update your name.'));
-      }
-    } finally {
-      setSavingProfile(false);
-    }
-  }
-
-  async function submitPassword(e) {
-    e.preventDefault();
-    const fieldErrors = {
-      currentPassword: validateCurrentPassword(currentPassword),
-      newPassword: passwordRequirementState(newPassword).errors,
-      confirmNewPassword: newPassword === confirmNewPassword ? [] : ['New passwords don’t match.'],
-    };
-    setPasswordFieldErrors(fieldErrors);
-    setPasswordError('');
-    if (hasStaffAuthErrors(fieldErrors)) return;
-    setSavingPassword(true);
-    try {
-      await onChangePassword({ currentPassword, newPassword });
-    } catch (err) {
-      const apiFieldErrors = staffFieldErrors(err, ['currentPassword', 'newPassword']);
-      setPasswordFieldErrors(apiFieldErrors);
-      if (!hasStaffAuthErrors(apiFieldErrors)) {
-        setPasswordError(staffErrorMessage(err, 'Unable to update your password.'));
-      }
-    } finally {
-      setSavingPassword(false);
-    }
-  }
-
-  return (
-    <AccountDialog onClose={onClose} label="Settings and privacy">
-      <div className="wc-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="wc-modal-header">
-          <h2 className="wc-serif">Settings &amp; privacy</h2>
-          <button className="wc-modal-close" onClick={onClose} aria-label="Close"><X size={18} /></button>
-        </div>
-
-        <form onSubmit={submitProfile}>
-          <div className="wc-field">
-            <label>Name</label>
-            <input
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                setProfileFieldErrors({});
-              }}
-              required
-              aria-invalid={Boolean(profileFieldErrors.name?.length)}
-              aria-describedby={profileFieldErrors.name?.length ? 'settings-name-error' : undefined}
-            />
-          </div>
-          <FieldErrors id="settings-name-error" messages={profileFieldErrors.name} />
-          {profileError && (
-            <div className="wc-auth-error"><AlertCircle size={14} /> {profileError}</div>
-          )}
-          {profileSaved && (
-            <div className="wc-settings-success"><Check size={14} /> Name updated.</div>
-          )}
-          <div className="wc-modal-actions">
-            <button type="submit" className="wc-btn-primary" disabled={savingProfile}>
-              {savingProfile ? 'Saving…' : 'Save changes'}
-            </button>
-          </div>
-        </form>
-
-        <div className="wc-settings-divider" />
-
-        <h3 className="wc-settings-subhead">Change password</h3>
-        <form onSubmit={submitPassword}>
-          <div className="wc-field">
-            <label>Current password</label>
-            <input
-              type="password"
-              value={currentPassword}
-              onChange={(e) => { setCurrentPassword(e.target.value); setPasswordFieldErrors({}); }}
-              autoComplete="current-password"
-              required
-              aria-invalid={Boolean(passwordFieldErrors.currentPassword?.length)}
-              aria-describedby={passwordFieldErrors.currentPassword?.length ? 'settings-current-password-error' : undefined}
-            />
-          </div>
-          <FieldErrors id="settings-current-password-error" messages={passwordFieldErrors.currentPassword} />
-          <div className="wc-field">
-            <label>New password</label>
-            <input
-              type="password"
-              value={newPassword}
-              onChange={(e) => { setNewPassword(e.target.value); setPasswordFieldErrors({}); }}
-              autoComplete="new-password"
-              required
-              aria-invalid={Boolean(passwordFieldErrors.newPassword?.length)}
-              aria-describedby="staff-password-requirements settings-new-password-error"
-            />
-          </div>
-          <FieldErrors id="settings-new-password-error" messages={passwordFieldErrors.newPassword} />
-          <PasswordRequirements password={newPassword} />
-          <div className="wc-field">
-            <label>Confirm new password</label>
-            <input
-              type="password"
-              value={confirmNewPassword}
-              onChange={(e) => { setConfirmNewPassword(e.target.value); setPasswordFieldErrors({}); }}
-              autoComplete="new-password"
-              required
-              aria-invalid={Boolean(passwordFieldErrors.confirmNewPassword?.length)}
-              aria-describedby={passwordFieldErrors.confirmNewPassword?.length ? 'settings-confirm-password-error' : undefined}
-            />
-          </div>
-          <FieldErrors id="settings-confirm-password-error" messages={passwordFieldErrors.confirmNewPassword} />
-          {passwordError && (
-            <div className="wc-auth-error"><AlertCircle size={14} /> {passwordError}</div>
-          )}
-          <div className="wc-modal-actions">
-            <button type="submit" className="wc-btn-primary" disabled={savingPassword}>
-              {savingPassword ? 'Updating…' : 'Update password'}
-            </button>
-          </div>
-        </form>
-
-        <MfaSettingsSection mfa={mfa} onStart={onStartMfa} onConfirm={onConfirmMfa} />
-      </div>
-    </AccountDialog>
-  );
-}
-
-const HELP_FAQS = [
-  {
-    q: 'Where is my data stored?',
-    a: 'Ingredients, substitutions, recipes, users, and staff applications live in the WeCooked backend (REST API + MongoDB). The backend also determines Staff Portal access and displayed identity.',
-  },
-  {
-    q: 'How do I add another admin?',
-    a: 'There is no public Admin signup or in-app Admin promotion. Admin provisioning remains an out-of-band operational process. The public Staff Portal application creates only a normal user account and a Moderator application.',
-  },
-  {
-    q: 'I lost my password — now what?',
-    a: 'Click “Forgot password?” on the sign-in screen and follow the reset link sent to your email.',
-  },
-];
-
-function HelpModal({ onClose }) {
-  return (
-    <AccountDialog onClose={onClose} label="Help and support">
-      <div className="wc-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="wc-modal-header">
-          <h2 className="wc-serif">Help &amp; support</h2>
-          <button className="wc-modal-close" onClick={onClose} aria-label="Close"><X size={18} /></button>
-        </div>
-        <div className="wc-help-list">
-          {HELP_FAQS.map((item) => (
-            <div className="wc-help-item" key={item.q}>
-              <div className="wc-help-q">{item.q}</div>
-              <div className="wc-help-a">{item.a}</div>
-            </div>
-          ))}
-        </div>
-        <div className="wc-modal-actions">
-          <button type="button" className="wc-btn-primary" onClick={onClose}>Got it</button>
-        </div>
-      </div>
-    </AccountDialog>
-  );
-}
-
-function DisplayModal({ prefs, onChange, onClose }) {
-  return (
-    <AccountDialog onClose={onClose} label="Display and accessibility">
-      <div className="wc-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="wc-modal-header">
-          <h2 className="wc-serif">Display &amp; accessibility</h2>
-          <button className="wc-modal-close" onClick={onClose} aria-label="Close"><X size={18} /></button>
-        </div>
-
-        <div className="wc-display-row">
-          <div>
-            <div className="wc-display-label">Color theme</div>
-            <div className="wc-display-sub">Choose Light, Dark, or follow your system.</div>
-          </div>
-          <ThemeControl value={prefs.theme} onChange={(theme) => onChange({ theme })} />
-        </div>
-
-        <div className="wc-display-row">
-          <div>
-            <div className="wc-display-label">Reduce motion</div>
-            <div className="wc-display-sub">Turn off hover and transition animations.</div>
-          </div>
-          <button
-            type="button"
-            className={`wc-toggle ${prefs.reduceMotion ? 'on' : ''}`}
-            role="switch"
-            aria-checked={prefs.reduceMotion}
-            onClick={() => onChange({ reduceMotion: !prefs.reduceMotion })}
-          >
-            <span className="wc-toggle-knob" />
-          </button>
-        </div>
-
-        <div className="wc-modal-actions">
-          <button type="button" className="wc-btn-primary" onClick={onClose}>Done</button>
-        </div>
-      </div>
-    </AccountDialog>
-  );
-}
-
-function LogoutConfirmModal({ onCancel, onConfirm }) {
-  return (
-    <AccountDialog onClose={onCancel} label="Confirm logout">
-      <div className="wc-modal wc-modal-sm" onClick={(e) => e.stopPropagation()}>
-        <h2 className="wc-serif">Log out?</h2>
-        <p className="wc-delete-desc">
-          You’ll need to sign in again to get back into the dashboard.
-        </p>
-        <div className="wc-modal-actions">
-          <button type="button" className="wc-btn-secondary" onClick={onCancel}>Cancel</button>
-          <button type="button" className="wc-btn-primary" onClick={onConfirm}>Log out</button>
-        </div>
-      </div>
-    </AccountDialog>
   );
 }
 

@@ -7,6 +7,7 @@ export const ADMIN_NAVIGATION = Object.freeze([
   'staff',
   'community',
   'audit-logs',
+  'ai-usage',
 ]);
 
 export const MODERATOR_NAVIGATION = Object.freeze([

@@ -47,6 +47,7 @@ function createOpenAiProvider({
     messages,
     instructions = SERVER_INSTRUCTIONS,
     maxOutputTokens = 600,
+    onUsage,
   }) {
     const controller = new AbortController();
     let deadlineReached = false;
@@ -83,6 +84,11 @@ function createOpenAiProvider({
       }
       const reply = extractReply(payload);
       if (!reply) throw unavailableError();
+      const inputTokens = payload?.usage?.input_tokens;
+      const outputTokens = payload?.usage?.output_tokens;
+      if (typeof onUsage === 'function' && Number.isSafeInteger(inputTokens) && Number.isSafeInteger(outputTokens)) {
+        onUsage({ inputTokens, outputTokens });
+      }
       return reply;
     } catch (error) {
       if (deadlineReached) throw timeoutError();
