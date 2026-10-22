@@ -7,6 +7,7 @@ const { loadEnv } = require('./config/env');
 const { AppError } = require('./shared/errors/app-error');
 const v1Routes = require('./routes/v1.routes');
 const { createRateLimiter } = require('./middleware/rate-limiter');
+const { CLIENT_IP_SOURCE_SETTING } = require('./middleware/client-ip');
 const { notFoundMiddleware } = require('./middleware/not-found.middleware');
 const { errorMiddleware } = require('./middleware/error.middleware');
 const { deliveryPump, responseSignals } = require('./modules/notifications/notification-delivery.pump');
@@ -14,17 +15,18 @@ const { verifyEmailPage } = require('./modules/auth/verify-email-page');
 const { resetPasswordPage } = require('./modules/auth/reset-password-page');
 const { verifyEmailChangePage } = require('./modules/auth/verify-email-change-page');
 
-// Render can route a request through more than one edge/load-balancer hop and
-// guarantees that the first X-Forwarded-For entry is the real client address.
-// Trust that complete chain only in production, where the service is reachable
-// through Render's ingress. Local and test traffic continues to ignore client-
-// supplied forwarding headers.
-function trustRenderProxyChain() {
-  return true;
+function configureProxyTrust(app, nodeEnv) {
+  // Render appends to X-Forwarded-For, so its leftmost entry is caller-controlled.
+  // Keep Express from using that chain for req.ip or req.protocol.
+  app.set('trust proxy', false);
+  app.set(CLIENT_IP_SOURCE_SETTING, nodeEnv === 'production' ? 'cloudflare' : 'socket');
 }
 
-function configureProxyTrust(app, nodeEnv) {
-  app.set('trust proxy', nodeEnv === 'production' ? trustRenderProxyChain : false);
+function isSameOrigin({ origin, host, protocol, nodeEnv }) {
+  // Public Render traffic terminates TLS before reaching Express. With proxy
+  // trust disabled, req.protocol is http inside the service even for HTTPS.
+  const publicProtocol = nodeEnv === 'production' ? 'https' : protocol;
+  return Boolean(origin && host) && origin.toLowerCase() === `${publicProtocol}://${host}`.toLowerCase();
 }
 
 /**
@@ -61,7 +63,7 @@ function createApp({ pump = deliveryPump } = {}) {
     cors((req, callback) => {
       const origin = req.get('Origin');
       const host = req.get('Host');
-      const sameOrigin = Boolean(origin && host) && origin.toLowerCase() === `${req.protocol}://${host}`.toLowerCase();
+      const sameOrigin = isSameOrigin({ origin, host, protocol: req.protocol, nodeEnv: env.nodeEnv });
       if (!origin || sameOrigin || env.corsOrigins.includes(origin)) {
         return callback(null, { origin: true, credentials: true });
       }
@@ -83,6 +85,9 @@ function createApp({ pump = deliveryPump } = {}) {
     createRateLimiter({
       windowMs: 15 * 60 * 1000,
       limit: 300,
+      // Render's HTTP health probes run every few seconds. Counting them can
+      // exhaust this shared IP budget and make the health check return 429.
+      skip: (req) => req.method === 'GET' && /^\/api\/v1\/health\/?$/.test(req.path),
     })
   );
 
@@ -104,4 +109,4 @@ function createApp({ pump = deliveryPump } = {}) {
   return app;
 }
 
-module.exports = { createApp, configureProxyTrust };
+module.exports = { createApp, configureProxyTrust, isSameOrigin };

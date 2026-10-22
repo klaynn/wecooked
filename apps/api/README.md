@@ -105,3 +105,15 @@ authenticated requests.
 `register`/`login`/`refresh` are rate-limited more strictly than the rest of
 the API; exceeding the limit returns the standard `429 RATE_LIMIT_EXCEEDED`
 envelope.
+
+For a public Render deployment, configure the HTTP health-check path as
+`/api/v1/health`. Its GET handler is excluded from the 300-request/15-minute
+global limit so Render probes cannot exhaust that budget or receive 429s.
+Production IP-based limits use the validated `CF-Connecting-IP` address written
+by Render's public Cloudflare ingress, falling back to the socket address if
+the header is missing or malformed. `X-Forwarded-For` is never used for client
+identity. This setup assumes a public Render web service; a private service
+needs its own trusted identity design. The limiter store is per process, so
+multiple instances require a shared store before scaling.
+See [Render's client IP guidance](https://render.com/articles/host-pocketbase-on-render)
+and [health-check guidance](https://render.com/docs/troubleshooting-deploys).

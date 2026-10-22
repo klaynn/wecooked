@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const request = require('supertest');
 
 // Importing app.js must not start a server or touch MongoDB.
-const { createApp } = require('../src/app');
+const { createApp, isSameOrigin } = require('../src/app');
 
 const app = createApp();
 
@@ -20,12 +20,20 @@ test('direct/local requests keep proxy trust disabled', async () => {
   assert.equal(app.get('trust proxy'), false);
 });
 
+test('production same-origin HTTPS remains valid after proxy trust is disabled', () => {
+  assert.equal(isSameOrigin({ origin: 'https://wecooked-api.onrender.com',
+    host: 'wecooked-api.onrender.com', protocol: 'http', nodeEnv: 'production' }), true);
+  assert.equal(isSameOrigin({ origin: 'http://wecooked-api.onrender.com',
+    host: 'wecooked-api.onrender.com', protocol: 'http', nodeEnv: 'production' }), false);
+});
+
 test('GET /api/v1/health returns the standard success envelope', async () => {
   const response = await request(app).get('/api/v1/health');
 
   assert.equal(response.status, 200);
   assert.equal(response.body.success, true);
   assert.equal(response.body.data.status, 'ok');
+  assert.equal(response.headers['ratelimit-limit'], undefined);
 });
 
 test('unknown routes return the standard 404 error envelope', async () => {
@@ -35,6 +43,7 @@ test('unknown routes return the standard 404 error envelope', async () => {
   assert.equal(response.body.success, false);
   assert.equal(response.body.error.code, 'ROUTE_NOT_FOUND');
   assert.equal(response.body.error.message, 'Route not found.');
+  assert.equal(response.headers['ratelimit-limit'], '300');
 });
 
 test('requests from an unlisted browser origin are rejected', async () => {
