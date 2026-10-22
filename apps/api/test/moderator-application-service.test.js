@@ -691,3 +691,21 @@ test('a submitted application is audited as staff.application.submitted for the 
     outcome: 'success', reasonCode: null, metadata: {},
   });
 });
+
+test('a backfilled submission is an admin event that names its application and original time', () => {
+  const config = { currentKeyId: 'k', keyring: { k: 'test-audit-key-0123456789abcdef0123456789' } };
+  const event = (overrides = {}) => ({
+    eventType: 'staff.application.submission_backfilled', actorKind: 'verified_user',
+    actorUserId: ADMIN_ID, actorRole: 'admin', actorSessionId: ADMIN_SESSION_ID,
+    targetType: 'moderator_application', targetId: APPLICATION_ID, outcome: 'success', reasonCode: null,
+    metadata: { applicationId: APPLICATION_ID, submittedAt: NOW.toISOString() }, ...overrides,
+  });
+  const row = auditService.buildV2(event(), config);
+  assert.equal(row.metadata.submittedAt, NOW.toISOString());
+  assert.equal(auditService.verifyV2(row, config), true);
+  assert.throws(() => auditService.buildV2(event({ actorRole: 'moderator' }), config), TypeError);
+  assert.throws(() => auditService.buildV2(event({
+    metadata: { applicationId: USER_ID, submittedAt: NOW.toISOString() } }), config), TypeError);
+  assert.throws(() => auditService.buildV2(event({
+    metadata: { applicationId: APPLICATION_ID, submittedAt: 'yesterday' } }), config), TypeError);
+});
