@@ -72,8 +72,11 @@ const RECIPE_REGION_LABELS = Object.freeze({
   caraga: 'Caraga',
   'bangsamoro-autonomous-region-in-muslim-mindanao': 'Bangsamoro Autonomous Region in Muslim Mindanao (BARMM)',
 });
-const RECIPE_CATEGORIES = Object.freeze(['breakfast', 'lunch', 'dinner', 'snack']);
-const RECIPE_CATEGORY_LABELS = Object.freeze({ breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snack' });
+const RECIPE_CATEGORIES = Object.freeze(['breakfast', 'lunch', 'dinner', 'snack', 'dessert', 'ulam', 'soup']);
+const RECIPE_CATEGORY_LABELS = Object.freeze({
+  breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snack',
+  dessert: 'Dessert', ulam: 'Ulam', soup: 'Soup & Broth',
+});
 const RECIPE_DIETARY_TAGS = Object.freeze(['vegetarian', 'vegan', 'pescatarian', 'glutenFree', 'dairyFree', 'nutFree']);
 const RECIPE_DIETARY_TAG_LABELS = Object.freeze({
   vegetarian: 'Vegetarian', vegan: 'Vegan', pescatarian: 'Pescatarian',

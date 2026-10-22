@@ -296,3 +296,15 @@ replacement, sending a substitute to the shopping list, a standalone
 substitutes browser, migrating the mock `IngredientStudioScreen` /
 `SwapDetailScreen` / `TopBar` swap icon off mock data, reverse-direction
 lookup, `context` filtering, and substitution pagination.
+## Update 2026-10-22 — ratio now surfaced
+
+The earlier "ratio is dropped" rule is superseded. `normalizeSubstitution` keeps
+`ratio { sourceAmount, substituteAmount }` (moderator-authored). Mobile applies it in
+the **original ingredient's unit** (`apps/mobile/src/utils/swapRatio.js`): Cook Mode's
+"Use this swap" and the Ingredient Swaps "add to list" compute
+`original × substituteAmount ÷ sourceAmount` with no typed amount. "To taste" / unknown
+units show the ratio text only. CookSwap returns to the existing Cook Mode via
+`navigation.popTo('CookMode', …, { merge: true })` (never `navigate`, which pushes a
+second screen in React Navigation 7). "Added to list" is derived from the live shopping
+list, not local state. Ingredient icons: `utils/ingredientIcon.js` + `IngredientIcon`
+(monochrome MaterialCommunityIcons, keyword → category → fallback).
