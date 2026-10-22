@@ -19,6 +19,8 @@ import './styles/users-page.css';
 import './styles/staff-page.css';
 import './styles/picker.css';
 import './styles/density.css';
+import './styles/ai-usage.css';
+import './styles/account.css';
 import WeCookedAdmin from './App.jsx';
 
 ReactDOM.createRoot(document.getElementById('root')).render(

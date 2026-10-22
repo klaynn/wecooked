@@ -70,10 +70,12 @@ test('Settings retains backend name/password forms and removes legacy email oper
   }));
   assert.match(markup, /value="Backend Admin"/);
   assert.match(markup, /Save changes/);
-  assert.match(markup, /Change password/);
-  assert.match(markup, /Current password/);
-  assert.match(markup, /Update password/);
-  assert.equal((markup.match(/<form\b/g) || []).length, 2);
+  // Settings is tabbed: Profile renders first, the password form sits behind the Password tab.
+  assert.match(markup, />Password</);
+  const accountSource = fs.readFileSync(path.join(adminRoot, 'src/AccountUI.jsx'), 'utf8');
+  assert.match(accountSource, /Current password/);
+  assert.match(accountSource, /Update password/);
+  assert.equal((markup.match(/<form\b/g) || []).length, 1);
   assert.doesNotMatch(markup, /Change email|Request email change|type="email"|Delete account|[Dd]eactivat|Firebase|legacy account/);
 });
 

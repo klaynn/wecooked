@@ -73,7 +73,9 @@ test('shell role labels render the supplied backend role and never grant destina
     assert.match(markup, new RegExp('class="wc-mobile-role">' + role.toUpperCase()));
     assert.match(markup, /aria-label="Notifications"/);
     assert.match(markup, /aria-label="Search dashboard sections"/);
-    assert.doesNotMatch(markup, /wc-notification-indicator|wc-assistant-card/);
+    assert.doesNotMatch(markup, /wc-notification-indicator/);
+    // The AI credits card is an admin-only widget.
+    assert.equal(/wc-assistant-card/.test(markup), role === 'admin');
     assert.doesNotMatch(markup, /unread|revenue|projects/i);
   }
   const unknown = renderToStaticMarkup(React.createElement(StaffShell, { identity: null }));
