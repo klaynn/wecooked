@@ -1,4 +1,6 @@
 const recipeRepository = require('./recipe.repository');
+const envConfig = require('../../config/env');
+const { isManagedRecipeImageUrl } = require('../../shared/validation/managed-image-url');
 const mongoose = require('mongoose');
 const { createHash } = require('node:crypto');
 const ingredientService = require('../ingredients/ingredient.service');
@@ -291,6 +293,22 @@ function applyNutritionToDocument(doc, nutrition, nutritionSource, context) {
   }
   doc.nutrition = parseAuthoringValue(nutritionSchema, nutrition, 'nutrition');
   doc.nutritionProvenance = buildNutritionProvenance(nutritionSource, context);
+}
+
+// In production a recipe photo must be one this API's own upload endpoint
+// produced, so a client cannot attach an arbitrary external image (tracking
+// pixel, hotlink, swappable content). An unchanged legacy URL is left alone so
+// editing other fields of an older recipe never fails. Other environments keep
+// accepting any public HTTPS URL, which fixtures and local seeds rely on.
+function assertManagedImageUrl(imageUrl, { unchangedFrom } = {}) {
+  if (imageUrl == null || imageUrl === unchangedFrom) return;
+  const env = envConfig.loadEnv();
+  if (env.nodeEnv !== 'production') return;
+  if (isManagedRecipeImageUrl(imageUrl, env.cloudinary)) return;
+  throw new AppError('The recipe photo must be uploaded through WeCooked.', {
+    statusCode: 400,
+    code: 'IMAGE_URL_NOT_MANAGED',
+  });
 }
 
 function deriveImageUrlIsPublicHttps(imageUrl) {
@@ -752,6 +770,7 @@ async function createRecipe(input, { actorId, actorSessionId, now = new Date() }
   delete candidate.duplicateReview;
   delete candidate.confirmFilipinoCuisine;
   await assertIngredientsActive(candidate.ingredients);
+  assertManagedImageUrl(candidate.imageUrl);
   const doc = buildPublishedRecipeDocument(candidate, { actorId, now });
 
   assertPublishedComplete(doc);
@@ -829,7 +848,10 @@ async function createDraft(input, { actorId, actorSessionId, now = new Date() } 
   }
   assertCookingValid(doc);
   if (input.dietaryTags !== undefined) doc.dietaryTags = normalizeDietaryTags(input.dietaryTags);
-  if (input.imageUrl !== undefined) doc.imageUrl = input.imageUrl;
+  if (input.imageUrl !== undefined) {
+    assertManagedImageUrl(input.imageUrl);
+    doc.imageUrl = input.imageUrl;
+  }
   if (input.imageAssetId !== undefined) doc.imageAssetId = input.imageAssetId;
   doc.imageUrlIsPublicHttps = deriveImageUrlIsPublicHttps(doc.imageUrl);
   applyNutritionToDocument(doc, input.nutrition, input.nutritionSource, { actorId, now });
@@ -1260,6 +1282,7 @@ async function updateRecipe(id, patch, { actorId, actorSessionId, now = new Date
   let nextImageAssetId = oldImageAssetId;
   let shouldSetImageAssetId = false;
   if (patch.imageUrl !== undefined) {
+    assertManagedImageUrl(patch.imageUrl, { unchangedFrom: existing.imageUrl });
     update.imageUrl = patch.imageUrl;
     if (patch.imageUrl === null) {
       nextImageAssetId = null;
