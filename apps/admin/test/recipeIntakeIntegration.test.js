@@ -554,8 +554,8 @@ test('production JSX keeps Preview local, queues unresolved source, and gates re
   assert.ok(stepsSource.includes('await request(prepared.lines)'));
   assert.ok(stepsSource.indexOf('const result = previewInput();') < stepsSource.indexOf('await request(prepared.lines)'));
   assert.ok(stepsSource.includes("item.location ? `${item.location} ${item.field}` : item.field"));
-  assert.ok(wizardSource.includes('onClick={() => saveCurrent()}'));
-  assert.ok(wizardSource.includes("state.publicationStatus === 'published' ? 'Save Recipe Changes' : 'Save Recipe'"));
+  assert.ok(wizardSource.includes('authoring.saveCurrent()'));
+  assert.ok(wizardSource.includes('Save and finish section'));
   assert.ok(wizardSource.includes('onClick={publish}'));
   assert.ok(wizardSource.includes("state.publicationStatus === 'draft'"));
 });

@@ -81,14 +81,12 @@ test('active RecipeAuthoringWizard renders and focuses accessible acknowledgemen
   const source = readFileSync(new URL('../src/recipeAuthoring/RecipeAuthoringWizard.jsx', import.meta.url), 'utf8');
   const model = readFileSync(new URL('../src/recipeAuthoring/recipeAuthoringModel.js', import.meta.url), 'utf8');
   const steps = readFileSync(new URL('../src/recipeAuthoring/RecipeAuthoringSteps.jsx', import.meta.url), 'utf8');
-  assert.match(source, /aria-label="Recipe authoring progress"/u);
-  assert.match(source, /authoring\.readiness\.sections\[step\]/u);
-  assert.match(source, /Needs attention/u);
-  assert.match(source, /aria-current=\{current \? 'step' : undefined\}/u);
+  // The overview is the "review" step; every other step is a focus screen that returns to it.
+  assert.match(source, /const overview = state\.currentStep === 'review'/u);
+  assert.match(source, /className="wc-author-back"[^>]*onClick=\{\(\) => authoring\.setStep\('review'\)\}/u);
+  assert.match(source, /Save and finish section/u);
+  assert.match(source, /authoring\.saveCurrent\(\)/u);
   assert.match(model, /\['basics', 'ingredients', 'instructions', 'details', 'review'\]/u);
-  assert.match(source, /Save Recipe/u);
-  assert.match(source, /onClick=\{back\}/u);
-  assert.match(source, />Next /u);
   assert.match(source, /shouldShowPublishAcknowledgement\(state\)/);
   assert.match(source, /checked=\{state\.publishAcknowledged\}/);
   assert.match(source, /type: 'ACKNOWLEDGE', value: e\.target\.checked/);

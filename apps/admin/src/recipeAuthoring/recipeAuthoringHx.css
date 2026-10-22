@@ -1,0 +1,95 @@
+/* Overview + focus layout for the recipe authoring dialog.
+   Overview = the "review" step. Every other step opens as one calm focus screen. */
+.wc-admin.wc-staff-authenticated .wc-author-hx { width: min(1120px, 100%); border-radius: 18px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx > header { min-height: 60px; padding: 10px 14px 10px 24px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-headright { display: flex; align-items: center; gap: 10px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.wc-admin.wc-staff-authenticated .wc-author-back { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin-left: -10px; padding: 0 16px 0 8px; border: 0; border-radius: 999px; background: transparent; color: var(--text-primary); font: 600 15px var(--font-ui); cursor: pointer; }
+.wc-admin.wc-staff-authenticated .wc-author-back svg { color: var(--primary); }
+.wc-admin.wc-staff-authenticated .wc-author-back:hover:not(:disabled) { background: var(--surface-strong); }
+.wc-admin.wc-staff-authenticated .wc-author-hx > footer { padding: 12px 24px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx > footer .wc-author-savestate { flex: 1; text-align: left; font-size: 14px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx > footer button { min-height: 44px; padding: 0 22px; font-size: 15px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx > header .wc-author-savestate { display: block; font-size: 13px; color: var(--text-muted); }
+
+/* Focus screens: one section, centred, roomy controls. */
+.wc-admin.wc-staff-authenticated .wc-author-hx.is-focus .wc-author-column { max-width: 740px; margin: 0 auto; width: 100%; }
+.wc-admin.wc-staff-authenticated .wc-author-hx.is-focus > main { padding: 8px 24px 28px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-stephead h2 { margin: 6px 0 0; font-size: 28px; line-height: 1.2; letter-spacing: -.02em; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-stephead p { margin: 4px 0 0; font-size: 15px; color: var(--text-secondary); }
+.wc-admin.wc-staff-authenticated .wc-author-hx.is-focus :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) { min-height: 46px; border-radius: 12px; font-size: 16px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx.is-focus textarea { line-height: 1.5; }
+.wc-admin.wc-staff-authenticated .wc-author-hx.is-focus label { font-size: 14px; font-weight: 600; }
+.wc-admin.wc-staff-authenticated .wc-author-hx.is-focus :is(.wc-btn-secondary, .wc-btn-link, button[aria-pressed]) { min-height: 44px; }
+
+/* Overview */
+.wc-hub { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 40px; max-width: 1040px; margin: 0 auto; align-items: start; }
+.wc-hub-dish h2 { margin: 16px 0 0; font-size: 24px; line-height: 1.25; letter-spacing: -.02em; }
+.wc-hub-dish p { margin: 6px 0 0; font-size: 14px; line-height: 1.55; color: var(--text-secondary); }
+.wc-hub-cover { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 16px; background: var(--surface-strong); }
+.wc-hub-cover.empty { display: grid; place-content: center; justify-items: center; gap: 4px; border: 1.5px dashed var(--border-strong); color: var(--text-secondary); }
+.wc-hub-cover.empty strong { color: var(--text-primary); font-size: 14px; }
+.wc-hub-cover.empty small { font-size: 12px; }
+.wc-hub-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.wc-hub-pills > span:not(.wc-pill) { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 12px; border-radius: 999px; background: var(--surface-strong); font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+.wc-hub-list { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.wc-hub-listhead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.wc-hub-listhead h3 { margin: 0; font-size: 18px; }
+.wc-hub-listhead small { color: var(--text-muted); font-size: 13px; }
+.wc-admin.wc-staff-authenticated .wc-hub-list .wc-author-readiness { display: flex; flex-direction: column; gap: 10px; }
+.wc-admin.wc-staff-authenticated .wc-hub-list .wc-author-readiness :is(button, div) { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 72px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text-primary); text-align: left; font: inherit; }
+.wc-admin.wc-staff-authenticated .wc-hub-list .wc-author-readiness button { cursor: pointer; }
+.wc-admin.wc-staff-authenticated .wc-hub-list .wc-author-readiness button:hover { border-color: var(--border-strong); }
+.wc-admin.wc-staff-authenticated .wc-hub-list .wc-author-readiness .incomplete { border-color: var(--accent); background: var(--surface-elevated); }
+.wc-hub-ico { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: var(--surface-strong); color: var(--primary); }
+.wc-hub-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.wc-hub-text b { font-size: 16px; font-weight: 600; }
+.wc-hub-text > span { font-size: 13.5px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wc-hub-text em { display: flex; gap: 6px; align-items: flex-start; font-style: normal; font-size: 13px; color: var(--ov-gold-ink, var(--accent)); }
+.wc-hub-state { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; white-space: nowrap; color: var(--text-secondary); }
+.wc-author-readiness .complete .wc-hub-state { color: var(--wc-status-success-text, var(--primary)); }
+.wc-author-readiness .incomplete .wc-hub-state { color: var(--ov-gold-ink, var(--accent)); }
+.wc-hub-full { margin-top: 20px; border-top: 1px solid var(--border); padding-top: 12px; }
+.wc-hub-full > summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+.wc-admin.wc-staff-authenticated .wc-author-hx.is-overview > main { padding: 20px 28px 28px; }
+
+@media (max-width: 760px) {
+  .wc-admin.wc-staff-authenticated .wc-author-hx { width: 100%; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx > header { padding: 6px 8px 6px 14px; }
+  .wc-hub { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .wc-hub-cover { aspect-ratio: 16 / 9; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx > main,
+  .wc-admin.wc-staff-authenticated .wc-author-hx.is-overview > main,
+  .wc-admin.wc-staff-authenticated .wc-author-hx.is-focus > main { padding: 8px 16px 20px; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-stephead h2 { font-size: 25px; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx.is-focus :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) { min-height: 50px; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx > footer { flex-direction: row; align-items: center; padding: 10px 14px max(12px, env(safe-area-inset-bottom)); gap: 12px; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx > footer > div { display: block; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx > footer .wc-author-savestate { display: block; font-size: 13px; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx > footer button { min-height: 50px; }
+  .wc-hub-state { font-size: 0; gap: 0; }
+  .wc-hub-state svg { width: 20px; height: 20px; }
+  .wc-author-readiness .incomplete .wc-hub-state { font-size: 12px; }
+}
+
+/* Layout fixes: the stepper row is gone, so give the dialog its own three rows. */
+.wc-admin.wc-staff-authenticated .wc-author-hx { grid-template-rows: auto minmax(0, 1fr) auto; }
+.wc-admin.wc-staff-authenticated .wc-author-hx.is-overview .wc-author-column > main { max-width: 1100px; padding: 20px 28px 28px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx.is-focus .wc-author-column > main { max-width: 740px; padding: 8px 24px 28px; }
+.wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-stephead { max-width: 740px; width: 100%; margin: 0 auto; padding: 8px 24px 0; box-sizing: border-box; }
+.wc-admin.wc-staff-authenticated .wc-hub-list .wc-author-readiness :is(button, div) { flex-direction: row; align-items: center; justify-content: flex-start; text-align: left; font-weight: 400; }
+.wc-admin.wc-staff-authenticated .wc-hub-list .wc-author-readiness .wc-hub-text { align-items: flex-start; font-weight: 400; }
+.wc-admin.wc-staff-authenticated .wc-hub-list .wc-author-readiness .wc-hub-text b { font-weight: 600; color: var(--text-primary); }
+.wc-admin.wc-staff-authenticated .wc-hub-list .wc-author-readiness .wc-hub-text > span { color: var(--text-secondary); font-weight: 400; }
+.wc-admin.wc-staff-authenticated .wc-hub-list .wc-author-readiness .wc-hub-text em { font-weight: 500; color: var(--ov-gold-ink, var(--accent)); }
+.wc-admin.wc-staff-authenticated .wc-hub-list .wc-author-readiness .wc-hub-ico { color: var(--primary); }
+.wc-admin.wc-staff-authenticated .wc-hub-list .wc-author-readiness .wc-hub-state { color: var(--text-secondary); }
+.wc-admin.wc-staff-authenticated .wc-hub-list .wc-author-readiness .complete .wc-hub-state { color: var(--wc-status-success-text, var(--primary)); }
+.wc-admin.wc-staff-authenticated .wc-hub-list .wc-author-readiness .incomplete .wc-hub-state { color: var(--ov-gold-ink, var(--accent)); }
+.wc-hub-text em svg { flex: none; margin-top: 2px; }
+.wc-hub-pills { align-items: center; }
+@media (max-width: 760px) {
+  .wc-admin.wc-staff-authenticated .wc-author-hx.is-overview .wc-author-column > main,
+  .wc-admin.wc-staff-authenticated .wc-author-hx.is-focus .wc-author-column > main { padding: 8px 16px 20px; }
+  .wc-admin.wc-staff-authenticated .wc-author-hx .wc-author-stephead { padding: 6px 16px 0; }
+}

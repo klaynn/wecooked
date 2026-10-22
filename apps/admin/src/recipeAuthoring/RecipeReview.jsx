@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, CircleAlert, ImageOff } from 'lucide-react';
+import { Camera, CheckCircle2, ChevronRight, CircleAlert, Clock, ListChecks, NotebookText, SlidersHorizontal, Image as ImageIcon } from 'lucide-react';
 import { getRecipe } from '../recipeApi.js';
 import { categoryLabel, DIETARY_TAG_LABELS, DIFFICULTY_LABELS, regionLabel, UNIT_LABELS } from '../recipeOptions.js';
-import { NUTRIENT_FIELDS, STEP_LABELS, combineDuration, formatDuration, statusLabel } from './recipeAuthoringModel.js';
+import { NUTRIENT_FIELDS, combineDuration, formatDuration, statusLabel } from './recipeAuthoringModel.js';
 import { attributionLines } from '../recipeAttribution.js';
 
 const shown = (value, suffix = '') => value === '' || value == null ? '—' : `${value}${suffix}`;
@@ -101,6 +101,26 @@ function DuplicateReviewPanel({
   </section>;
 }
 
+// Plain-language names for the overview rows, in the order a moderator fills them in.
+const HUB_ROWS = [
+  ['basics', 'Name and photo', ImageIcon],
+  ['details', 'Cooking facts', SlidersHorizontal],
+  ['ingredients', 'Ingredients', ListChecks],
+  ['instructions', 'Method', NotebookText],
+];
+
+function hubSummary(step, form) {
+  const ingredients = (form.ingredients || []).filter((row) => row.ingredient?.id);
+  const steps = (form.instructions || []).map((text) => text.trim()).filter(Boolean);
+  if (step === 'basics') return form.title ? `${form.title}${form.imageUrl ? ' · photo added' : ' · no photo yet'}` : 'Add a photo, a name and a short description';
+  if (step === 'details') {
+    const bits = [formatDuration(combineDuration(form.cookTimeHours, form.cookTimeMinutePart)), form.servings ? `serves ${form.servings}` : '', DIFFICULTY_LABELS[form.difficulty] || ''].filter((bit) => bit && bit !== '—');
+    return bits.length ? bits.join(' · ') : 'Time, servings and difficulty';
+  }
+  if (step === 'ingredients') return ingredients.length ? `${ingredients.length} ${ingredients.length === 1 ? 'ingredient' : 'ingredients'}: ${ingredients.slice(0, 3).map((row) => row.ingredient.name).join(', ')}${ingredients.length > 3 ? '…' : ''}` : 'Nothing added yet';
+  return steps.length ? `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}. Starts: ${steps[0].slice(0, 60)}${steps[0].length > 60 ? '…' : ''}` : 'No steps yet';
+}
+
 export default function RecipeReview({
   form, readiness, onNavigate, onManageExistingCooking, recipeMeta, readOnly = false,
   duplicateReview, duplicateReviewStatus, duplicateReviewError, duplicateAcknowledgedDigest,
@@ -113,27 +133,34 @@ export default function RecipeReview({
   const editLink = (step) => (onNavigate && !readOnly ? <button type="button" className="wc-review-edit" onClick={() => onNavigate(step)}>Edit</button> : null);
   return (
     <div className="wc-author-review">
-      <div className="wc-author-review-head">
-        {form.imageUrl ? <img src={form.imageUrl} alt="" /> : <div className="wc-author-image-fallback"><ImageOff size={28} /><span>No image</span></div>}
-        <div><span className="wc-pill active">{statusLabel(recipeMeta)}</span><h2>{form.title || 'Untitled recipe'}</h2><p>{form.description || 'No description yet.'}</p></div>
-      </div>
-
-      <section aria-labelledby="readiness-heading">
-        <h3 id="readiness-heading">Is it ready?</h3>
-        <p className="wc-review-summary" role="status">{(() => {
-          const sections = Object.values(readiness.sections);
-          const todo = sections.filter((item) => !item.complete).length;
-          return todo === 0 ? 'All sections are filled in. You can publish when you are happy with it.' : `${todo} ${todo === 1 ? 'section needs' : 'sections need'} attention. Tap one to fix it.`;
-        })()}</p>
-        <p className="wc-author-muted">These checks guide editing. The server runs the final publish check on the saved draft.</p>
-        <div className="wc-author-readiness">
-          {Object.entries(readiness.sections).map(([step, item]) => {
-            const content = <><span>{item.complete ? <CheckCircle2 size={17} /> : <CircleAlert size={17} />}{STEP_LABELS[step]}</span><small>{item.complete ? 'Complete' : item.messages.join(' ')}</small></>;
-            return onNavigate && !readOnly ? <button type="button" key={step} className={item.complete ? 'complete' : 'incomplete'} onClick={() => onNavigate(step)}>{content}</button>
-              : <div key={step} className={item.complete ? 'complete' : 'incomplete'}>{content}</div>;
-          })}
+      <div className="wc-hub">
+        <div className="wc-hub-dish">
+          {form.imageUrl ? <img className="wc-hub-cover" src={form.imageUrl} alt="" /> : <div className="wc-hub-cover empty"><Camera size={30} aria-hidden="true" /><strong>No photo yet</strong><small>Cooks see this first</small></div>}
+          <h2>{form.title || 'Untitled recipe'}</h2>
+          <p>{form.description || 'No description yet.'}</p>
+          <div className="wc-hub-pills"><span className="wc-pill active">{statusLabel(recipeMeta)}</span>
+            {formatDuration(combineDuration(form.cookTimeHours, form.cookTimeMinutePart)) !== '—' && <span><Clock size={13} aria-hidden="true" /> {formatDuration(combineDuration(form.cookTimeHours, form.cookTimeMinutePart))}</span>}
+            {form.servings && <span>Serves {form.servings}</span>}
+            {DIFFICULTY_LABELS[form.difficulty] && <span>{DIFFICULTY_LABELS[form.difficulty]}</span>}
+          </div>
         </div>
-      </section>
+        <section className="wc-hub-list" aria-labelledby="readiness-heading">
+          <div className="wc-hub-listhead"><h3 id="readiness-heading">What to fill in</h3><small>{HUB_ROWS.filter(([step]) => readiness.sections[step]?.complete).length} of {HUB_ROWS.length} done</small></div>
+          <p className="wc-review-summary" role="status">{(() => {
+            const todo = Object.values(readiness.sections).filter((item) => !item.complete).length;
+            return todo === 0 ? 'All sections are filled in. You can publish when you are happy with it.' : `${todo} ${todo === 1 ? 'section needs' : 'sections need'} attention. Tap one to fix it.`;
+          })()}</p>
+          <div className="wc-author-readiness">
+            {HUB_ROWS.map(([step, label, Icon]) => {
+              const item = readiness.sections[step] || { complete: false, messages: [] };
+              const content = <><span className="wc-hub-ico"><Icon size={19} aria-hidden="true" /></span><span className="wc-hub-text"><b>{label}</b><span>{hubSummary(step, form)}</span>{!item.complete && item.messages.length > 0 && <em><CircleAlert size={14} aria-hidden="true" /> {item.messages.join(' ')}</em>}</span><small className="wc-hub-state">{item.complete ? <><CheckCircle2 size={15} aria-hidden="true" /> Done</> : 'To do'}</small>{onNavigate && !readOnly && <ChevronRight size={18} aria-hidden="true" />}</>;
+              return onNavigate && !readOnly ? <button type="button" key={step} className={item.complete ? 'complete' : 'incomplete'} aria-label={`${label}: ${item.complete ? 'Done' : 'To do'}. Open`} onClick={() => onNavigate(step)}>{content}</button>
+                : <div key={step} className={item.complete ? 'complete' : 'incomplete'}>{content}</div>;
+            })}
+          </div>
+          <p className="wc-author-muted">These checks guide editing. The server runs the final publish check on the saved draft.</p>
+        </section>
+      </div>
 
       {!readOnly && recipeMeta?.publicationStatus === 'draft' && <DuplicateReviewPanel
         recipeMeta={recipeMeta} readiness={readiness} review={duplicateReview} status={duplicateReviewStatus}
@@ -143,6 +170,7 @@ export default function RecipeReview({
         onCheck={onCheckDuplicates} onAcknowledge={onAcknowledgeDuplicateReview}
       />}
 
+      <details className="wc-hub-full" open={readOnly}><summary>Full recipe preview</summary>
       <div className="wc-author-summary-grid">
         <section><div className="wc-review-head"><h3>Details</h3>{editLink('details')}</div><dl>
           <div><dt>Difficulty</dt><dd>{DIFFICULTY_LABELS[form.difficulty] || shown(form.difficulty)}</dd></div>
@@ -168,6 +196,7 @@ export default function RecipeReview({
           ? <p className="wc-author-muted">Authoritative nutrition is unavailable.</p>
           : <><p><strong>Basis:</strong> Per serving</p><dl>{NUTRIENT_FIELDS.map(([field, label, unit]) => <div key={field}><dt>{label}</dt><dd>{shown(form.nutrition[field], ` ${unit}`)}</dd></div>)}</dl><p><strong>Source:</strong> {form.nutritionSource.url ? <a href={form.nutritionSource.url} target="_blank" rel="noreferrer">{form.nutritionSource.label}</a> : form.nutritionSource.label}</p></>}
       </section>
+      </details>
       {readOnly && recipeMeta && <section className="wc-author-audit"><h3>Staff record</h3><p>Created {recipeMeta.createdAt ? new Date(recipeMeta.createdAt).toLocaleString() : '—'} · Updated {recipeMeta.updatedAt ? new Date(recipeMeta.updatedAt).toLocaleString() : '—'}</p>{attributionLines(recipeMeta).length > 0 && <ul>{attributionLines(recipeMeta).map((line) => <li key={line.key}>{line.text}</li>)}</ul>}</section>}
     </div>
   );
