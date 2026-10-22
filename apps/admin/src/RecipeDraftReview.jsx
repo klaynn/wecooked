@@ -183,7 +183,7 @@ export default function RecipeDraftReview({ onOpenDraft, onAuthorityLost, refres
     return 'Not checked';
   };
   return <section className="wc-review-view" aria-label="Draft review">
-    <div className="wc-review-toolbar">
+    <div className="wc-review-toolbar wc-toolbar">
       <div className="wc-search"><Search size={15} aria-hidden="true" /><input ref={searchInputRef} aria-label="Search Draft titles" maxLength={150} placeholder="Search Draft titles…" value={search} onChange={(event) => {
         if (event.target.value === search) return;
         beginListReplacement();

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, EyeOff, Flag, RotateCcw, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, EyeOff, Flag, ImageOff, RotateCcw, X } from 'lucide-react';
 import { ApiError } from './apiClient.js';
 import {
   MODERATION_FILTERS, REPORT_REASON_LABELS,
@@ -101,6 +101,12 @@ function PostDialog({ summary, onClose, onChanged, onAuthorityLost }) {
               {post.removed && <> · <strong>Removed</strong> {formatDate(post.removedAt)}{post.removedBy?.name ? ` by ${post.removedBy.name}` : ''}</>}
             </p>
             <p className="wc-staff-details__statement">{post.caption}</p>
+            {post.recipe && <figure className="wc-community-photo">
+              {post.recipe.imageUrl
+                ? <img src={post.recipe.imageUrl} alt={`Photo of ${post.recipe.title}`} loading="lazy" />
+                : <div className="wc-community-photo-empty"><ImageOff size={22} aria-hidden="true" /> No photo</div>}
+              <figcaption>Attached recipe: <strong>{post.recipe.title}</strong></figcaption>
+            </figure>}
             {post.removed && post.removalReason && <p className="wc-staff-details__legacy">Removal reason: {post.removalReason}</p>}
 
             <h3>Reports ({openReports.length} open)</h3>
@@ -207,20 +213,22 @@ export default function CommunityTab({ onAuthorityLost }) {
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
   return (
-    <div className="wc-dashboard">
-      <header className="wc-dashboard-header">
-        <div>
-          <div className="wc-dashboard-eyebrow"><Flag size={15} /> Community safety</div>
+    <div className="wc-dashboard wc-management-page wc-community-page">
+      <header className="wc-page-head wc-dashboard-header">
+        <div className="wc-page-head-copy">
+          <p className="wc-page-eyebrow">Management</p>
           <h1>Community</h1>
           <p>Review reported posts and comments. Removed content disappears for every user and can be restored.</p>
         </div>
       </header>
 
-      <div className="wc-view-tabs" role="group" aria-label="Post filter">
-        {MODERATION_FILTERS.map(([id, label]) => (
-          <button key={id} type="button" className={`wc-btn-secondary ${filter === id ? 'active' : ''}`}
-            aria-pressed={filter === id} onClick={() => { setFilter(id); setPage(1); }}>{label}</button>
-        ))}
+      <div className="wc-toolbar">
+        <div className="wc-seg-tabs" role="group" aria-label="Post filter">
+          {MODERATION_FILTERS.map(([id, label]) => (
+            <button key={id} type="button" aria-pressed={filter === id}
+              onClick={() => { setFilter(id); setPage(1); }}>{label}</button>
+          ))}
+        </div>
       </div>
 
       {state.error && <div className="wc-staff-alert" role="alert"><AlertCircle size={15} /> {state.error} <button type="button" className="wc-staff-button secondary" onClick={reload}>Retry</button></div>}
@@ -233,6 +241,7 @@ export default function CommunityTab({ onAuthorityLost }) {
         <ul className="wc-review-queue__list" aria-busy={state.loading}>
           {state.posts.map((item) => (
             <li key={item.id}>
+              {item.recipe?.imageUrl && <img className="wc-community-thumb" src={item.recipe.imageUrl} alt="" loading="lazy" />}
               <div>
                 <strong>{item.caption.length > 120 ? `${item.caption.slice(0, 120)}…` : item.caption}</strong>
                 <span>

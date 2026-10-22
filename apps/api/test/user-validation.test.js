@@ -331,3 +331,9 @@ test('updateCurrentUserSchema rejects Mongo-operator and prototype-pollution sha
   assert.equal(parseSelf(JSON.parse('{"__proto__":{"role":"admin"}}')).success, false);
 });
 
+
+test('listUsersSchema accepts deactivated as a read-only list filter', () => {
+  const result = parseQuery({ status: 'deactivated' });
+  assert.equal(result.success, true);
+  assert.equal(result.data.query.status, 'deactivated');
+});

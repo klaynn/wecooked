@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle, ArrowRight, Check, CheckCircle2, Clock, Eye, EyeOff,
-  Leaf, Lock, Mail, ShieldAlert, User, XCircle,
+  Lock, Mail, ShieldAlert, User, XCircle,
 } from 'lucide-react';
 import {
   EMAIL_MAX_CHARS,
@@ -72,35 +72,19 @@ export function PasswordRequirements({ password, revealErrors = false }) {
   );
 }
 
-export function SupportingAuthFrame({ icon, eyebrow, title, subtitle, children }) {
+// Account-state screens (no Staff access, verify email, under review, 2FA setup)
+// share the sign-in hero and paper ticket so the whole flow feels like one place.
+export function SupportingAuthFrame({ eyebrow, title, subtitle, children }) {
   return (
-    <main className="wc-support-auth">
-      <header className="wc-support-auth__brand" aria-label="WeCooked Staff Portal">
-        <span className="wc-staff-auth__brand-mark" aria-hidden="true"><Leaf size={18} strokeWidth={2.25} /></span>
-        <span className="wc-staff-auth__wordmark">WeCooked</span>
-        <span className="wc-staff-auth__designation">Staff Portal</span>
-      </header>
-
-      <section className="wc-support-auth__panel" aria-labelledby="supporting-auth-title">
-        <div className="wc-support-auth__status-icon" aria-hidden="true">{icon}</div>
-        {eyebrow && <p className="wc-support-auth__eyebrow">{eyebrow}</p>}
-        <h1 id="supporting-auth-title">{title}</h1>
-        {subtitle && <div className="wc-support-auth__sub">{subtitle}</div>}
-        <div className="wc-support-auth__content">{children}</div>
-      </section>
-
-      <aside className="wc-support-auth__context" aria-label="Staff Portal context">
-        <p className="wc-support-auth__context-kicker">Thoughtful tools for trusted teams</p>
-        <p className="wc-support-auth__context-title">Good food, thoughtfully managed.</p>
-        <p>Help keep the WeCooked catalog useful, reliable, and welcoming.</p>
-      </aside>
-    </main>
+    <StaffSignInFrame variant="support" custom={{ meta: eyebrow, title, support: subtitle }}>
+      <div className="wc-ticket-auth__content">{children}</div>
+    </StaffSignInFrame>
   );
 }
 
 const RING_TEXT = 'WECOOKED · STAFF · RECIPES · INGREDIENTS · SWAPS · MODERATION · ';
 
-function StaffSignInFrame({ children, variant = 'signin' }) {
+function StaffSignInFrame({ children, variant = 'signin', custom = null }) {
   const today = new Date();
   const month = today.toLocaleString('en-US', { month: 'short' }).toUpperCase();
   return (
@@ -141,11 +125,16 @@ function StaffSignInFrame({ children, variant = 'signin' }) {
         <figcaption className="wc-ticket-auth__tag"><small>Today’s plate</small><strong>Chicken Adobo</strong></figcaption>
       </figure>
 
-      <section className="wc-ticket-auth__access" aria-labelledby={variant === 'apply' ? 'staff-apply-title' : variant === 'forgot' ? 'staff-forgot-title' : 'staff-sign-in-title'}>
+      <section className="wc-ticket-auth__access" aria-labelledby={custom ? 'staff-support-title' : variant === 'apply' ? 'staff-apply-title' : variant === 'forgot' ? 'staff-forgot-title' : 'staff-sign-in-title'}>
         <div className="wc-ticket-auth__rail" aria-hidden="true"><span /></div>
         <div className="wc-ticket-auth__ticket">
-          <div className="wc-ticket-auth__meta"><span>{variant === 'apply' ? 'Moderator application' : variant === 'forgot' ? 'Account recovery' : 'Staff ticket'}</span><span>{month} {today.getDate()}</span></div>
-          {variant === 'forgot' ? (
+          <div className="wc-ticket-auth__meta"><span>{custom ? (custom.meta || 'Staff ticket') : variant === 'apply' ? 'Moderator application' : variant === 'forgot' ? 'Account recovery' : 'Staff ticket'}</span><span>{month} {today.getDate()}</span></div>
+          {custom ? (
+            <>
+              <h2 id="staff-support-title">{custom.title}</h2>
+              {custom.support && <div className="wc-ticket-auth__support">{custom.support}</div>}
+            </>
+          ) : variant === 'forgot' ? (
             <>
               <h2 id="staff-forgot-title">Forgot your password?</h2>
               <p className="wc-ticket-auth__support">Enter the email used for your WeCooked account. We’ll send reset instructions when the account is eligible.</p>
@@ -163,7 +152,7 @@ function StaffSignInFrame({ children, variant = 'signin' }) {
           )}
           {children}
         </div>
-        <p className="wc-ticket-auth__note"><Lock size={13} aria-hidden="true" /> Staff only. Sign-ins are recorded in the audit log.</p>
+        <p className="wc-ticket-auth__note"><Lock size={13} aria-hidden="true" /> Staff only</p>
       </section>
     </main>
   );
@@ -502,9 +491,9 @@ function ModeratorApplicationForm({ onSubmit, submitLabel = 'Submit Application'
   }
 
   return (
-    <form className="wc-apply-form" onSubmit={submit} noValidate>
-      <div className="wc-auth-field">
-        <label htmlFor="moderator-statement">Why do you want to moderate, and what cooking or recipe experience do you have?</label>
+    <form className="wc-ticket-form wc-apply-form" onSubmit={submit} noValidate>
+      <div className="wc-ticket-field">
+        <label htmlFor="moderator-statement"><b aria-hidden="true">01</b> Why do you want to moderate, and what cooking or recipe experience do you have?</label>
         <textarea
           id="moderator-statement"
           className="wc-apply-form__textarea"
@@ -538,7 +527,7 @@ function ModeratorApplicationForm({ onSubmit, submitLabel = 'Submit Application'
       </fieldset>
 
       <ActionError message={error} />
-      <button type="submit" className="wc-btn-primary wc-auth-submit" disabled={busy}>{busy ? 'Submitting…' : submitLabel}</button>
+      <button type="submit" className="wc-ticket-submit" disabled={busy}>{busy ? 'Submitting…' : submitLabel} <ArrowRight size={15} /></button>
     </form>
   );
 }

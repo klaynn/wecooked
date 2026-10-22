@@ -46,9 +46,10 @@ const profileProps = {
 };
 
 test('authenticated navigation exposes labels and current-page semantics', () => {
-  assert.match(appSource, /<nav className="wc-nav" aria-label="Admin workspace">/);
-  assert.match(appSource, /<nav className="wc-nav" aria-label="Moderator workspace">/);
-  assert.match(appSource, /aria-current=\{tab === 'moderator-home' \? 'page' : undefined\}/);
+  // One shared sidebar component renders both consoles, labelled per role.
+  assert.match(appSource, /<nav className="wc-nav" aria-label=\{label\}>/);
+  assert.match(appSource, /<StaffNavigation label="Admin workspace"/);
+  assert.match(appSource, /<StaffNavigation label="Moderator workspace"/);
   assert.match(appSource, /aria-current=\{tab === id \? 'page' : undefined\}/);
 });
 
@@ -57,8 +58,8 @@ test('Admin and Moderator navigation use role-appropriate visual groups', () => 
   assert.match(appSource, /\['Catalog', \[/);
   assert.match(appSource, /\['Management', \[/);
   assert.match(appSource, /\['Monitoring', \[/);
-  assert.match(appSource, /className="wc-nav-section-label">Main/);
-  assert.match(appSource, /className="wc-nav-section-label">Catalog/);
+  assert.match(appSource, /\['Main', \[\['moderator-home', 'Overview'/);
+  assert.match(appSource, /className="wc-nav-section-label">\{section\}/);
   assert.match(shellCss, /\.wc-nav-group/);
   assert.match(shellCss, /\.wc-nav-section-label/);
 });

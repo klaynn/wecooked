@@ -1,0 +1,274 @@
+/* One shared look for every signed-in Admin and Moderator page.
+   Loaded LAST so it wins over the per-page styles that grew up separately. It owns three things:
+     1. page headers (same box, same type sizes, same spacing on every tab)
+     2. filter controls (search, segmented tabs, chips, selects) - one size, one radius, green only
+     3. the chart data table
+   Colours come from the staff tokens; the old gold/saffron tokens now resolve to green (see shell.css). */
+
+/* ---------- 1. Page header ---------- */
+.wc-admin.wc-staff-authenticated .wc-staff-main .wc-page-head.wc-page-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px;
+  box-sizing: border-box; min-height: 92px; margin: 0; padding: 16px 20px;
+  border: 1px solid var(--border); border-radius: var(--sz-radius-card, 12px);
+  background: var(--surface); box-shadow: var(--shadow-soft);
+}
+.wc-admin.wc-staff-authenticated .wc-staff-main .wc-page-head .wc-page-head-copy { display: block; flex: 1 1 320px; min-width: 0; max-width: 78ch; }
+.wc-admin.wc-staff-authenticated .wc-staff-main .wc-page-head .wc-page-eyebrow {
+  display: block; margin: 0 0 4px; padding: 0; color: var(--ov-gold-ink);
+  font: 700 10px/1.2 var(--font-ui); letter-spacing: .14em; text-transform: uppercase;
+}
+.wc-admin.wc-staff-authenticated .wc-staff-main .wc-page-head.wc-page-head h1 {
+  margin: 0; color: var(--text-primary); font: 600 22px/1.2 var(--font-ui); letter-spacing: -.01em;
+}
+.wc-admin.wc-staff-authenticated .wc-staff-main .wc-page-head h1 em { color: var(--primary); font-style: italic; font-weight: 500; }
+.wc-admin.wc-staff-authenticated .wc-staff-main .wc-page-head .wc-page-head-copy > p:not(.wc-page-eyebrow) {
+  margin: 4px 0 0; max-width: 70ch; color: var(--text-secondary); font: 400 13px/1.5 var(--font-ui);
+}
+.wc-admin.wc-staff-authenticated .wc-staff-main .wc-page-head .wc-page-head-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin: 0; margin-left: auto;
+}
+/* Read-only / view-only badges look the same everywhere. */
+.wc-admin .wc-page-head :is(.wc-rcp2-readonly, .wc-ing2-readonly, .wc-swp-readonly) {
+  display: inline-flex; align-items: center; gap: 7px; height: var(--sz-ctl-h, 34px); padding: 0 12px; border-radius: 999px;
+  background: var(--surface-strong); color: var(--text-secondary); font: 600 12px var(--font-ui);
+}
+/* The page stack: same width, same gap between header, filters and results. */
+.wc-admin.wc-staff-authenticated .wc-staff-main > :is(.wc-management-page, .wc-dashboard, .wc-ov, .wc-mod-overview, .wc-aiu) {
+  display: grid; align-content: start; gap: 14px; width: 100%; max-width: 1240px; min-width: 0; margin-inline: auto;
+}
+.wc-admin.wc-staff-authenticated .wc-staff-main > :is(.wc-management-page, .wc-dashboard, .wc-ov, .wc-mod-overview, .wc-aiu) > * { min-width: 0; margin-top: 0; margin-bottom: 0; }
+.wc-admin.wc-staff-authenticated .wc-staff-main > .wc-ov-hero { margin: 0; }
+
+/* AI usage and Overview used their own (much larger) title scale. */
+
+/* ---------- 2. Filters: one control size, one radius, green only ---------- */
+.wc-admin.wc-staff-authenticated {
+  --ctl-h: 36px; --ctl-radius: 10px;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237d8478' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+.wc-admin.wc-staff-authenticated .wc-staff-main :is(.wc-toolbar, .wc-usr2-toolbar, .wc-ing2-toolbar, .wc-swp-toolbar, .wc-rcp2-filters) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+}
+/* Search box */
+.wc-admin.wc-staff-authenticated .wc-staff-main .wc-management-page :is(.wc-toolbar, .wc-usr2-toolbar, .wc-ing2-toolbar, .wc-swp-toolbar, .wc-rcp2-filters) .wc-search {
+  flex: 1 1 260px; width: auto; max-width: none; min-width: 200px; height: var(--ctl-h); border-radius: var(--ctl-radius);
+}
+/* Selects, number box and the ingredient picker share one height, radius and padding. */
+.wc-admin.wc-staff-authenticated .wc-staff-main .wc-management-page :is(.wc-toolbar, .wc-usr2-toolbar, .wc-ing2-toolbar, .wc-swp-toolbar, .wc-rcp2-filters) :is(select, .wc-rcp-num) {
+  box-sizing: border-box; flex: 0 0 auto; width: auto; min-width: 140px; max-width: 200px; height: var(--ctl-h); min-height: var(--ctl-h);
+  padding: 0 32px 0 12px; border: 1px solid var(--input-border); border-radius: var(--ctl-radius);
+  background-color: var(--input-background); color: var(--text-primary); font: 500 13px/1.2 var(--font-ui);
+  appearance: none; -webkit-appearance: none; background-image: var(--chevron); background-repeat: no-repeat; background-position: right 11px center; text-overflow: ellipsis;
+}
+.wc-admin.wc-staff-authenticated .wc-staff-main .wc-management-page .wc-rcp2-filters .wc-rcp-num { padding-right: 12px; background-image: none; min-width: 150px; }
+.wc-admin.wc-staff-authenticated .wc-staff-main .wc-management-page .wc-rcp2-filters .wc-ipick { flex: 0 0 auto; width: 220px; max-width: 100%; }
+.wc-admin.wc-staff-authenticated .wc-staff-main .wc-management-page .wc-rcp2-filters :is(.wc-ipick-input, .wc-ipick-selected) { height: var(--ctl-h); min-height: var(--ctl-h); border-radius: var(--ctl-radius); }
+.wc-admin.wc-staff-authenticated .wc-staff-main .wc-management-page .wc-toolbar > button.wc-btn-secondary { height: var(--ctl-h); border-radius: var(--ctl-radius); }
+.wc-admin.wc-staff-authenticated .wc-staff-main :is(select, input):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+
+/* Segmented tabs (status filters) */
+.wc-admin.wc-staff-authenticated .wc-staff-main :is(.wc-seg-tabs, .wc-usr2-tabs, .wc-ing2-tabs, .wc-rcp2-tabs, .wc-swp-sort, .wc-view-tabs) {
+  display: inline-flex; flex: 0 0 auto; align-items: center; gap: 2px; box-sizing: border-box; height: var(--ctl-h); padding: 3px;
+  border: 0; border-radius: 999px; background: var(--surface-strong);
+}
+.wc-admin.wc-staff-authenticated .wc-staff-main :is(.wc-seg-tabs, .wc-usr2-tabs, .wc-ing2-tabs, .wc-rcp2-tabs, .wc-swp-sort, .wc-view-tabs) > button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 100%; min-height: 0; padding: 0 12px;
+  border: 0; border-radius: 999px; background: transparent; color: var(--text-secondary); box-shadow: none;
+  font: 600 12px/1 var(--font-ui); white-space: nowrap; cursor: pointer;
+}
+.wc-admin.wc-staff-authenticated .wc-staff-main :is(.wc-seg-tabs, .wc-usr2-tabs, .wc-ing2-tabs, .wc-rcp2-tabs, .wc-swp-sort, .wc-view-tabs) > button span { font-weight: 500; opacity: .75; font-variant-numeric: tabular-nums; }
+.wc-admin.wc-staff-authenticated .wc-staff-main :is(.wc-seg-tabs, .wc-usr2-tabs, .wc-ing2-tabs, .wc-rcp2-tabs, .wc-swp-sort, .wc-view-tabs) > button:hover:not([aria-pressed="true"], .active) { color: var(--text-primary); }
+.wc-admin.wc-staff-authenticated .wc-staff-main :is(.wc-seg-tabs, .wc-usr2-tabs, .wc-ing2-tabs, .wc-rcp2-tabs, .wc-swp-sort, .wc-view-tabs) > button:is([aria-pressed="true"], .active) {
+  background: var(--primary); color: var(--primary-foreground);
+}
+.wc-admin.wc-staff-authenticated .wc-staff-main .wc-swp-sort { padding-left: 12px; margin-left: auto; }
+.wc-admin.wc-staff-authenticated .wc-staff-main .wc-swp-sort > span { margin-right: 4px; color: var(--text-secondary); font-size: 12px; font-weight: 600; }
+
+/* Filter chips (categories, diets) */
+.wc-admin.wc-staff-authenticated .wc-staff-main :is(.wc-rcp2-chips, .wc-swp-diets) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; overflow: visible; padding: 0; }
+.wc-admin.wc-staff-authenticated .wc-staff-main :is(.wc-rcp2-chips, .wc-swp-diets) > button {
+  display: inline-flex; align-items: center; flex: 0 0 auto; gap: 6px; box-sizing: border-box; height: 30px; padding: 0 12px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-primary);
+  font: 600 12px/1 var(--font-ui); cursor: pointer;
+}
+.wc-admin.wc-staff-authenticated .wc-staff-main :is(.wc-rcp2-chips, .wc-swp-diets) > button span { color: var(--text-muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.wc-admin.wc-staff-authenticated .wc-staff-main :is(.wc-rcp2-chips, .wc-swp-diets) > button:hover { border-color: var(--border-strong); }
+.wc-admin.wc-staff-authenticated .wc-staff-main :is(.wc-rcp2-chips, .wc-swp-diets) > button[aria-pressed="true"] { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
+.wc-admin.wc-staff-authenticated .wc-staff-main :is(.wc-rcp2-chips, .wc-swp-diets) > button[aria-pressed="true"] span { color: inherit; opacity: .8; }
+
+/* Active-filter pills ("Showing: ...") */
+.wc-admin.wc-staff-authenticated .wc-staff-main :is(.wc-recipe-active-filters, .wc-ing-active-filters) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* Account states in the Users list. */
+.wc-admin .wc-usr2-status.suspended::before { background: var(--destructive, #b15a3e); }
+.wc-admin .wc-usr2-status.deactivated::before { background: var(--text-muted); }
+
+/* ---------- 3. Chart data table ---------- */
+.wc-admin .wc-ov-data { margin-top: 10px; }
+.wc-admin .wc-ov-data > summary { display: inline-flex; align-items: center; gap: 6px; padding: 6px 0; color: var(--text-secondary); font: 600 12px var(--font-ui); cursor: pointer; }
+.wc-admin .wc-ov-data-wrap { max-height: 280px; margin-top: 8px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.wc-admin .wc-ov-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+.wc-admin .wc-ov-table caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.wc-admin .wc-ov-table thead th {
+  position: sticky; top: 0; z-index: 1; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--background-subtle);
+  color: var(--text-secondary); font: 700 10px var(--font-ui); letter-spacing: .12em; text-align: left; text-transform: uppercase;
+}
+.wc-admin .wc-ov-table thead th:last-child { text-align: right; }
+.wc-admin .wc-ov-table tbody th, .wc-admin .wc-ov-table tbody td { padding: 8px 14px; border-bottom: 1px solid var(--border); font-weight: 400; vertical-align: middle; }
+.wc-admin .wc-ov-table tbody tr:last-child :is(th, td) { border-bottom: 0; }
+.wc-admin .wc-ov-table tbody th { width: 46%; color: var(--text-primary); text-align: left; font-weight: 500; white-space: nowrap; }
+.wc-admin .wc-ov-table tbody td {
+  position: relative; text-align: right; color: var(--text-primary); font-weight: 600; font-variant-numeric: tabular-nums;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--primary) 14%, transparent) var(--w, 0%), transparent var(--w, 0%)) no-repeat left center / 100% 60%;
+}
+.wc-admin .wc-ov-table tbody tr:nth-child(even) th { background: color-mix(in srgb, var(--surface-strong) 35%, transparent); }
+.wc-admin .wc-ov-table tr.today th::after { content: 'today so far'; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font: 600 10px var(--font-ui); }
+.wc-admin .wc-ov-table tr.estimate :is(th, td) { color: var(--text-secondary); font-style: italic; }
+
+/* ---------- Responsive ---------- */
+@media (max-width: 900px) {
+  .wc-admin.wc-staff-authenticated .wc-staff-main .wc-page-head.wc-page-head { padding: 14px 16px; min-height: 0; }
+  .wc-admin.wc-staff-authenticated .wc-staff-main .wc-page-head .wc-page-head-actions { margin-left: 0; justify-content: flex-start; width: 100%; }
+}
+@media (max-width: 640px) {
+  .wc-admin.wc-staff-authenticated .wc-staff-main .wc-management-page :is(.wc-toolbar, .wc-usr2-toolbar, .wc-ing2-toolbar, .wc-swp-toolbar, .wc-rcp2-filters) .wc-search { flex-basis: 100%; }
+  .wc-admin.wc-staff-authenticated .wc-staff-main .wc-management-page :is(.wc-toolbar, .wc-usr2-toolbar, .wc-ing2-toolbar, .wc-swp-toolbar, .wc-rcp2-filters) :is(select, .wc-rcp-num, .wc-ipick) { flex: 1 1 140px; max-width: none; width: auto; }
+  .wc-admin.wc-staff-authenticated .wc-staff-main :is(.wc-seg-tabs, .wc-usr2-tabs, .wc-ing2-tabs, .wc-rcp2-tabs) { width: 100%; overflow-x: auto; }
+  .wc-admin.wc-staff-authenticated .wc-staff-main :is(.wc-seg-tabs, .wc-usr2-tabs, .wc-ing2-tabs, .wc-rcp2-tabs) > button { flex: 1 0 auto; }
+  .wc-admin.wc-staff-authenticated .wc-staff-main .wc-swp-sort { margin-left: 0; }
+  .wc-admin .wc-ov-table tbody th { white-space: normal; }
+}
+
+/* ---------- 6. Responsive fixes ----------
+   density.css re-declared several grid templates without media queries, which defeated the per-page
+   mobile layouts. These restore them (this file loads after density.css). */
+@media (max-width: 1180px) {
+  .wc-admin .wc-ov-analytics-body { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 900px) {
+  .wc-admin .wc-ing2-layout { grid-template-columns: minmax(0, 1fr); }
+  .wc-admin .wc-ing2-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+}
+@media (max-width: 640px) {
+  .wc-admin .wc-rcp2-card { grid-template-columns: 40px minmax(0, 1fr); align-items: start; }
+  .wc-admin .wc-rcp2-thumb { grid-column: 1; grid-row: 1 / span 3; }
+  .wc-admin .wc-rcp2-body, .wc-admin .wc-rcp2-status, .wc-admin .wc-rcp2-card > .wc-pill { grid-column: 2; justify-self: start; }
+  .wc-admin .wc-rcp2-body { justify-self: stretch; }
+  .wc-admin .wc-usr2-row { grid-template-columns: 38px minmax(0, 1fr); align-items: start; }
+  .wc-admin .wc-usr2-avatar { grid-column: 1; grid-row: 1 / span 3; }
+  .wc-admin .wc-usr2-who, .wc-admin .wc-usr2-joined, .wc-admin .wc-usr2-status { grid-column: 2; min-width: 0; }
+  .wc-admin .wc-stf2-row { grid-template-columns: 38px minmax(0, 1fr) 16px; align-items: start; }
+  .wc-admin .wc-stf2-avatar { grid-column: 1; grid-row: 1 / span 3; }
+  .wc-admin .wc-stf2-who, .wc-admin .wc-stf2-applied, .wc-admin .wc-stf2-chip { grid-column: 2; justify-self: start; min-width: 0; }
+  .wc-admin .wc-stf2-who { justify-self: stretch; }
+  .wc-admin .wc-stf2-chev { grid-column: 3; grid-row: 1; }
+}
+@media (max-width: 640px) {
+  /* Header: the search button collapses to an icon so the bell and theme switch always fit. */
+  .wc-admin .wc-shell-header .wc-shell-search { flex: 0 0 36px; width: 36px; min-width: 36px; max-width: 36px; height: 36px; padding: 0; justify-content: center; }
+  .wc-admin .wc-shell-header .wc-shell-search > :is(span, kbd) { display: none; }
+  .wc-admin .wc-shell-header-actions { margin-left: auto; }
+}
+
+/* ---------- 7. Community review: photos ---------- */
+.wc-admin .wc-community-photo { display: grid; gap: 6px; margin: 12px 0; }
+.wc-admin .wc-community-photo img { display: block; width: 100%; max-height: 360px; object-fit: cover; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-strong); }
+.wc-admin .wc-community-photo figcaption { color: var(--text-secondary); font-size: 12px; }
+.wc-admin .wc-community-photo-empty { display: flex; align-items: center; justify-content: center; gap: 8px; height: 120px; border: 1px dashed var(--border-strong); border-radius: 10px; color: var(--text-secondary); font-size: 13px; }
+.wc-admin .wc-review-queue__list li { align-items: center; }
+.wc-admin .wc-review-queue__list li > .wc-community-thumb { flex: 0 0 64px; width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-strong); }
+.wc-admin .wc-review-queue__list li > div { flex: 1 1 auto; min-width: 0; }
+.wc-admin .wc-review-dialog { max-height: calc(100dvh - 40px); overflow-y: auto; }
+
+/* ---------- 8. Search boxes ---------- */
+/* The whole bar is the field: the input fills it, clicking anywhere focuses it, and the highlight wraps the full bar
+   (not just a short input inside it). */
+.wc-admin .wc-search, .wc-admin .wc-shell-popover-search { cursor: text; }
+.wc-admin .wc-search > input, .wc-admin .wc-shell-popover-search > input { flex: 1 1 auto; align-self: stretch; width: 100%; min-width: 0; }
+.wc-admin .wc-search:focus-within, .wc-admin .wc-shell-popover-search:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent); }
+.wc-admin .wc-search > input:focus-visible, .wc-admin .wc-shell-popover-search > input:focus-visible { outline: none; box-shadow: none; }
+/* The header search is the same width on every tab (it used to shrink to its text, so it was shorter on tabs with short names). */
+@media (min-width: 641px) {
+  .wc-admin .wc-shell-header .wc-shell-search { flex: 1 1 340px; width: 100%; max-width: 440px; }
+}
+@media (max-width: 640px) {
+  /* Analytics series tabs wrap instead of running off the right edge. */
+  .wc-admin .wc-ov-series-tabs { display: flex; flex-wrap: wrap; gap: 0 18px; }
+}
+
+/* ---------- 9. Recipe details / readiness cards: text wraps, never runs under the status ---------- */
+.wc-admin .wc-author-dialog > main { overflow-x: hidden; }
+.wc-admin.wc-staff-authenticated .wc-hub-list .wc-author-readiness :is(button, div) { min-width: 0; }
+.wc-admin .wc-hub-text { min-width: 0; max-width: 100%; }
+.wc-admin .wc-hub-text > span { display: block; white-space: normal; overflow: hidden; overflow-wrap: anywhere; text-overflow: clip; }
+.wc-admin .wc-hub-state { flex: none; align-self: center; }
+.wc-admin .wc-author-review details { margin: 12px 0 16px; }
+.wc-admin .wc-author-review details + :is(h3, h4, section) { margin-top: 16px; }
+
+/* ---------- 10. Draft review uses the same list/panel layout as the Recipes catalog ---------- */
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-view { display: grid; gap: 14px; }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 10px; }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-toolbar .wc-search { flex: 1 1 260px; width: auto; max-width: none; }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-toolbar > button { height: var(--ctl-h, 36px); border-radius: var(--ctl-radius, 10px); }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-grid:has(> .wc-review-panel) { grid-template-columns: minmax(0, 1.7fr) minmax(320px, 1fr); }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-grid > .wc-table-wrap { border: 1px solid var(--border); border-radius: var(--sz-radius-card, 12px); background: var(--surface); box-shadow: var(--shadow-soft); overflow-x: auto; }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-grid .wc-table { min-width: 0; width: 100%; }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-grid .wc-table thead th { padding: 10px 14px; background: var(--background-subtle); color: var(--text-secondary); font: 700 10px var(--font-ui); letter-spacing: .12em; text-transform: uppercase; }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-grid .wc-table td { padding: 12px 14px; font-size: 13px; vertical-align: middle; }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-grid .wc-table td:first-child { color: var(--text-primary); font-weight: 600; }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-grid .wc-table tr.wc-review-selected td { background: var(--ov-wash); }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-grid .wc-table tr.wc-review-selected td:first-child { box-shadow: inset 3px 0 0 var(--primary); }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-panel { position: sticky; top: 68px; padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--sz-radius-card, 12px); background: var(--surface); box-shadow: var(--shadow-soft); }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-panel h2 { margin: 0 0 6px; font: 600 18px/1.3 var(--font-ui); }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-panel h3 { margin: 16px 0 8px; color: var(--text-secondary); font: 700 10px var(--font-ui); letter-spacing: .12em; text-transform: uppercase; }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+@media (max-width: 1100px) {
+  .wc-admin.wc-staff-authenticated .wc-management-page .wc-review-grid, .wc-admin.wc-staff-authenticated .wc-management-page .wc-review-grid:has(> .wc-review-panel) { grid-template-columns: minmax(0, 1fr); }
+  .wc-admin.wc-staff-authenticated .wc-management-page .wc-review-panel { position: static; }
+}
+
+/* ---------- 11. Focus outlines: one highlight everywhere (matches the header search popover) ---------- */
+.wc-admin .wc-search:focus-within, .wc-admin .wc-shell-popover-search:focus-within,
+.wc-admin.wc-staff-authenticated .wc-modal .wc-field :is(.wc-ipick, .wc-sub-picker) :is(.wc-ipick-input, .wc-sub-picker-input):focus-within,
+.wc-admin.wc-staff-authenticated .wc-author-dialog .wc-ipick .wc-ipick-input:focus-within {
+  border-color: var(--input-border-focus); box-shadow: 0 0 0 2px color-mix(in srgb, var(--input-border-focus) 35%, transparent);
+}
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-field :is(input, select, textarea):focus-visible,
+.wc-admin.wc-staff-authenticated .wc-management-page :is(select, input:not([type="checkbox"], [type="radio"])):focus-visible,
+.wc-admin .wc-shell-header .wc-shell-search:focus-visible {
+  border-color: var(--input-border-focus); outline: 2px solid color-mix(in srgb, var(--input-border-focus) 35%, transparent); outline-offset: 0;
+}
+
+/* ---------- 12. Sidebar: scrolls when the window is short, but never shows a scrollbar ---------- */
+.wc-admin .wc-staff-sidebar { scrollbar-width: none; -ms-overflow-style: none; }
+.wc-admin .wc-staff-sidebar::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
+/* ---------- 13. Header popovers on small screens ---------- */
+@media (max-width: 640px) {
+  .wc-admin .wc-shell-popover { position: fixed; top: 64px; left: 8px; right: 8px; width: auto; max-height: calc(100dvh - 76px); overflow-y: auto; padding: 12px; box-sizing: border-box; }
+  .wc-admin .wc-shell-notifications .wc-notif-list { max-height: none; }
+  .wc-admin .wc-shell-notifications .wc-notif-text, .wc-admin .wc-shell-notifications .wc-notif-text * { min-width: 0; overflow-wrap: anywhere; }
+}
+
+/* ---------- 14. Community photos: smaller ---------- */
+.wc-admin .wc-community-photo { justify-items: start; }
+.wc-admin .wc-community-photo img { width: auto; max-width: min(100%, 280px); max-height: 180px; }
+.wc-admin .wc-review-queue__list li > .wc-community-thumb { flex-basis: 48px; width: 48px; height: 48px; }
+
+/* ---------- 15. OpenAI spend bar ---------- */
+.wc-admin .wc-assistant-card .wc-ai-meter > span { background: var(--ov-gold); }
+.wc-admin.wc-staff-authenticated .wc-management-page .wc-review-grid > .wc-table-wrap { width: 100%; max-width: none; box-sizing: border-box; }
+.wc-admin .wc-hub-state { display: inline-flex; align-items: center; gap: 6px; line-height: 1; }
+.wc-admin .wc-hub-state svg { flex: none; display: block; }
+
+/* Full recipe preview: every block gets its own breathing room (nothing sits on top of the next heading). */
+.wc-admin .wc-hub-full > :is(section, details, div) + :is(section, details) { margin-top: 20px; }
+.wc-admin .wc-hub-full .wc-author-summary-grid { margin-bottom: 20px; }
+.wc-admin .wc-hub-full .wc-review-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.wc-admin .wc-hub-full h3 { margin: 0; }
+.wc-admin .wc-hub-full .wc-legacy-cooking-review { padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--background-subtle); }
+.wc-admin .wc-hub-full .wc-legacy-cooking-review > summary { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; font-weight: 600; }
+.wc-admin .wc-hub-full .wc-legacy-cooking-review > :not(summary) { margin: 10px 0 0; }
+.wc-admin .wc-hub-full .wc-author-audit { margin-top: 20px; }
+.wc-admin .wc-hub-full .wc-author-nutrition-review { margin-top: 20px; }

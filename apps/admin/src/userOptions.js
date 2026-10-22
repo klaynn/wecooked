@@ -13,15 +13,18 @@
 export const USER_ROLE_FILTERS = [
   { value: '', label: 'All roles' },
   { value: 'user', label: 'User' },
+  { value: 'moderator', label: 'Moderator' },
   { value: 'admin', label: 'Admin' },
 ];
 
 // status filter — the empty value means "no status filter" (param omitted).
-// The backend status enum is active | suspended (there is no "inactive").
+// Stored status is active | suspended; "deactivated" is an owner-paused account
+// (stored as active + a deactivation marker) that the list endpoint can filter on.
 export const USER_STATUS_FILTERS = [
   { value: '', label: 'All statuses' },
   { value: 'active', label: 'Active' },
   { value: 'suspended', label: 'Suspended' },
+  { value: 'deactivated', label: 'Deactivated' },
 ];
 
 // sort maps to the backend `sort` list query param — a fixed named set, never
@@ -33,5 +36,8 @@ export const USER_SORTS = [
   { value: 'nameDesc', label: 'Name (Z–A)' },
 ];
 
-export const ROLE_LABELS = { user: 'User', admin: 'Admin' };
-export const STATUS_LABELS = { active: 'Active', suspended: 'Suspended' };
+export const ROLE_LABELS = { user: 'User', moderator: 'Moderator', admin: 'Admin' };
+export const STATUS_LABELS = { active: 'Active', suspended: 'Suspended', deactivated: 'Deactivated' };
+
+// What the admin sees for an account: the server's derived accountState, falling back to the stored status.
+export const accountStateOf = (user) => user?.accountState || user?.status;

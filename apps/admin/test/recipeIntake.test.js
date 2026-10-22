@@ -93,14 +93,21 @@ test('maps noun-first yields case-insensitively with approved surrounding whites
 
 test('rejects the required ambiguous yield matrix and exact-vocabulary near misses', () => {
   const rejected = [
-    '4', 4, '1 loaf', '12 cookies', 'Makes 2 cakes', '4-6 servings', '4–6 servings',
-    'about 4 servings', 'serves four', '4 portions', '4 plates', '4 guests', 'feeds 4',
-    'Serves: 4', '4 servings total', 'Makes 4 people', 'Makes 4',
+    '1 loaf', '12 cookies', 'Makes 2 cakes', '4-6 servings', '4–6 servings',
+    'about 4 servings', 'serves four', '4 plates', '4 guests', 'feeds 4', '4 servings total',
   ];
   for (const value of rejected) {
     const result = parseRecipeIntake(JSON.stringify(recipe({ recipeYield: value })));
     assert.equal(result.values.servings, undefined, String(value));
     assert.deepEqual(result.invalid.map(({ field }) => field), ['recipeYield'], String(value));
+  }
+});
+
+test('accepts the common exact serving formats sites actually publish', () => {
+  for (const value of ['4', 4, '4 portions', 'Serves: 4', 'Makes 4 people', 'Makes 4']) {
+    const result = parseRecipeIntake(JSON.stringify(recipe({ recipeYield: value })));
+    assert.equal(result.values.servings, 4, String(value));
+    assert.deepEqual(result.invalid, [], String(value));
   }
 });
 
@@ -216,12 +223,11 @@ test('maps all allowed dietary identities, representations, order, and deduplica
 
 test('rejects dietary near misses and unsupported diets without inference', () => {
   const unsupported = [
-    [], [['VeganDiet']], 'LowLactoseDiet', 'pescatarian', 'dairyFree', 'nutFree',
-    'vegandiet', 'http://schema.org/VeganDiet', 'https://www.schema.org/VeganDiet',
+    [], [['VeganDiet']], 'LowLactoseDiet', 'KosherDiet',
+    'https://www.schema.org/VeganDiet',
     'https://schema.org/VeganDiet/', 'https://schema.org/VeganDiet?x=1',
     'https://schema.org/VeganDiet#x', 'schema:VeganDiet', './VeganDiet',
     { '@id': 'https://schema.org/VeganDiet', name: 'Vegan' },
-    { '@id': 'https://schema.org/vegandiet' },
   ];
   for (const source of unsupported) {
     const result = parseRecipeIntake(JSON.stringify(recipe({ suitableForDiet: source })));
@@ -229,7 +235,7 @@ test('rejects dietary near misses and unsupported diets without inference', () =
     assert.equal(result.values.dietaryTags, undefined, JSON.stringify(source));
   }
   const mixed = parseRecipeIntake(JSON.stringify(recipe({
-    suitableForDiet: ['VeganDiet', 'LowLactoseDiet', 'nutFree'],
+    suitableForDiet: ['VeganDiet', 'LowLactoseDiet', 'KosherDiet'],
   })));
   assert.deepEqual(mixed.metadata.map(({ status, value }) => [status, value]), [
     ['suggested', 'vegan'], ['unsupported', undefined], ['unsupported', undefined],
@@ -237,10 +243,23 @@ test('rejects dietary near misses and unsupported diets without inference', () =
   assert.equal(mixed.metadata.some(({ value }) => value === 'vegetarian'), false);
 });
 
-test('discloses cuisine without ever suggesting Region', () => {
+test('suggests supported diets, case-insensitively and over http, for Moderator acceptance only', () => {
+  for (const [source, value] of [
+    ['pescatarian', 'pescatarian'], ['dairyFree', 'dairyFree'], ['nutFree', 'nutFree'],
+    ['vegandiet', 'vegan'], ['http://schema.org/VeganDiet', 'vegan'],
+    [{ '@id': 'https://schema.org/vegandiet' }, 'vegan'],
+  ]) {
+    const result = parseRecipeIntake(JSON.stringify(recipe({ suitableForDiet: source })));
+    assert.deepEqual(result.metadata.map(({ status, field, value: v }) => [status, field, v]), [
+      ['suggested', 'dietaryTags', value],
+    ], JSON.stringify(source));
+    assert.equal(result.values.dietaryTags, undefined, JSON.stringify(source));
+  }
+});
+
+test('discloses non-region cuisine as unsupported and never applies Region', () => {
   for (const source of [
-    'Filipino', 'Philippine', 'Asian', 'Southeast Asian', 'Luzon', 'Visayas', 'Mindanao',
-    'Ilocano', 'Bicolano', 'Kapampangan', 'Cebuano', 'ncr', 'National Capital Region', 17,
+    'Filipino', 'Philippine', 'Asian', 'Southeast Asian', 'Luzon', 'Visayas', 'Mindanao', 17,
   ]) {
     const result = parseRecipeIntake(JSON.stringify(recipe({ recipeCuisine: source })));
     assert.equal(result.metadata[0].status, 'unsupported', JSON.stringify(source));
@@ -250,6 +269,21 @@ test('discloses cuisine without ever suggesting Region', () => {
   const array = parseRecipeIntake(JSON.stringify(recipe({ recipeCuisine: ['Ilocano', 'Bicolano'] })));
   assert.equal(array.metadata[0].status, 'ambiguous');
   assert.equal(array.values.region, undefined);
+});
+
+test('suggests a Region only when the cuisine names exactly one supported region', () => {
+  for (const [source, region] of [
+    ['Ilocano', 'ilocos-region'], ['Bicolano', 'bicol-region'], ['Kapampangan', 'central-luzon'],
+    ['Cebuano', 'central-visayas'], ['ncr', 'national-capital-region'],
+    ['National Capital Region', 'national-capital-region'],
+  ]) {
+    const result = parseRecipeIntake(JSON.stringify(recipe({ recipeCuisine: source })));
+    assert.deepEqual(
+      [result.metadata[0].status, result.metadata[0].field, result.metadata[0].value],
+      ['suggested', 'region', region], source,
+    );
+    assert.equal(result.values.region, undefined, source);
+  }
 });
 
 test('bounds metadata source display and preserves JSON text for safe React escaping', () => {
@@ -304,8 +338,7 @@ test('complete explicit Schema.org nutrition creates only a per-serving suggesti
 
 test('JSON-LD nutrition never guesses units, basis, missing values, totals, or partial suggestions', () => {
   for (const nutrition of [
-    jsonLdNutrition({ servingSize: undefined }), jsonLdNutrition({ servingSize: '4 servings' }),
-    jsonLdNutrition({ calories: '320 calories' }), jsonLdNutrition({ proteinContent: 28 }),
+    jsonLdNutrition({ servingSize: '4 servings' }),
     jsonLdNutrition({ carbohydrateContent: '12 oz' }), jsonLdNutrition({ fiberContent: undefined }),
     jsonLdNutrition({ sugarContent: '-1 g' }), { ...jsonLdNutrition(), '@type': 'Thing' },
   ]) {
@@ -313,6 +346,22 @@ test('JSON-LD nutrition never guesses units, basis, missing values, totals, or p
     assert.equal(result.nutritionSuggestion, null);
     assert.ok(result.invalid.some(({ field }) => field.startsWith('nutrition')));
   }
+});
+
+test('unitless or "calories" values use the Schema.org kcal and gram convention', () => {
+  const result = parseRecipeIntake(JSON.stringify(recipe({
+    nutrition: jsonLdNutrition({ calories: '320 calories', proteinContent: 28 }),
+  })));
+  assert.equal(result.nutritionSuggestion.nutrition.caloriesKcal, 320);
+  assert.equal(result.nutritionSuggestion.nutrition.proteinGrams, 28);
+});
+
+test('missing servingSize is treated as per serving and disclosed in the reason', () => {
+  const result = parseRecipeIntake(JSON.stringify(recipe({ nutrition: jsonLdNutrition({ servingSize: undefined }) })));
+  assert.equal(result.nutritionSuggestion.status, 'suggested');
+  assert.equal(result.nutritionSuggestion.nutrition.basis, 'perServing');
+  assert.match(result.nutritionSuggestion.reason, /no serving size stated/u);
+  assert.deepEqual(result.invalid, []);
 });
 
 test('nutrition suggestion requires explicit Moderator acceptance before entering the form', () => {

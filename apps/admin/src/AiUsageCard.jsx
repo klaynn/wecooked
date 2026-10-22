@@ -1,6 +1,6 @@
 import React from 'react';
 import { ArrowRight, Sparkles, TriangleAlert } from 'lucide-react';
-import { usageFraction, usageLevel } from './aiUsageApi.js';
+import { formatUsd, usageFraction, usageLevel } from './aiUsageApi.js';
 import { useSharedAiUsage } from './useAiUsage.jsx';
 
 const number = new Intl.NumberFormat('en-US');
@@ -11,18 +11,18 @@ export function AiUsageMeter({ usage }) {
   const percent = Math.round(usageFraction(usage) * 100);
   return <>
     <div className="wc-ai-figures">
-      <span><b>{number.format(usage.creditsUsed)}</b> used</span>
-      <span><b>{number.format(usage.creditsRemaining)}</b> left</span>
+      <span><b>{formatUsd(usage.creditsUsed)}</b> spent</span>
+      <span><b>{formatUsd(usage.creditsRemaining)}</b> left</span>
     </div>
-    <div className={`wc-ai-meter wc-ai-${level}`} role="progressbar" aria-label="AI credits used"
+    <div className={`wc-ai-meter wc-ai-${level}`} role="progressbar" aria-label="OpenAI budget used"
       aria-valuemin={0} aria-valuemax={usage.creditsTotal} aria-valuenow={usage.creditsUsed}
-      aria-valuetext={`${number.format(usage.creditsUsed)} of ${number.format(usage.creditsTotal)} credits used`}>
+      aria-valuetext={`${formatUsd(usage.creditsUsed)} of ${formatUsd(usage.creditsTotal)} budget used`}>
       <span style={{ width: `${percent}%` }} />
     </div>
     <p className="wc-ai-note">
-      {level === 'empty' && 'No credits left. AI features are paused until the allowance resets.'}
-      {level === 'low' && 'Running low on credits. '}
-      {level !== 'empty' && `${number.format(usage.creditsTotal)} credits this period · resets ${resetFormat.format(new Date(usage.periodEnd))}`}
+      {level === 'empty' && 'Monthly budget reached. Usage is still tracked.'}
+      {level === 'low' && 'Running low on budget. '}
+      {level !== 'empty' && `${formatUsd(usage.creditsTotal)} budget this month · resets ${resetFormat.format(new Date(usage.periodEnd))}`}
     </p>
   </>;
 }
@@ -31,8 +31,8 @@ export function AiUsageMeter({ usage }) {
 export default function AiUsageCard({ state: stateProp }) {
   const shared = useSharedAiUsage();
   const state = stateProp || shared || { status: 'loading', usage: null };
-  return <div className="wc-assistant-card" aria-label="AI assistant credits">
-    <strong><Sparkles size={14} aria-hidden="true" /> AI credits</strong>
+  return <div className="wc-assistant-card" aria-label="OpenAI spend">
+    <strong><Sparkles size={14} aria-hidden="true" /> OpenAI spend</strong>
     {state.status === 'ready' && <AiUsageMeter usage={state.usage} />}
     {state.status === 'loading' && <p>Loading usage…</p>}
     {state.status === 'error' && <p>Usage is unavailable right now.</p>}
@@ -47,8 +47,8 @@ export function AiUsageAlert({ onNavigate }) {
   return <div className={`wc-ai-alert wc-ai-alert-${shared.level}`} role={empty ? 'alert' : 'status'}>
     <TriangleAlert size={16} aria-hidden="true" />
     <span>{empty
-      ? 'AI credits are used up. AI features are paused until the allowance resets.'
-      : `AI credits are running low — ${number.format(shared.usage.creditsRemaining)} of ${number.format(shared.usage.creditsTotal)} left.`}</span>
+      ? 'Monthly OpenAI budget reached. Usage is still tracked.'
+      : `OpenAI budget is running low — ${formatUsd(shared.usage.creditsRemaining)} of ${formatUsd(shared.usage.creditsTotal)} left.`}</span>
     {onNavigate && <button type="button" onClick={() => onNavigate('ai-usage')}>View usage <ArrowRight size={13} aria-hidden="true" /></button>}
   </div>;
 }

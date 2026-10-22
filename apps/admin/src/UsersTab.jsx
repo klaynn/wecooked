@@ -3,11 +3,10 @@ import {
   Search, Users, AlertCircle, ShieldCheck, ArrowRight,
 } from 'lucide-react';
 import { ApiError } from './apiClient.js';
-import { loadAnalyticsOverview } from './AnalyticsOverview.jsx';
 import { listUsers, updateUser } from './userApi.js';
 import { adminMutationSafety, adminMutationSafetyMessage, AdminMutationSafetyError } from './adminMutationSafety.js';
 import {
-  USER_ROLE_FILTERS, USER_STATUS_FILTERS, USER_SORTS, ROLE_LABELS, STATUS_LABELS,
+  USER_ROLE_FILTERS, USER_SORTS, ROLE_LABELS, STATUS_LABELS, accountStateOf,
 } from './userOptions.js';
 import ManagementPagination from './ManagementPagination.jsx';
 
@@ -167,7 +166,7 @@ export default function UsersTab({ currentUserId, onAuthorityLost, onNavigate })
   }, []);
 
   const { filters, patchFilters, items, pagination, loading, error, nonce, reload } = useUsers(notifyAuthorityLost);
-  const [overview, setOverview] = useState({ total: null, active: null, suspended: null, week: null });
+  const [overview, setOverview] = useState({ total: null, active: null, suspended: null, deactivated: null });
   const [selectedId, setSelectedId] = useState(null);
 
   const [confirm, setConfirm] = useState(null); // { id, action } | null
@@ -185,9 +184,9 @@ export default function UsersTab({ currentUserId, onAuthorityLost, onNavigate })
     }
   }, [filters.page, loading, pagination, patchFilters]);
 
-  // Header totals use the server's own counts (one-row reads) and the fixed Analytics 7-day figure,
-  // so no user records are pulled into the page just to be counted. They start after the first
-  // page of results; any total that cannot be read stays unknown ("—") instead of becoming zero.
+  // Header totals use the server's own counts (one-row reads), so no user records are pulled into
+  // the page just to be counted. They start after the first page of results; any total that cannot
+  // be read stays unknown ("—") instead of becoming zero.
   const hasLoaded = pagination !== null;
   useEffect(() => {
     if (!hasLoaded) return undefined;
@@ -200,12 +199,12 @@ export default function UsersTab({ currentUserId, onAuthorityLost, onNavigate })
       listUsers({ limit: 1 }),
       listUsers({ status: 'active', limit: 1 }),
       listUsers({ status: 'suspended', limit: 1 }),
-      loadAnalyticsOverview(),
-    ]).then(([all, activeUsers, suspended, analytics]) => {
+      listUsers({ status: 'deactivated', limit: 1 }),
+    ]).then(([all, activeUsers, suspended, deactivated]) => {
       if (!active) return;
-      const week = analytics.status === 'fulfilled' && analytics.value.status === 'ready'
-        ? analytics.value.data.periods.days7.accountsRegistered : null;
-      setOverview({ total: total(all), active: total(activeUsers), suspended: total(suspended), week });
+      setOverview({
+        total: total(all), active: total(activeUsers), suspended: total(suspended), deactivated: total(deactivated),
+      });
     });
     return () => { active = false; };
   }, [nonce, hasLoaded]);
@@ -213,14 +212,15 @@ export default function UsersTab({ currentUserId, onAuthorityLost, onNavigate })
   const shown = (value) => (value == null ? '—' : value);
   const stats = [
     [shown(overview.total), 'users in total'],
-    [shown(overview.active), 'can sign in'],
+    [shown(overview.active), 'active'],
     [shown(overview.suspended), 'suspended'],
-    [shown(overview.week), 'joined in 7 days'],
+    [shown(overview.deactivated), 'deactivated'],
   ];
   const statusTabs = [
     ['', 'All', shown(overview.total)],
     ['active', 'Active', shown(overview.active)],
     ['suspended', 'Suspended', shown(overview.suspended)],
+    ['deactivated', 'Deactivated', shown(overview.deactivated)],
   ];
   const selected = items.find((u) => u.id === selectedId) || items[0] || null;
   const pageOffset = ((filters.page || 1) - 1) * PAGE_LIMIT;
@@ -322,9 +322,9 @@ export default function UsersTab({ currentUserId, onAuthorityLost, onNavigate })
         .wc-usr-hint { font-size: 11.5px; color: var(--stone); padding: 10px 4px 0; line-height: 1.4; }
       `}</style>
 
-      <header className="wc-usr2-head">
-        <div className="wc-usr2-head-copy">
-          <p className="wc-usr2-eyebrow">Management</p>
+      <header className="wc-page-head wc-usr2-head">
+        <div className="wc-page-head-copy wc-usr2-head-copy">
+          <p className="wc-page-eyebrow wc-usr2-eyebrow">Management</p>
           <h1>Users</h1>
           <p>Everyone who uses the WeCooked app. Pick a user to see their account and decide whether they can sign in.</p>
         </div>
@@ -393,7 +393,7 @@ export default function UsersTab({ currentUserId, onAuthorityLost, onNavigate })
                     <span className="wc-usr2-email">{u.email}{u.emailVerified && <span className="verified"><ShieldCheck size={13} aria-hidden="true" /> Verified</span>}</span>
                   </span>
                   <span className="wc-usr2-joined"><small>Joined</small><b>{formatDate(u.createdAt)}</b></span>
-                  <span className={`wc-usr2-status ${u.status === 'active' ? '' : 'off'}`}>{STATUS_LABELS[u.status] || u.status}</span>
+                  <span className={`wc-usr2-status ${accountStateOf(u)}`}>{STATUS_LABELS[accountStateOf(u)] || accountStateOf(u)}</span>
                 </button>
               </li>;
             })}
@@ -402,6 +402,7 @@ export default function UsersTab({ currentUserId, onAuthorityLost, onNavigate })
           {selected && (() => {
             const isSelf = currentUserId != null && String(selected.id) === String(currentUserId);
             const canSignIn = selected.status !== 'suspended';
+            const state = accountStateOf(selected);
             const nextAction = canSignIn ? 'suspend' : 'reactivate';
             const confirming = confirm && confirm.id === selected.id ? ACTIONS[confirm.action] : null;
             const busy = busyRowId === selected.id;
@@ -416,13 +417,13 @@ export default function UsersTab({ currentUserId, onAuthorityLost, onNavigate })
                   <div><dt>Role</dt><dd>{ROLE_LABELS[selected.role] || selected.role}</dd></div>
                   <div><dt>Email</dt><dd>{selected.emailVerified ? 'Verified' : 'Not verified'}</dd></div>
                   <div><dt>Joined</dt><dd>{formatDate(selected.createdAt)}</dd></div>
-                  <div><dt>Status</dt><dd>{STATUS_LABELS[selected.status] || selected.status}</dd></div>
+                  <div><dt>Status</dt><dd>{STATUS_LABELS[state] || state}</dd></div>
                 </dl>
 
                 <div className="wc-usr2-toggle">
                   <div>
                     <strong>Can sign in</strong>
-                    <span>{isSelf ? 'You cannot change your own access.' : canSignIn ? 'This user can open the app and save recipes.' : 'This account is suspended and cannot sign in.'}</span>
+                    <span>{isSelf ? 'You cannot change your own access.' : canSignIn ? (state === 'deactivated' ? 'The user paused this account themselves. It turns back on when they sign in.' : 'This user can open the app and save recipes.') : 'This account is suspended and cannot sign in.'}</span>
                   </div>
                   <button type="button" aria-pressed={canSignIn} aria-label={`${canSignIn ? 'Suspend' : 'Reactivate'} account — ${selected.name}`}
                     className={canSignIn ? 'on' : ''} disabled={isSelf || anyBusy}

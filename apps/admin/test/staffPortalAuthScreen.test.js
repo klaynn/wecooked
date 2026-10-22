@@ -107,7 +107,8 @@ test('login renders the editorial sign-in state and preserves every auth entry p
   assert.ok(markup.includes('Forgot password?'));
   assert.ok(markup.includes('Start my shift'));
   assert.ok(markup.includes('Apply to be a Moderator'));
-  assert.ok(markup.includes('Sign-ins are recorded in the audit log'));
+  assert.ok(markup.includes('Staff only'));
+  assert.ok(!markup.includes('recorded in the audit log'));
   assert.ok(markup.includes('fetchpriority="high"'));
   assert.ok(!markup.includes('Password requirements'));
   assert.ok(!markup.includes('staff-apply-name'));
@@ -204,7 +205,7 @@ test('active staff access states use the shared supporting-auth treatment and re
   }));
 
   for (const markup of [consumer, verify, pending, rejected, bootstrapError]) {
-    assert.ok(markup.includes('class="wc-support-auth"'));
+    assert.ok(markup.includes('class="wc-ticket-auth"'));
     assert.ok(markup.includes('Sign Out'));
   }
   assert.ok(consumer.includes('Account active'));

@@ -417,3 +417,10 @@ test('toAdminUserSummary still omits identity data entirely', () => {
   assert.equal('authIdentities' in summary, false);
   assert.equal(JSON.stringify(summary).includes('private-subject'), false);
 });
+
+test('admin serializer reports one account state without exposing the deactivation timestamp', () => {
+  const base = { name: 'Ada', email: 'ada@example.com', passwordHash: 'hash' };
+  assert.equal(toAdminUserSummary(new User(base)).accountState, 'active');
+  assert.equal(toAdminUserSummary(new User({ ...base, deactivatedAt: new Date() })).accountState, 'deactivated');
+  assert.equal(toAdminUserSummary(new User({ ...base, status: 'suspended', deactivatedAt: new Date() })).accountState, 'suspended');
+});

@@ -5,7 +5,7 @@ import {
 import {
   AlertCircle, Download, Flame, Gauge, Link2, RotateCcw, Sparkles, Timer,
 } from 'lucide-react';
-import { usageFraction, usageLevel } from './aiUsageApi.js';
+import { formatUsd, usageFraction, usageLevel } from './aiUsageApi.js';
 import {
   PACE_LABELS, costPerRequest, dailySeries, daysUntilReset, downloadUsageCsv,
   featureTotals, pace, relativeTime, requestCount, shortFeatureName,
@@ -60,13 +60,13 @@ export function SummaryCards({ usage, now }) {
   const TopIcon = top ? featureStyle(top.feature, 0).icon : Sparkles;
   const resetIn = daysUntilReset(usage, now);
   return <div className="wc-aiu-summary">
-    <article className={`wc-aiu-card wc-aiu-remaining wc-aiu-${status}`} aria-label="Credits remaining">
-      <Donut label={`${percent}% of credits used`} segments={[{ key: 'used', fraction: usageFraction(usage), color: GAUGE_COLORS[status] }]}>
+    <article className={`wc-aiu-card wc-aiu-remaining wc-aiu-${status}`} aria-label="Budget remaining">
+      <Donut label={`${percent}% of budget used`} segments={[{ key: 'used', fraction: usageFraction(usage), color: GAUGE_COLORS[status] }]}>
         <b>{percent}%</b><span>used</span>
       </Donut>
       <div className="wc-aiu-remaining-copy">
-        <p className="wc-aiu-eyebrow">Credits remaining</p>
-        <p className="wc-aiu-big"><strong>{number.format(usage.creditsRemaining)}</strong> <span>of {number.format(usage.creditsTotal)}</span></p>
+        <p className="wc-aiu-eyebrow">Budget remaining</p>
+        <p className="wc-aiu-big"><strong>{formatUsd(usage.creditsRemaining)}</strong> <span>of {formatUsd(usage.creditsTotal)}</span></p>
         <p className={`wc-aiu-pill wc-aiu-pill-${status}`}><i aria-hidden="true" /> {PACE_LABELS[status]}</p>
         <p className="wc-aiu-muted">Resets <b>{monthDay.format(new Date(usage.periodEnd))}</b> · in {resetIn} {resetIn === 1 ? 'day' : 'days'}</p>
       </div>
@@ -74,16 +74,16 @@ export function SummaryCards({ usage, now }) {
 
     <article className="wc-aiu-card wc-aiu-stat">
       <span className="wc-aiu-tile" style={{ '--c': 'var(--aiu-green)' }} aria-hidden="true"><Sparkles size={17} /></span>
-      <p className="wc-aiu-label">Credits used</p>
-      <p className="wc-aiu-value"><strong>{number.format(usage.creditsUsed)}</strong> <span>credits</span></p>
-      <p className="wc-aiu-muted">{number.format(requests)} {requests === 1 ? 'request' : 'requests'}{requests > 0 && <> · avg <b>{oneDecimal.format(usage.creditsUsed / requests)}</b> per request</>}</p>
+      <p className="wc-aiu-label">Spent this month</p>
+      <p className="wc-aiu-value"><strong>{formatUsd(usage.creditsUsed)}</strong> <span>estimated</span></p>
+      <p className="wc-aiu-muted">{number.format(requests)} {requests === 1 ? 'request' : 'requests'}{requests > 0 && <> · avg <b>{formatUsd(usage.creditsUsed / requests)}</b> per request</>}{(usage.tokens.input + usage.tokens.output) > 0 && <> · {number.format(usage.tokens.input + usage.tokens.output)} tokens</>}</p>
     </article>
 
     <article className="wc-aiu-card wc-aiu-stat">
       <span className="wc-aiu-tile" style={{ '--c': 'var(--aiu-gold)' }} aria-hidden="true"><Gauge size={17} /></span>
       <p className="wc-aiu-label">Daily burn rate</p>
-      <p className="wc-aiu-value"><strong>{oneDecimal.format(perDay)}</strong> <span>/ day</span></p>
-      <p className="wc-aiu-muted">Projected ≈ <b>{number.format(projected)}</b> used by {monthDay.format(new Date(usage.periodEnd))}</p>
+      <p className="wc-aiu-value"><strong>{formatUsd(perDay)}</strong> <span>/ day</span></p>
+      <p className="wc-aiu-muted">Projected ≈ <b>{formatUsd(projected)}</b> by {monthDay.format(new Date(usage.periodEnd))}</p>
     </article>
 
     <article className="wc-aiu-card wc-aiu-stat">
@@ -91,7 +91,7 @@ export function SummaryCards({ usage, now }) {
       <p className="wc-aiu-label">Top feature</p>
       <p className="wc-aiu-value wc-aiu-value-text"><strong>{top ? top.feature : '—'}</strong></p>
       <p className="wc-aiu-muted">{top && usage.creditsUsed
-        ? <><b>{Math.round((top.credits / usage.creditsUsed) * 100)}%</b> of credits · {oneDecimal.format(costPerRequest(top))} per request</>
+        ? <><b>{Math.round((top.credits / usage.creditsUsed) * 100)}%</b> of spend · {formatUsd(costPerRequest(top))} per request</>
         : 'No usage yet'}</p>
     </article>
   </div>;
@@ -102,9 +102,9 @@ function ChartTooltip({ active, payload, label }) {
   const row = payload[0].payload;
   return <div className="wc-aiu-tooltip">
     <strong>{monthDay.format(new Date(`${row.date}T00:00:00Z`))}</strong>
-    {row.credits !== undefined && <span>{number.format(row.credits)} credits that day</span>}
-    {row.cumulative !== undefined && <span>{number.format(row.cumulative)} used so far</span>}
-    {row.cumulative === undefined && row.projected !== undefined && <span>≈ {number.format(row.projected)} projected</span>}
+    {row.credits !== undefined && <span>{formatUsd(row.credits)} that day</span>}
+    {row.cumulative !== undefined && <span>{formatUsd(row.cumulative)} spent so far</span>}
+    {row.cumulative === undefined && row.projected !== undefined && <span>≈ {formatUsd(row.projected)} projected</span>}
   </div>;
 }
 
@@ -126,7 +126,7 @@ export function DailyChart({ usage, now }) {
   return <section className="wc-aiu-card wc-aiu-chart" aria-labelledby="aiu-chart-title">
     <header className="wc-aiu-card-head">
       <div>
-        <h2 id="aiu-chart-title">Daily credits</h2>
+        <h2 id="aiu-chart-title">Daily spend</h2>
         <p>{monthDay.format(new Date(usage.periodStart))} – {lastDay ? monthDay.format(new Date(`${lastDay.date}T00:00:00Z`)) : monthDay.format(new Date(usage.periodStart))}, with projection to {monthDay.format(new Date(usage.periodEnd))}</p>
       </div>
       <div className="wc-aiu-legend" aria-hidden="true">
@@ -135,7 +135,7 @@ export function DailyChart({ usage, now }) {
     </header>
     <div className="wc-aiu-plot" aria-hidden="true">
       <ResponsiveContainer width="100%" height={270}>
-        <ComposedChart data={series} margin={{ top: 12, right: 12, bottom: 0, left: -16 }}>
+        <ComposedChart data={series} margin={{ top: 12, right: 12, bottom: 0, left: 0 }}>
           <defs>
             <linearGradient id="aiu-fill" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--aiu-green)" stopOpacity="0.28" />
@@ -145,7 +145,7 @@ export function DailyChart({ usage, now }) {
           <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 5" />
           <XAxis dataKey="date" ticks={ticks} tickLine={false} axisLine={false} tickMargin={10}
             tickFormatter={(date) => monthDay.format(new Date(`${date}T00:00:00Z`))} />
-          <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={44} domain={[0, yTicks[3]]} ticks={yTicks} />
+          <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={60} domain={[0, yTicks[3]]} ticks={yTicks} tickFormatter={formatUsd} />
           <Tooltip content={<ChartTooltip />} cursor={{ stroke: 'var(--border-strong)' }} />
           <Bar dataKey="credits" fill="var(--aiu-bar)" radius={[4, 4, 0, 0]} barSize={9} isAnimationActive={false} />
           <Area type="monotone" dataKey="cumulative" stroke="var(--aiu-line)" strokeWidth={2.5} fill="url(#aiu-fill)"
@@ -157,9 +157,9 @@ export function DailyChart({ usage, now }) {
     <details className="wc-aiu-data">
       <summary>View data table</summary>
       <table>
-        <caption>Credits used per day this period (UTC)</caption>
-        <thead><tr><th scope="col">Date</th><th scope="col">Credits</th><th scope="col">Total so far</th></tr></thead>
-        <tbody>{today.map((row) => <tr key={row.date}><td>{row.date}</td><td>{row.credits}</td><td>{row.cumulative}</td></tr>)}</tbody>
+        <caption>Estimated spend per day this period (UTC)</caption>
+        <thead><tr><th scope="col">Date</th><th scope="col">Spend</th><th scope="col">Total so far</th></tr></thead>
+        <tbody>{today.map((row) => <tr key={row.date}><td>{row.date}</td><td>{formatUsd(row.credits)}</td><td>{formatUsd(row.cumulative)}</td></tr>)}</tbody>
       </table>
     </details>
   </section>;
@@ -184,14 +184,14 @@ export function RecentUsage({ usage, now, selected = null, onSelect = () => {} }
     </header>
     {rows.length === 0 ? <p className="wc-aiu-empty">No recent activity{selected ? ` for ${selected}` : ''}.</p> : <>
       <table className="wc-aiu-table">
-        <thead><tr><th scope="col">Feature</th><th scope="col">When</th><th scope="col">Cost</th><th scope="col">Credits</th></tr></thead>
+        <thead><tr><th scope="col">Feature</th><th scope="col">When</th><th scope="col">Avg cost</th><th scope="col">Spend</th></tr></thead>
         <tbody>{visible.map((entry, index) => {
           const { icon: Icon, color } = featureStyle(entry.feature, features.findIndex((row) => row.feature === entry.feature));
           return <tr key={entry.id} style={{ '--c': color }}>
             <td><span className="wc-aiu-tile" aria-hidden="true"><Icon size={15} /></span>{entry.feature}</td>
             <td><strong>{relativeTime(entry.createdAt, now)}</strong><small>{dateTime.format(new Date(entry.createdAt))}</small></td>
-            <td>{oneDecimal.format(costs.get(entry.feature) ?? entry.credits)} per request</td>
-            <td><span className="wc-aiu-credit">−{number.format(entry.credits)}</span></td>
+            <td>{formatUsd(costs.get(entry.feature) ?? entry.credits)} per request</td>
+            <td><span className="wc-aiu-credit">−{formatUsd(entry.credits)}</span></td>
           </tr>;
         })}</tbody>
       </table>
@@ -207,12 +207,13 @@ export function AiUsageView({ usage, now, onRefresh = () => {}, onExport = (data
   const [selected, setSelected] = useState(null);
   const level = usageLevel(usage);
   return <>
-    <header className="wc-aiu-head">
-      <div>
-        <h1 id="ai-usage-title">AI usage <em>this period</em></h1>
-        <p>{monthDay.format(new Date(usage.periodStart))} – {monthDay.format(new Date(Date.parse(usage.periodEnd) - 1))} · How Chef AI credits are being spent across the app.</p>
+    <header className="wc-page-head wc-aiu-head">
+      <div className="wc-page-head-copy">
+        <p className="wc-page-eyebrow">Monitoring</p>
+        <h1 id="ai-usage-title">AI usage</h1>
+        <p>{monthDay.format(new Date(usage.periodStart))} – {monthDay.format(new Date(Date.parse(usage.periodEnd) - 1))} · Estimated OpenAI spend, from the token counts OpenAI reports for each request.</p>
       </div>
-      <div className="wc-aiu-actions">
+      <div className="wc-page-head-actions wc-aiu-actions">
         <Button variant="outline" size="sm" onClick={() => onExport(usage)} disabled={usage.recent.length === 0}><Download size={14} aria-hidden="true" /> Export CSV</Button>
         <Button size="sm" onClick={onRefresh}><RotateCcw size={14} aria-hidden="true" /> Refresh</Button>
       </div>
@@ -222,7 +223,7 @@ export function AiUsageView({ usage, now, onRefresh = () => {}, onExport = (data
       <DailyChart usage={usage} now={now} />
     </div>
     <RecentUsage usage={usage} now={now} selected={selected} onSelect={setSelected} />
-    {level === 'empty' && <span className="wc-visually-hidden" role="alert">AI credits are used up.</span>}
+    {level === 'empty' && <span className="wc-visually-hidden" role="alert">Monthly AI budget reached.</span>}
   </>;
 }
 
@@ -232,12 +233,12 @@ export default function AiUsageTab() {
 
   return <section className="wc-aiu" aria-labelledby="ai-usage-title">
     {state.status === 'loading' && <>
-      <header className="wc-aiu-head"><h1 id="ai-usage-title">AI usage</h1></header>
+      <header className="wc-page-head wc-aiu-head"><div className="wc-page-head-copy"><p className="wc-page-eyebrow">Monitoring</p><h1 id="ai-usage-title">AI usage</h1></div></header>
       <p role="status">Loading AI usage…</p>
     </>}
     {state.status === 'error' && <>
-      <header className="wc-aiu-head"><h1 id="ai-usage-title">AI usage</h1>
-        <div className="wc-aiu-actions"><Button size="sm" onClick={() => state.refresh()}><RotateCcw size={14} aria-hidden="true" /> Refresh</Button></div></header>
+      <header className="wc-page-head wc-aiu-head"><div className="wc-page-head-copy"><p className="wc-page-eyebrow">Monitoring</p><h1 id="ai-usage-title">AI usage</h1></div>
+        <div className="wc-page-head-actions wc-aiu-actions"><Button size="sm" onClick={() => state.refresh()}><RotateCcw size={14} aria-hidden="true" /> Refresh</Button></div></header>
       <p className="wc-ai-error" role="alert"><AlertCircle size={15} aria-hidden="true" /> AI usage could not be loaded. Try refreshing.</p>
     </>}
     {state.status === 'ready' && <AiUsageView usage={state.usage} now={now} onRefresh={() => state.refresh()} />}

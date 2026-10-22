@@ -1,9 +1,9 @@
 import React, { Suspense, lazy, useState, useEffect } from 'react';
 import {
   LayoutDashboard, ChefHat, Users, X, Menu, Search, Bell,
-  Leaf, Check, CheckCircle2, LogOut, Mail, Lock, Eye, EyeOff,
+  Leaf, Check, CheckCircle2, Mail, Lock, Eye, EyeOff,
   AlertCircle, ArrowRight, User,
-  Carrot, ShieldAlert, Replace, ShieldCheck, UserCog, ScrollText, MessagesSquare,
+  Carrot, ShieldAlert, Replace, UserCog, ScrollText, MessagesSquare,
   ArrowUpRight, Download, CalendarDays, ChevronRight, Sparkles,
 } from 'lucide-react';
 import { useCallback, useRef } from 'react';
@@ -70,7 +70,7 @@ import {
 import { completeStaffPasswordChange, updateStaffName } from './staffAccountActions.js';
 import { ThemeControl } from './ThemeControl.jsx';
 import { containDialogTab } from './dialogFocus.js';
-import { ProfileMenu, SettingsModal, HelpModal, DisplayModal, LogoutConfirmModal, initials } from './AccountUI.jsx';
+import { ProfileMenu, SettingsModal, HelpModal, DisplayModal, LogoutConfirmModal } from './AccountUI.jsx';
 import AiUsageCard from './AiUsageCard.jsx';
 import AiUsageTab from './AiUsageTab.jsx';
 import { AiUsageProvider, useAiUsage } from './useAiUsage.jsx';
@@ -81,6 +81,7 @@ export { ThemeControl, containDialogTab, ProfileMenu };
 import { Button } from './components/ui/button.jsx';
 import { Card } from './components/ui/card.jsx';
 
+const noop = () => {};
 const DISPLAY_PREFS_KEY = 'wecooked-admin-display-prefs';
 
 export function StaffShell({ identity, navigation, account, theme, onThemeChange, activeTab, onNavigate = () => {}, children }) {
@@ -208,10 +209,11 @@ const ADMIN_NAV = [
   ['Monitoring', [['audit-logs', 'Audit logs', ScrollText], ['ai-usage', 'AI usage', Sparkles]]],
 ];
 
-export function AdminNavigation({ tab, setTab, counts, pendingReviewCount = 0 }) {
+// Admin and Moderator share one sidebar structure so the two consoles look and behave the same.
+function StaffNavigation({ label, groups, tab, setTab, counts, pendingReviewCount = 0 }) {
   return (
-    <nav className="wc-nav" aria-label="Admin workspace">
-      {ADMIN_NAV.map(([section, items]) => (
+    <nav className="wc-nav" aria-label={label}>
+      {groups.map(([section, items]) => (
         <div className="wc-nav-group" key={section}>
           <p className="wc-nav-section-label">{section}</p>
           {items.map(([id, label, Icon, countKey]) => (
@@ -226,6 +228,10 @@ export function AdminNavigation({ tab, setTab, counts, pendingReviewCount = 0 })
       ))}
     </nav>
   );
+}
+
+export function AdminNavigation(props) {
+  return <StaffNavigation label="Admin workspace" groups={ADMIN_NAV} {...props} />;
 }
 
 function authoritativePaginationTotal(pagination) {
@@ -564,6 +570,48 @@ function WeCookedAdminApp() {
       .catch(() => { /* the queue itself reports load errors; the badge just stays hidden */ });
     return () => { cancelled = true; };
   }, [portalDestination]);
+
+  // Admin and Moderator share the same account menu and dialogs (profile, password, MFA, help, display, log out).
+  const accountMenu = <ProfileMenu
+    account={identity}
+    open={profileMenuOpen}
+    onToggle={() => setProfileMenuOpen((o) => !o)}
+    onClose={() => setProfileMenuOpen(false)}
+    onSignOut={() => { setConfirmLogout(true); setProfileMenuOpen(false); }}
+    onOpenSettings={() => { setSettingsOpen(true); setProfileMenuOpen(false); }}
+    onOpenHelp={() => { setHelpOpen(true); setProfileMenuOpen(false); }}
+    onOpenDisplay={() => { setDisplayOpen(true); setProfileMenuOpen(false); }}
+    theme={displayPrefs.theme}
+    onThemeChange={(theme) => updateDisplayPrefs({ theme })}
+  />;
+  const accountDialogs = <>
+    {settingsOpen && (
+      <SettingsModal
+        account={identity}
+        onClose={() => setSettingsOpen(false)}
+        onUpdateProfile={updateProfile}
+        onChangePassword={changePassword}
+        mfa={staffState.data?.mfa}
+        onStartMfa={backend.startMfa}
+        onConfirmMfa={backend.confirmMfa}
+      />
+    )}
+    {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
+    {displayOpen && (
+      <DisplayModal
+        prefs={displayPrefs}
+        onChange={updateDisplayPrefs}
+        onClose={() => setDisplayOpen(false)}
+      />
+    )}
+    <IdleSessionGuard onTimeout={signOutIdle} onKeepAlive={() => { backend.refreshUser().catch(() => {}); }} />
+    {confirmLogout && (
+      <LogoutConfirmModal
+        onCancel={() => setConfirmLogout(false)}
+        onConfirm={() => { setConfirmLogout(false); signOut(); }}
+      />
+    )}
+  </>;
 
   return (
     <div className={`wc-admin ${['admin', 'moderator'].includes(portalDestination) ? 'wc-staff-authenticated' : ''} ${displayPrefs.theme === 'dark' || (displayPrefs.theme === 'system' && systemDark) ? 'wc-dark' : ''} ${displayPrefs.reduceMotion ? 'wc-reduce-motion' : ''}`}>
@@ -1266,7 +1314,9 @@ function WeCookedAdminApp() {
             onAuthorityLost={refreshAuthority}
             theme={displayPrefs.theme}
             onThemeChange={(theme) => updateDisplayPrefs({ theme })}
+            account={accountMenu}
           />
+          {accountDialogs}
         </ProbationContext.Provider>
       ) : portalDestination !== 'admin' ? (
         <StaffBootstrapError message="The Staff Portal returned an unsupported access state." onRetry={() => refreshStaffState()} onSignOut={signOut} />
@@ -1275,18 +1325,7 @@ function WeCookedAdminApp() {
           <StaffShell identity={identity} theme={displayPrefs.theme} onNavigate={setTab} activeTab={tab}
             onThemeChange={(theme) => updateDisplayPrefs({ theme })}
             navigation={<AdminNavigation tab={tab} setTab={setTab} counts={navCounts} pendingReviewCount={pendingReviewCount} />}
-            account={<ProfileMenu
-                account={identity}
-                open={profileMenuOpen}
-                onToggle={() => setProfileMenuOpen((o) => !o)}
-                onClose={() => setProfileMenuOpen(false)}
-                onSignOut={() => { setConfirmLogout(true); setProfileMenuOpen(false); }}
-                onOpenSettings={() => { setSettingsOpen(true); setProfileMenuOpen(false); }}
-                onOpenHelp={() => { setHelpOpen(true); setProfileMenuOpen(false); }}
-                onOpenDisplay={() => { setDisplayOpen(true); setProfileMenuOpen(false); }}
-                theme={displayPrefs.theme}
-                onThemeChange={(theme) => updateDisplayPrefs({ theme })}
-              />}>
+            account={accountMenu}>
             {tab === 'overview' && (
               <OverviewTab
                 totalRecipes={recipeStats.total}
@@ -1347,32 +1386,7 @@ function WeCookedAdminApp() {
             {tab === 'ai-usage' && <AiUsageTab />}
           </StaffShell>
 
-          {settingsOpen && (
-            <SettingsModal
-              account={identity}
-              onClose={() => setSettingsOpen(false)}
-              onUpdateProfile={updateProfile}
-              onChangePassword={changePassword}
-              mfa={staffState.data?.mfa}
-              onStartMfa={backend.startMfa}
-              onConfirmMfa={backend.confirmMfa}
-            />
-          )}
-          {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
-          {displayOpen && (
-            <DisplayModal
-              prefs={displayPrefs}
-              onChange={updateDisplayPrefs}
-              onClose={() => setDisplayOpen(false)}
-            />
-          )}
-          <IdleSessionGuard onTimeout={signOutIdle} onKeepAlive={() => { backend.refreshUser().catch(() => {}); }} />
-          {confirmLogout && (
-            <LogoutConfirmModal
-              onCancel={() => setConfirmLogout(false)}
-              onConfirm={() => { setConfirmLogout(false); signOut(); }}
-            />
-          )}
+          {accountDialogs}
         </>
       )}
     </div>
@@ -1389,6 +1403,7 @@ export function ModeratorWorkspace({
   onAuthorityLost,
   theme,
   onThemeChange,
+  account = null,
 }) {
   const areas = [
     { id: 'recipes', label: 'Recipes', description: 'Author, review, and publish recipes for the shared catalog.', icon: ChefHat },
@@ -1431,26 +1446,13 @@ export function ModeratorWorkspace({
 
   return (
     <StaffShell identity={identity} theme={theme} onThemeChange={onThemeChange} onNavigate={setTab} activeTab={tab}
-      navigation={<nav className="wc-nav" aria-label="Moderator workspace">
-          <div className="wc-nav-group">
-            <p className="wc-nav-section-label">Main</p>
-            <button className={`wc-nav-item ${tab === 'moderator-home' ? 'active' : ''}`} onClick={() => setTab('moderator-home')} aria-current={tab === 'moderator-home' ? 'page' : undefined}><LayoutDashboard size={17} /> Overview</button>
-          </div>
-          <div className="wc-nav-group">
-            <p className="wc-nav-section-label">Catalog</p>
-            {areas.map(({ id, label, icon: Icon }) => (
-              <button key={id} className={`wc-nav-item ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)} aria-current={tab === id ? 'page' : undefined}><Icon size={17} /> {label}</button>
-            ))}
-          </div>
-        </nav>}
-      account={<><div className="wc-staff-identity">
-            <span className="wc-profile-avatar" aria-hidden="true">{initials(identity?.name, identity?.email)}</span>
-            <span className="wc-profile-info">
-              <span className="wc-profile-name">{identity?.name || 'Moderator'}</span>
-              <span className="wc-profile-email">{identity?.email}</span>
-            </span>
-          </div>
-          <button className="wc-nav-item wc-signout-item" onClick={onSignOut}><LogOut size={17} /> Sign Out</button></>}>
+      navigation={<StaffNavigation label="Moderator workspace" tab={tab} setTab={setTab}
+        groups={[
+          ['Main', [['moderator-home', 'Overview', LayoutDashboard]]],
+          ['Catalog', areas.map(({ id, label, icon }) => [id, label, icon])],
+        ]} />}
+      account={account ?? <ProfileMenu account={identity} open={false} onToggle={noop} onClose={noop} onSignOut={onSignOut}
+        onOpenSettings={noop} onOpenHelp={noop} onOpenDisplay={noop} theme={theme} onThemeChange={onThemeChange} />}>
         {tab === 'recipes' && (
           <RecipesTab
             canWrite={catalogPolicy.canWriteCatalog}
@@ -1473,9 +1475,9 @@ export function ModeratorWorkspace({
         )}
         {tab === 'moderator-home' && (
           <div className="wc-dashboard wc-moderator-dashboard wc-mod-overview">
-            <header className="wc-dashboard-header">
-              <div>
-                <div className="wc-dashboard-eyebrow"><ShieldCheck size={15} /> Catalog operations</div>
+            <header className="wc-page-head wc-dashboard-header">
+              <div className="wc-page-head-copy">
+                <p className="wc-page-eyebrow">Main</p>
                 <h1>Moderator Overview</h1>
                 <p>The state of the shared catalog at a glance.{catalog.status === 'ready' ? ` ${catalog.total} recipes in the catalog.` : ''}</p>
               </div>

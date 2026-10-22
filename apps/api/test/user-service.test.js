@@ -1847,3 +1847,17 @@ test('caller-owned audit insertion failure returns unavailable and leaves rollba
   assert.equal(mutationAttempted, true);
   assert.equal(insert.mock.callCount(), 1);
 });
+
+test('listUsers maps active and deactivated onto the owner-pause marker', async (t) => {
+  const filters = [];
+  t.mock.method(userRepository, 'findMany', async (args) => { filters.push(args.filter); return []; });
+  t.mock.method(userRepository, 'countByFilter', async () => 0);
+
+  await userService.listUsers({ status: 'active', sort: 'newest', page: 1, limit: 20 });
+  await userService.listUsers({ status: 'deactivated', sort: 'newest', page: 1, limit: 20 });
+  await userService.listUsers({ status: 'suspended', sort: 'newest', page: 1, limit: 20 });
+
+  assert.deepEqual(filters[0], { status: 'active', deactivatedAt: null });
+  assert.deepEqual(filters[1], { status: 'active', deactivatedAt: { $ne: null } });
+  assert.deepEqual(filters[2], { status: 'suspended' });
+});

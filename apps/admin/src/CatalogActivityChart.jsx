@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Bar, CartesianGrid, Cell, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
+import ChartDataTable, { tableDay } from './ChartDataTable.jsx';
 
 // Moderator chart: records added to the catalog per day (last 30 Manila days), in the same style as the
 // admin analytics chart. Descriptive only; no estimate is drawn for moderators.
@@ -73,17 +74,16 @@ export default function CatalogActivityChart({ state }) {
       </div>
       <details className="wc-ov-data">
         <summary>View data table (30 days)</summary>
-        <div className="wc-ov-data-wrap"><table>
-          <caption>{SERIES[series].label} added, last 30 Manila calendar days</caption>
-          <thead><tr><th scope="col">Manila date</th><th scope="col">Count</th></tr></thead>
-          <tbody>{buckets.map((bucket) => <tr key={bucket.localDate}><th scope="row">{bucket.localDate}</th><td>{bucket[series]}</td></tr>)}</tbody>
-        </table></div>
+        <ChartDataTable caption={`${SERIES[series].label} added, last 30 days`} valueLabel="Added"
+          rows={buckets.map((bucket, index) => ({
+            key: bucket.localDate, label: tableDay(bucket.localDate), value: bucket[series], bar: bucket[series], today: index === buckets.length - 1,
+          }))} />
       </details>
     </>;
   }
   return <section className="wc-ov-card wc-ov-analytics wc-moderator-activity" aria-labelledby="catalog-activity-heading">
     <header className="wc-ov-card-head">
-      <div><h2 id="catalog-activity-heading">Catalog activity</h2><p>Records added per day · Asia/Manila · counts are retained records; the current day is partial.</p></div>
+      <div><h2 id="catalog-activity-heading">Catalog activity</h2></div>
     </header>
     {body}
   </section>;

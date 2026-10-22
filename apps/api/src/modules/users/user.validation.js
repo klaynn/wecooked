@@ -8,6 +8,11 @@ const { ROLES, STATUSES, COOKING_LEVELS } = require('./user.model');
 // tiebreaker (see user.service.js SORT_MAP).
 const SORT_VALUES = ['newest', 'oldest', 'nameAsc', 'nameDesc'];
 
+// The list filter also understands "deactivated": an owner-paused account keeps
+// status "active" and carries deactivatedAt. It is a read-only filter value;
+// PATCH still only accepts the stored STATUSES.
+const LIST_STATUS_VALUES = [...STATUSES, 'deactivated'];
+
 const pageSchema = z.coerce.number().int().min(1).default(1);
 const limitSchema = z.coerce.number().int().min(1).max(100).default(20);
 
@@ -18,7 +23,7 @@ const listUsersSchema = z.object({
     .object({
       search: z.string().trim().min(1).max(100).optional(),
       role: z.enum(ROLES, 'Invalid role.').optional(),
-      status: z.enum(STATUSES, 'Invalid status.').optional(),
+      status: z.enum(LIST_STATUS_VALUES, 'Invalid status.').optional(),
       sort: z.enum(SORT_VALUES, 'Invalid sort value.').default('newest'),
       page: pageSchema,
       limit: limitSchema,

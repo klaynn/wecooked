@@ -1,0 +1,124 @@
+/* Forms and sidebar, part two of the shared look (see consistency.css, which loads first).
+   The ingredient and substitution dialogs use the recipe editor's shell: a header with a bottom rule,
+   a scrolling body, and a tinted footer bar that holds the actions. */
+
+/* ---------- 4. Dialog shell ---------- */
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) {
+  --dlg-pad: 18px;
+  box-sizing: border-box; width: min(100%, 560px); max-height: calc(100dvh - 40px); margin: 0; padding: 0; overflow-x: hidden; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text-primary); box-shadow: var(--shadow-dialog);
+}
+.wc-admin.wc-staff-authenticated .wc-substitution-dialog { width: min(100%, 640px); }
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-modal-header {
+  position: sticky; top: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 0; padding: 14px var(--dlg-pad); border-bottom: 1px solid var(--border); background: var(--surface);
+}
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-modal-header h2 {
+  margin: 0; color: var(--text-primary); font: 600 19px/1.25 var(--font-ui); letter-spacing: -.01em;
+}
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-ing-dialog-eyebrow {
+  margin: 0 0 2px; color: var(--text-secondary); font: 700 10px/1.2 var(--font-ui); letter-spacing: .08em; text-transform: uppercase;
+}
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-modal-close {
+  display: grid; place-items: center; flex: 0 0 auto; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text-secondary); cursor: pointer;
+}
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-modal-close:hover { background: var(--surface-strong); color: var(--text-primary); }
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-modal-close:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+/* Notes that sit between the header and the form */
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) > :is(.wc-ing-import-context, .wc-ing-archived-note, .wc-sub-archived-note) { margin: 14px var(--dlg-pad) 0; }
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) > form { padding: 0 var(--dlg-pad); }
+.wc-admin.wc-staff-authenticated .wc-substitution-dialog > form { padding-top: 14px; }
+
+/* ---------- Sections and fields ---------- */
+.wc-admin.wc-staff-authenticated .wc-ingredient-dialog .wc-ing-form-section { display: block; margin: 0; padding: 14px 0 2px; border: 0; }
+.wc-admin.wc-staff-authenticated .wc-ingredient-dialog .wc-ing-form-section + .wc-ing-form-section { border-top: 1px solid var(--border); }
+.wc-admin.wc-staff-authenticated .wc-ingredient-dialog .wc-ing-form-section h3 {
+  margin: 0 0 10px; color: var(--text-secondary); font: 700 10px/1.2 var(--font-ui); letter-spacing: .12em; text-transform: uppercase;
+}
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-field { display: grid; gap: 5px; min-width: 0; margin: 0 0 12px; }
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-field > :is(label, .wc-ing-field-label) {
+  display: block; margin: 0; color: var(--text-primary); font: 600 12px/1.3 var(--font-ui);
+}
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-field :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+  box-sizing: border-box; width: 100%; min-height: 36px; padding: 0 12px; border: 1px solid var(--input-border); border-radius: 8px;
+  background-color: var(--input-background); color: var(--text-primary); font: 400 13px/1.3 var(--font-ui); box-shadow: none;
+}
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-field select {
+  padding-right: 32px; appearance: none; -webkit-appearance: none; background-image: var(--chevron); background-repeat: no-repeat; background-position: right 11px center;
+}
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-field textarea { min-height: 84px; padding: 9px 12px; resize: vertical; }
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-field :is(input, select, textarea):focus-visible {
+  border-color: var(--primary); outline: 2px solid color-mix(in srgb, var(--primary) 28%, transparent); outline-offset: 0;
+}
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-field :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--destructive); }
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) :is(.wc-ing-modal-hint, .wc-sub-modal-hint) { margin: 0; color: var(--text-muted); font: 400 12px/1.4 var(--font-ui); }
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) :is(.wc-ing-field-error, .wc-sub-field-error) { margin: 0; color: var(--destructive); font: 500 12px/1.4 var(--font-ui); }
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) :is(.wc-ing-modal-hint, .wc-sub-modal-hint, .wc-ing-field-error, .wc-sub-field-error):empty { display: none; }
+
+/* The ingredient picker is one bordered box; its inner search input must not draw a second border on top. */
+.wc-admin.wc-staff-authenticated .wc-modal .wc-field :is(.wc-ipick, .wc-sub-picker) :is(.wc-ipick-input, .wc-sub-picker-input) { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 36px; padding: 0 12px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-background); }
+.wc-admin.wc-staff-authenticated .wc-modal .wc-field :is(.wc-ipick, .wc-sub-picker) :is(.wc-ipick-input, .wc-sub-picker-input) > input { flex: 1; min-width: 0; width: auto; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: 0; }
+.wc-admin.wc-staff-authenticated .wc-modal .wc-field :is(.wc-ipick, .wc-sub-picker) :is(.wc-ipick-input, .wc-sub-picker-input):focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent); }
+.wc-admin.wc-staff-authenticated .wc-modal .wc-field :is(.wc-ipick, .wc-sub-picker) :is(.wc-ipick-selected, .wc-sub-picker-selected) { box-sizing: border-box; height: 36px; padding: 0 8px 0 12px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-background); }
+
+/* Substitution pair and ratio: the arrow and ":" sit on the field row, never on top of the hints. */
+.wc-admin.wc-staff-authenticated .wc-substitution-dialog .wc-sub-pair-fields { display: grid; grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr); column-gap: 10px; align-items: start; }
+.wc-admin.wc-staff-authenticated .wc-substitution-dialog .wc-sub-pair-fields > .wc-field:first-child { grid-column: 1; grid-row: 1; }
+.wc-admin.wc-staff-authenticated .wc-substitution-dialog .wc-sub-pair-fields > .wc-field:last-child { grid-column: 3; grid-row: 1; }
+.wc-admin.wc-staff-authenticated .wc-substitution-dialog .wc-sub-ratio-row { display: flex; align-items: flex-start; gap: 10px; }
+.wc-admin.wc-staff-authenticated .wc-substitution-dialog .wc-sub-ratio-row > .wc-field { flex: 0 0 120px; margin: 0; }
+.wc-admin.wc-staff-authenticated .wc-substitution-dialog .wc-sub-ratio-sep { padding: 8px 0 0; color: var(--text-secondary); font-weight: 600; }
+
+/* Chips and the status toggle match the filter chips on the list pages. */
+.wc-admin.wc-staff-authenticated .wc-ingredient-dialog .wc-chip-group { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; border: 0; background: transparent; }
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-status-toggle { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; border: 0; background: transparent; }
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) :is(.wc-chip, .wc-status-toggle button) {
+  box-sizing: border-box; height: 30px; min-height: 0; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--text-primary); font: 600 12px/1 var(--font-ui); cursor: pointer;
+}
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) :is(.wc-chip.selected, .wc-status-toggle button.selected) { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
+
+/* ---------- Footer bar ---------- */
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-modal-actions {
+  position: sticky; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px;
+  margin: 14px calc(var(--dlg-pad) * -1) 0; padding: 12px var(--dlg-pad); border: 0; border-top: 1px solid var(--border); background: var(--background-subtle);
+}
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-modal-actions :is(.wc-btn-primary, .wc-btn-secondary) { min-height: 34px; padding: 0 14px; border-radius: 8px; font: 600 13px/1 var(--font-ui); }
+.wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-auth-error { margin: 0 0 12px; }
+
+@media (max-width: 640px) {
+  .wc-admin.wc-staff-authenticated .wc-substitution-dialog .wc-sub-pair-fields { grid-template-columns: minmax(0, 1fr); }
+  .wc-admin.wc-staff-authenticated .wc-substitution-dialog .wc-sub-pair-fields > .wc-field:first-child,
+  .wc-admin.wc-staff-authenticated .wc-substitution-dialog .wc-sub-pair-fields > .wc-field:last-child { grid-column: 1; grid-row: auto; }
+  .wc-admin.wc-staff-authenticated :is(.wc-ingredient-dialog, .wc-substitution-dialog) .wc-modal-actions > button { flex: 1 1 auto; }
+}
+
+/* ---------- 5. Sidebar ---------- */
+/* The navigation fills the free height so the account card always sits at the bottom, for both roles. */
+.wc-admin .wc-staff-sidebar .wc-shell-navigation { flex: 1 0 auto; margin-bottom: 12px; }
+/* On short windows the sidebar scrolls rather than letting the spend card or account card cover menu items. */
+@media (max-height: 760px) { .wc-admin .wc-staff-sidebar { overflow-y: auto; scrollbar-width: none; } }
+.wc-admin .wc-staff-sidebar .wc-assistant-card { margin: 0 0 12px; }
+/* OpenAI spend card (admin sidebar) */
+.wc-admin .wc-assistant-card .wc-ai-figures { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin: 6px 0; color: var(--text-secondary); font-size: 11.5px; }
+.wc-admin .wc-assistant-card .wc-ai-figures b { color: var(--text-primary); font-weight: 700; }
+.wc-admin .wc-assistant-card .wc-ai-meter { height: 6px; overflow: hidden; border-radius: 999px; background: var(--surface); }
+.wc-admin .wc-assistant-card .wc-ai-meter > span { display: block; height: 100%; border-radius: inherit; background: var(--primary); }
+.wc-admin .wc-assistant-card .wc-ai-meter.wc-ai-empty > span, .wc-admin .wc-assistant-card .wc-ai-meter.wc-ai-low > span { background: var(--destructive); }
+.wc-admin .wc-assistant-card .wc-ai-note { margin: 6px 0 0; color: var(--text-muted); font-size: 11px; line-height: 1.4; }
+
+/* ---------- 6. Recipe editor fields use the same control size as the other forms ---------- */
+.wc-admin.wc-staff-authenticated .wc-author-dialog :is(.wc-author-fields, .wc-author-ingredient, .wc-cooking-editor, .wc-author-details, .wc-recipe-intake) :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select, textarea) {
+  box-sizing: border-box; min-height: 36px; padding: 0 12px; border-radius: 8px; font: 400 13px/1.3 var(--font-ui);
+}
+.wc-admin.wc-staff-authenticated .wc-author-dialog :is(.wc-author-fields, .wc-author-ingredient, .wc-cooking-editor, .wc-author-details, .wc-recipe-intake) textarea { min-height: 88px; padding: 9px 12px; }
+.wc-admin.wc-staff-authenticated .wc-author-dialog :is(.wc-author-fields, .wc-author-ingredient, .wc-cooking-editor, .wc-author-details) select {
+  padding-right: 32px; appearance: none; -webkit-appearance: none; background-image: var(--chevron); background-repeat: no-repeat; background-position: right 11px center;
+}
+/* The ingredient picker inside the editor: one box, no second border from its inner input. */
+.wc-admin.wc-staff-authenticated .wc-author-dialog .wc-ipick { min-width: 0; }
+.wc-admin.wc-staff-authenticated .wc-author-dialog .wc-ipick .wc-ipick-input { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 36px; padding: 0 12px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-background); }
+.wc-admin.wc-staff-authenticated .wc-author-dialog .wc-ipick .wc-ipick-input > input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) { flex: 1; min-width: 0; width: auto; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: 0; }
+.wc-admin.wc-staff-authenticated .wc-author-dialog .wc-ipick .wc-ipick-input:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent); }
+.wc-admin.wc-staff-authenticated .wc-author-dialog .wc-ipick .wc-ipick-selected { box-sizing: border-box; height: 36px; padding: 0 8px 0 12px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-background); }

@@ -314,13 +314,13 @@ export default function StaffManagementTab({ onAuthorityLost, onNavigate }) {
         @media (max-width: 900px) { .wc-staff-actions { min-width:180px; } }
       `}</style>
 
-      <header className="wc-stf2-head">
-        <div className="wc-stf2-head-copy">
-          <p className="wc-stf2-eyebrow">Management</p>
+      <header className="wc-page-head wc-stf2-head">
+        <div className="wc-page-head-copy wc-stf2-head-copy">
+          <p className="wc-page-eyebrow wc-stf2-eyebrow">Management</p>
           <h1>Staff management</h1>
           <p>Review who wants to become a Moderator, and manage who already is.</p>
         </div>
-        <div className="wc-stf2-head-actions">
+        <div className="wc-page-head-actions wc-stf2-head-actions">
           <button type="button" className="wc-staff-button secondary" onClick={refresh} disabled={state.loading}><RefreshCw size={14} /> Refresh</button>
         </div>
       </header>

@@ -759,13 +759,13 @@ export default function SubstitutionsTab({ canWrite = false, onAuthorityLost, on
         .wc-sub-ratio-row .wc-field { flex: 1; margin-bottom: 0; }
         .wc-sub-ratio-sep { padding: 0 2px 10px; color: var(--stone); font-weight: 600; }
       `}</style>
-      <header className="wc-swp-head">
-        <div className="wc-swp-head-copy">
-          <p className="wc-swp-eyebrow"><span>Catalog</span><i /><span>The swap book</span></p>
-          <h1>Substitutions, <em>out &amp; in.</em></h1>
+      <header className="wc-page-head wc-swp-head">
+        <div className="wc-page-head-copy wc-swp-head-copy">
+          <p className="wc-page-eyebrow wc-swp-eyebrow">Catalog</p>
+          <h1>Substitutions</h1>
           <p>When a recipe needs an ingredient someone doesn’t have, the app suggests one of these swaps instead.</p>
         </div>
-        <div className="wc-swp-head-actions">
+        <div className="wc-page-head-actions wc-swp-head-actions">
           {!canWrite && <span className="wc-swp-readonly"><Lock size={13} aria-hidden="true" /> View only</span>}
           <button type="button" className="wc-swp-new" disabled={!canWrite} onClick={() => setModal('new')}><Plus size={16} aria-hidden="true" /> New swap</button>
         </div>
@@ -1188,7 +1188,10 @@ export function SubstitutionModal({
     <div className="wc-modal-overlay wc-substitution-overlay" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } }}>
       <section ref={dialogRef} className="wc-modal wc-substitution-dialog" role="dialog" aria-modal="true" aria-labelledby="substitution-dialog-title" tabIndex={-1} onKeyDown={containDialogFocus}>
         <div className="wc-modal-header">
-          <h2 id="substitution-dialog-title" className="wc-serif">{editing ? 'Edit substitution' : 'Add substitution'}</h2>
+          <div>
+            <p className="wc-ing-dialog-eyebrow">Substitution catalog</p>
+            <h2 id="substitution-dialog-title">{editing ? 'Edit substitution' : 'Add substitution'}</h2>
+          </div>
           <button type="button" className="wc-modal-close" onClick={onClose} aria-label="Close substitution dialog">
             <X size={18} />
           </button>

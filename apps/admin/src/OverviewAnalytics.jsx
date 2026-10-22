@@ -6,6 +6,7 @@ import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
 import { validOverview } from './AnalyticsOverview.jsx';
 import { forecastSeries } from './simpleForecast.js';
 import { ACTIVITY_KEYS } from './activityApi.js';
+import ChartDataTable, { tableDay } from './ChartDataTable.jsx';
 
 const PERIODS = [7, 30, 90];
 const SERIES = {
@@ -14,7 +15,8 @@ const SERIES = {
   // Admin-only activity series (separate endpoint); shown once that data has loaded.
   firstPublications: { label: 'First publications', unit: 'recipes published' },
   favoriteAdds: { label: 'Favorite adds', unit: 'favorites' },
-  cookFinishAccountDays: { label: 'Cook Finish account-days', unit: 'account-days' },
+  // One count per person per day, however many recipes they finished that day.
+  cookFinishAccountDays: { label: 'Cooks finished', unit: 'cooks finished' },
 };
 const TREND_WINDOW = 7;
 
@@ -64,7 +66,7 @@ function ChartTooltip({ active, payload, series }) {
 
 function Placeholder({ message }) {
   return <section className="wc-ov-card wc-ov-analytics" aria-label="Analytics">
-    <header className="wc-ov-card-head"><div><h2>Analytics</h2><p>Retained accounts and community posts</p></div></header>
+    <header className="wc-ov-card-head"><div><h2>Analytics</h2></div></header>
     <p className="wc-ov-empty" role="status">{message}</p>
   </section>;
 }
@@ -107,7 +109,7 @@ export default function OverviewAnalytics({ state, activity = { status: 'idle', 
     }[state.status] || 'Analytics could not be loaded.'} />;
   }
 
-  const { accounts, communityPosts, generatedAtUtc } = state.data;
+  const { accounts, communityPosts } = state.data;
   // Totals come from the merged buckets so the activity series (not in the overview payload) are counted too.
   const selected = PERIODS.includes(days) ? all.slice(-days) : [];
   const history = withTrend.slice(-days).map((bucket) => ({ ...bucket, trend: bucket.trend[series] }));
@@ -134,11 +136,10 @@ export default function OverviewAnalytics({ state, activity = { status: 'idle', 
     ['Admin', accounts.byRole.admin, 'admin'],
   ];
   const roleColors = { user: 'var(--ov-sage)', moderator: 'var(--ov-gold)', admin: 'var(--primary)' };
-  const updated = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit' }).format(new Date(generatedAtUtc));
 
   return <section className="wc-ov-card wc-ov-analytics" aria-label="Analytics">
     <header className="wc-ov-card-head">
-      <div><h2>Analytics</h2><p>Retained accounts, posts and catalog activity · Asia/Manila · updated {updated}. Counts are retained records, not usage; the current day is partial.</p></div>
+      <div><h2>Analytics</h2></div>
       <div className="wc-ov-segment" role="group" aria-label="Reporting period">
         {PERIODS.map((value) => <button key={value} type="button" aria-pressed={days === value}
           onClick={() => setDays(value)}>{value} days</button>)}
@@ -169,7 +170,9 @@ export default function OverviewAnalytics({ state, activity = { status: 'idle', 
                 label={{ value: 'Estimate →', position: 'insideTopRight', fill: 'var(--text-muted)', fontSize: 11 }} />}
               <Tooltip content={<ChartTooltip series={series} />} cursor={{ fill: 'var(--ov-wash)', radius: 6 }} />
               {projected.length > 0 && <Area type="monotone" dataKey="range" stroke="none" fill="var(--ov-sage)" fillOpacity={0.1} isAnimationActive={false} />}
-              <Bar dataKey={series} stackId="day" radius={[6, 6, 0, 0]} isAnimationActive={false}>
+              {/* Today's gold bar always shows: a small stub when nothing has happened yet, the real height otherwise. */}
+              <Bar dataKey={series} stackId="day" radius={[6, 6, 0, 0]} isAnimationActive={false}
+                minPointSize={(value, index) => (index === lastIndex ? 6 : 0)}>
                 {chartData.map((bucket, index) => <Cell key={bucket.localDate}
                   fill={index === lastIndex ? 'var(--ov-gold)' : 'var(--ov-bar)'} />)}
               </Bar>
@@ -189,12 +192,15 @@ export default function OverviewAnalytics({ state, activity = { status: 'idle', 
 
         <details className="wc-ov-data">
           <summary>View data table ({days} days)</summary>
-          <div className="wc-ov-data-wrap"><table>
-            <caption>{SERIES[series].label}, last {days} Manila calendar days</caption>
-            <thead><tr><th scope="col">Manila date</th><th scope="col">Count</th></tr></thead>
-            <tbody>{selected.map((bucket) => <tr key={bucket.localDate}><th scope="row">{bucket.localDate}</th><td>{bucket[series]}</td></tr>)}
-              {projected.map((day) => <tr key={day.localDate}><th scope="row">{day.localDate} (estimate)</th><td>≈ {day.projected} (likely {day.low}–{day.high})</td></tr>)}</tbody>
-          </table></div>
+          <ChartDataTable caption={`${SERIES[series].label}, last ${days} days`} valueLabel={SERIES[series].label}
+            rows={[
+              ...selected.map((bucket, index) => ({
+                key: bucket.localDate, label: tableDay(bucket.localDate), value: bucket[series], bar: bucket[series], today: index === selected.length - 1,
+              })),
+              ...projected.map((day) => ({
+                key: day.localDate, label: `${tableDay(day.localDate)} (estimate)`, value: `≈ ${day.projected} (likely ${day.low}–${day.high})`, bar: day.projected, estimate: true,
+              })),
+            ]} />
         </details>
       </div>
 
@@ -214,7 +220,6 @@ export default function OverviewAnalytics({ state, activity = { status: 'idle', 
                 : <small>{result.status === 'insufficient_history' ? 'Not enough history yet' : 'No reliable estimate'}</small>}
             </p>;
           })}
-          <small>Based on retained records; shown only when the weekly estimate is at least as good as “same as last week” over the last 4 weeks. The 30-day figure reuses that check.</small>
         </div>
         <div className="wc-ov-rail-card">
           <span className="wc-ov-rail-label">{SERIES[other].label}</span>

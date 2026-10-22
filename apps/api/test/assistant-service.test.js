@@ -40,7 +40,10 @@ test('service passes independent validated transcripts and logs only safe metada
   const second = [{ role: 'user', content: 'second private prompt' }];
   assert.equal(await chat(first), 'reply-1');
   assert.equal(await chat(second), 'reply-2');
-  const answers = calls.filter((call) => !call.instructions);
+  const answers = calls.filter((call) => !call.instructions).map(({ onUsage, ...call }) => {
+    assert.equal(typeof onUsage, 'function');
+    return call;
+  });
   assert.deepEqual(answers, [
     { apiKey: 'server-key', model: 'server-model', messages: first },
     { apiKey: 'server-key', model: 'server-model', messages: second },

@@ -3,6 +3,15 @@ import { api } from './apiClient.js';
 export const AI_USAGE_EVENT = 'wecooked:ai-usage-changed';
 export const AI_USAGE_LOW_THRESHOLD = 0.2;
 
+/** The backend reports spend in whole units of $0.0001 (the field names still say `credits`). */
+export const CREDITS_PER_USD = 10000;
+
+/** Dollars with enough precision for sub-cent amounts, e.g. 72 -> $0.0072, 15000 -> $1.50. */
+export function formatUsd(credits) {
+  const dollars = credits / CREDITS_PER_USD;
+  return `$${dollars.toFixed(credits >= 1000 || credits === 0 ? 2 : 4)}`;
+}
+
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
@@ -60,9 +69,12 @@ export function validateAiUsageResponse(data) {
   if (!Array.isArray(recent) || !recent.every(validRecentEntry)) {
     throw new Error('Invalid AI usage response.');
   }
+  const tokens = usage.tokens && isNonNegativeInteger(usage.tokens.input) && isNonNegativeInteger(usage.tokens.output)
+    ? { input: usage.tokens.input, output: usage.tokens.output } : { input: 0, output: 0 };
   return {
     creditsTotal,
     creditsUsed,
+    tokens,
     creditsRemaining: Math.max(0, creditsTotal - creditsUsed),
     periodStart,
     periodEnd,

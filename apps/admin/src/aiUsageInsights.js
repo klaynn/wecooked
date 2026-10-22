@@ -11,6 +11,8 @@ const SHORT_FEATURE_NAMES = Object.freeze({
   'Spice automation': 'Spice',
   'Time estimate': 'Time',
 });
+import { CREDITS_PER_USD } from './aiUsageApi.js';
+
 export const shortFeatureName = (feature) => SHORT_FEATURE_NAMES[feature] || feature;
 
 export function periodLengthDays(usage) {
@@ -61,9 +63,9 @@ export function pace(usage, now) {
 
 export const PACE_LABELS = Object.freeze({
   healthy: 'Healthy · on track',
-  'at-risk': 'On pace to run out',
+  'at-risk': 'On pace to pass budget',
   low: 'Running low',
-  empty: 'Out of credits',
+  empty: 'Over budget',
 });
 
 /**
@@ -122,7 +124,7 @@ const csvCell = (value) => {
 };
 
 export function usageToCsv(usage) {
-  const rows = [['when_utc', 'feature', 'credits'], ...usage.recent.map((entry) => [entry.createdAt, entry.feature, entry.credits])];
+  const rows = [['when_utc', 'feature', 'cost_usd'], ...usage.recent.map((entry) => [entry.createdAt, entry.feature, (entry.credits / CREDITS_PER_USD).toFixed(4)])];
   return rows.map((row) => row.map(csvCell).join(',')).join('\n');
 }
 

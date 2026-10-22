@@ -87,7 +87,7 @@ export function ProfileMenu({
       >
         <span className="wc-profile-avatar">{initials(account.name, account.email)}<i className="wc-acct-online" aria-hidden="true" /></span>
         <span className="wc-profile-info">
-          <span className="wc-profile-name">{account.name || 'Admin'}</span>
+          <span className="wc-profile-name">{account.name || roleLabel(account.role)}</span>
           <span className="wc-profile-email">{account.email}</span>
         </span>
         <ChevronDown size={15} className={`wc-profile-chevron ${open ? 'open' : ''}`} />
@@ -98,7 +98,7 @@ export function ProfileMenu({
           style={menuPosition ? { left: menuPosition.left, bottom: menuPosition.bottom } : undefined}>
           <div className="wc-acct-head">
             <span className="wc-acct-avatar" aria-hidden="true">{initials(account.name, account.email)}</span>
-            <span className="wc-acct-copy"><strong>{account.name || 'Admin'}</strong><small>{account.email}</small></span>
+            <span className="wc-acct-copy"><strong>{account.name || roleLabel(account.role)}</strong><small>{account.email}</small></span>
             <span className="wc-acct-badge">{roleLabel(account.role)}</span>
           </div>
 
