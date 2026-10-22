@@ -256,3 +256,18 @@ test('first-prototype rows: actorType is tolerated on recognised legacy events a
     await assert.rejects(() => service.list({ limit: 20 }, auth), /integrity/i);
   }
 });
+
+test('every v2 event with metadata passes the persistence model, not just the service contract', () => {
+  const id = () => new mongoose.Types.ObjectId().toHexString();
+  const samples = {
+    'catalog.recipe_image.uploaded': { assetId: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', sizeBytes: 2048 },
+    'staff.application.submission_backfilled': { applicationId: TARGET, submittedAt: '2026-10-22T13:12:44.675Z' },
+  };
+  for (const [eventType, metadata] of Object.entries(samples)) {
+    const spec = service.EVENT_DEFINITIONS[eventType];
+    const built = service.buildV2({ eventType, actorKind: 'verified_user', actorUserId: id(),
+      actorRole: spec.role || 'moderator', actorSessionId: id(), targetType: spec.targetType,
+      targetId: spec.targetType ? TARGET : null, outcome: 'success', reasonCode: null, metadata });
+    assert.equal(new AuditLog(built).validateSync(), undefined, eventType);
+  }
+});
