@@ -136,6 +136,7 @@ const SENTENCES = {
   'community.comment.restored': () => 'restored a comment',
   'community.reports.dismissed': () => 'dismissed the reports on a community post',
   'staff.application.submitted': () => 'applied to become a moderator',
+  'staff.application.submission_backfilled': () => 'recorded an earlier moderator application that was missing from the log',
   'catalog.recipe_image.uploaded': () => 'uploaded a recipe image',
   'catalog.recipe.submitted_for_review': () => 'submitted a recipe for review',
   'catalog.recipe.review_approved': () => 'approved a recipe for publication',
@@ -263,6 +264,7 @@ export const EVENT_LABELS = Object.freeze({
   'admin.staff.application_approval_refused': 'Moderator approval blocked',
   'admin.staff.moderator_demoted': 'Moderator removed',
   'staff.application.submitted': 'Moderator application submitted',
+  'staff.application.submission_backfilled': 'Moderator application recorded late',
   'security.authorization.denied': 'Access denied',
   'security.audit_log.read': 'Audit log viewed',
 });

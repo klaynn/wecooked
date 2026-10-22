@@ -34,6 +34,7 @@ test('every frozen v2 event has one strict server-owned definition', () => {
       toRole: eventType === 'admin.staff.moderator_demoted' ? 'user' : 'moderator',
       securityGeneration: 1, operationCode: 'AUDIT_LOGS_LIST', capability: 'monitoring.read',
       assetId: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', sizeBytes: 2048,
+      submittedAt: '2026-10-22T13:12:44.675Z',
     })[key]]));
     const event = { eventType, actorKind: anonymous ? 'anonymous' : 'verified_user',
       actorUserId: anonymous ? null : ACTOR, actorRole: anonymous ? null :

@@ -24,7 +24,7 @@ const EVENT_TYPES = Object.freeze([
   'catalog.ingredient.archived', 'catalog.ingredient.restored',
   'catalog.substitution.created', 'catalog.substitution.updated',
   'catalog.substitution.archived', 'catalog.substitution.restored',
-  'staff.application.submitted', 'security.authorization.denied',
+  'staff.application.submitted', 'staff.application.submission_backfilled', 'security.authorization.denied',
   'security.audit_log.read',
   'admin.staff.application_approval_refused', 'catalog.ingredient.archive_refused',
 ]);

@@ -39,6 +39,9 @@ define('catalog.recipe_image.uploaded', null, ['assetId', 'sizeBytes'], { role: 
 define('catalog.ingredient.created catalog.ingredient.updated catalog.ingredient.archived catalog.ingredient.restored', 'ingredient', [], { role: 'moderator', session: true });
 define('catalog.substitution.created catalog.substitution.updated catalog.substitution.archived catalog.substitution.restored', 'substitution', [], { role: 'moderator', session: true });
 define('staff.application.submitted', 'moderator_application', [], { session: true });
+// An admin's later record of a submission that predates the submitted-event writer. The
+// original submission time is carried in metadata; createdAt is when it was recorded.
+define('staff.application.submission_backfilled', 'moderator_application', ['applicationId', 'submittedAt'], { role: 'admin', session: true });
 define('admin.staff.moderator_approved', 'user', ['applicationId', 'fromRole', 'toRole'], { role: 'admin', session: true });
 define('admin.staff.application_rejected', 'moderator_application', ['applicationId'], { role: 'admin', session: true });
 define('admin.staff.moderator_demoted', 'user', ['fromRole', 'toRole'], { role: 'admin', session: true });
@@ -80,6 +83,10 @@ function validMetadata(type, metadata, targetId) {
       return objectId(metadata.applicationId) && metadata.fromRole === 'user' && metadata.toRole === 'moderator';
     case 'admin.staff.application_rejected':
       return objectId(metadata.applicationId) && String(metadata.applicationId) === String(targetId);
+    case 'staff.application.submission_backfilled':
+      return objectId(metadata.applicationId) && String(metadata.applicationId) === String(targetId)
+        && typeof metadata.submittedAt === 'string' && !Number.isNaN(Date.parse(metadata.submittedAt))
+        && new Date(metadata.submittedAt).toISOString() === metadata.submittedAt;
     case 'admin.staff.moderator_demoted':
       return metadata.fromRole === 'moderator' && metadata.toRole === 'user';
     case 'session.all_revoked':

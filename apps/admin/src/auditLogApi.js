@@ -8,6 +8,7 @@ export const AUDIT_EVENT_TYPES = Object.freeze([
   'admin.staff.application_approval_refused',
   'catalog.ingredient.archive_refused',
   'staff.application.submitted',
+  'staff.application.submission_backfilled',
   'auth.login.succeeded',
   'auth.login.failed',
   'auth.social_login.succeeded',
