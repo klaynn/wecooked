@@ -1,6 +1,13 @@
 const { loadEnv } = require('../../config/env');
 const { AppError } = require('../../shared/errors/app-error');
 const openAiProvider = require('./openai.provider');
+const {
+  OFF_TOPIC_REPLY,
+  SCOPE_CLASSIFIER_INSTRUCTIONS,
+  isObviouslyOffTopic,
+  buildScopeContext,
+  parseScopeVerdict,
+} = require('./assistant-scope');
 
 function notConfiguredError() {
   return new AppError('The cooking assistant is not configured.', {
@@ -23,6 +30,22 @@ function createAssistantService({
       if (!config.apiKey || !config.model) {
         failureCategory = 'not_configured';
         throw notConfiguredError();
+      }
+      const lastUser = messages.at(-1)?.content;
+      if (isObviouslyOffTopic(lastUser)) {
+        log({ event: 'assistant.chat', outcome: 'refused', reason: 'blocklist', latencyMs: Math.max(0, now() - startedAt) });
+        return OFF_TOPIC_REPLY;
+      }
+      const verdict = await requestReply({
+        apiKey: config.apiKey,
+        model: config.model,
+        messages: buildScopeContext(messages),
+        instructions: SCOPE_CLASSIFIER_INSTRUCTIONS,
+        maxOutputTokens: 200,
+      });
+      if (!parseScopeVerdict(verdict)) {
+        log({ event: 'assistant.chat', outcome: 'refused', reason: 'classifier', latencyMs: Math.max(0, now() - startedAt) });
+        return OFF_TOPIC_REPLY;
       }
       const reply = await requestReply({
         apiKey: config.apiKey,

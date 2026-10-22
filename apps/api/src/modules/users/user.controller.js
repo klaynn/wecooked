@@ -17,7 +17,9 @@ const getCurrentUser = asyncHandler(async (req, res) => {
       code: 'AUTH_SESSION_INVALID',
     });
   }
-  sendSuccess(res, { user: toPublicUser(user) });
+  // Status only (never factor material); lets the Security screen offer Set up vs Turn off.
+  const mfaEnabled = await userService.isMfaEnabled(req.auth.userId);
+  sendSuccess(res, { user: { ...toPublicUser(user), mfaEnabled } });
 });
 
 const listUsers = asyncHandler(async (req, res) => {

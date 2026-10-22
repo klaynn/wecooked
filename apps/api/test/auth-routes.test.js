@@ -902,6 +902,7 @@ test('GET /api/v1/users/me: an admin session round-trips role "admin", never def
     user: fakeUserDoc({ id: AUTH_USER_ID, role: 'admin' }),
   });
 
+  t.mock.method(userRepository, 'isMfaEnabled', async () => false);
   const response = await request(app).get('/api/v1/users/me').set('Authorization', `Bearer ${token}`);
 
   assert.equal(response.status, 200);
@@ -1002,6 +1003,7 @@ test('GET /api/v1/users/me returns the current user derived from the token, neve
   t.mock.method(userRepository, 'findById', async () => fakeUserDoc({ id: AUTH_USER_ID }));
 
   const token = signAccessToken({ userId: AUTH_USER_ID, role: 'user', sessionId: AUTH_SESSION_ID });
+  t.mock.method(userRepository, 'isMfaEnabled', async () => false);
   const response = await request(app).get('/api/v1/users/me').set('Authorization', `Bearer ${token}`);
 
   assert.equal(response.status, 200);

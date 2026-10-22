@@ -29,7 +29,10 @@ test('service passes independent validated transcripts and logs only safe metada
   let time = 100;
   const chat = createAssistantService({
     getConfig: () => ({ apiKey: 'server-key', model: 'server-model' }),
-    requestReply: async (request) => { calls.push(request); return `reply-${calls.length}`; },
+    requestReply: async (request) => {
+      calls.push(request);
+      return request.instructions ? 'ON' : `reply-${calls.filter((c) => !c.instructions).length}`;
+    },
     log: (entry) => logs.push(entry),
     now: () => time++,
   });
@@ -37,10 +40,12 @@ test('service passes independent validated transcripts and logs only safe metada
   const second = [{ role: 'user', content: 'second private prompt' }];
   assert.equal(await chat(first), 'reply-1');
   assert.equal(await chat(second), 'reply-2');
-  assert.deepEqual(calls, [
+  const answers = calls.filter((call) => !call.instructions);
+  assert.deepEqual(answers, [
     { apiKey: 'server-key', model: 'server-model', messages: first },
     { apiKey: 'server-key', model: 'server-model', messages: second },
   ]);
+  assert.equal(calls.length, 4);
   assert.deepEqual(logs, [
     { event: 'assistant.chat', outcome: 'success', latencyMs: 1 },
     { event: 'assistant.chat', outcome: 'success', latencyMs: 1 },

@@ -612,6 +612,7 @@ test('a demoted admin holding a stale admin access token is still rejected (role
 
 test('GET /api/v1/users/me still returns the current user (regression, includes preferences)', async (t) => {
   mockContext(t, { caller: userDoc({ id: USER_ID, role: 'user' }) });
+  t.mock.method(userRepository, 'isMfaEnabled', async () => false);
   const res = await request(app)
     .get('/api/v1/users/me')
     .set('Authorization', `Bearer ${userToken()}`);
@@ -620,12 +621,15 @@ test('GET /api/v1/users/me still returns the current user (regression, includes 
   assert.equal(res.body.data.user.id, USER_ID);
   assert.equal('passwordHash' in res.body.data.user, false);
   assert.ok(res.body.data.user.preferences, 'the self view still carries preferences');
+  assert.equal(res.body.data.user.mfaEnabled, false, 'status only; never factor material');
+  assert.equal(JSON.stringify(res.body).includes('totp'), false);
   assert.equal(res.headers['cache-control'], 'no-store');
 });
 
 test('GET /api/v1/users/me exposes provider + linkedAt and never the Google subject', async (t) => {
   mockContext(t, { caller: userDoc({ id: USER_ID, role: 'user' }) });
 
+  t.mock.method(userRepository, 'isMfaEnabled', async () => false);
   const res = await request(app)
     .get('/api/v1/users/me')
     .set('Authorization', `Bearer ${userToken()}`);

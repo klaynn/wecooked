@@ -266,7 +266,7 @@ test('Draft create, PATCH, and list filters reject aliases and semantic-axis lea
     assert.equal(updateRecipeSchema.safeParse({ params: { recipeId: RECIPE_ID }, body: { region } }).success, false, region);
     assert.equal(listRecipesSchema.safeParse({ query: { region } }).success, false, region);
   }
-  for (const category of ['dessert', 'brunch', 'appetizer', 'soup', 'pasta', 'stew', 'fine-dining-restaurant', 'medium']) {
+  for (const category of ['brunch', 'appetizer', 'pasta', 'stew', 'fine-dining-restaurant', 'medium']) {
     assert.equal(createDraftSchema.safeParse({ body: { title: 'Draft', category } }).success, false, category);
     assert.equal(updateRecipeSchema.safeParse({ params: { recipeId: RECIPE_ID }, body: { category } }).success, false, category);
     assert.equal(listRecipesSchema.safeParse({ query: { category } }).success, false, category);
@@ -285,7 +285,7 @@ test('stored-record completeness accepts only the five frozen legacy disposition
     assert.equal(createRecipeSchema.safeParse({ body: validPayload({ category }) }).success, false, category);
   }
   assert.equal(legacyPublishedRecipeBodySchema.safeParse({ ...stored, region: 'cebu' }).success, false);
-  assert.equal(legacyPublishedRecipeBodySchema.safeParse({ ...stored, category: 'dessert' }).success, false);
+  assert.equal(legacyPublishedRecipeBodySchema.safeParse({ ...stored, category: 'appetizer' }).success, false);
 });
 
 test('createRecipeSchema rejects an invalid difficulty', () => {

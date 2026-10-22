@@ -136,10 +136,12 @@ test('Assistant production dependency graph is application-stateless', () => {
     'assistant.service.js': [
       '../../config/env',
       '../../shared/errors/app-error',
+      './assistant-scope',
       './openai.provider',
     ],
     'assistant.validation.js': ['zod'],
-    'openai.provider.js': ['../../shared/errors/app-error'],
+    'assistant-scope.js': [],
+    'openai.provider.js': ['../../shared/errors/app-error', './assistant-scope'],
   };
   const resolvedAssistantFiles = Object.keys(dependencyContract).map((filename) =>
     require.resolve(path.join(assistantDirectory, filename))

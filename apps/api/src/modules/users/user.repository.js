@@ -108,6 +108,11 @@ function findByEmailWithPassword(email) {
 // self-service credential operations (change-password). The caller's identity
 // is the DB-verified req.auth.userId, so there is no need to route through
 // email. Still the only other place that opts back into the select:false hash.
+// Boolean-only status read: the factor material itself (select:false) never leaves the database.
+async function isMfaEnabled(id) {
+  return !!(await User.exists({ _id: id, 'mfa.state': 'enabled' }));
+}
+
 function findByIdWithPassword(id) {
   return User.findById(id).select('+passwordHash');
 }
@@ -673,6 +678,7 @@ module.exports = {
   findActiveModeratorById,
   incrementModeratorApprovedRecipes,
   findPrivilegedActor,
+  isMfaEnabled,
   findMfaStateById,
   findMfaPrimaryIfCurrent,
   consumeMfaProof,

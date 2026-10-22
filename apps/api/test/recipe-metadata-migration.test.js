@@ -70,7 +70,7 @@ test('the exact five frozen dispositions are the only changes', () => {
   assert.deepEqual(dispositionFor({ region: 'mangaldan' }).set, { region: 'ilocos-region' });
   assert.deepEqual(dispositionFor({ category: 'fine-dining-restaurant' }).unset, { category: '' });
   assert.deepEqual(dispositionFor({ category: 'medium' }).unset, { category: '' });
-  assert.deepEqual(dispositionFor({ region: 'cebu', category: 'dessert' }), { set: {}, unset: {} });
+  assert.deepEqual(dispositionFor({ region: 'cebu', category: 'appetizer' }), { set: {}, unset: {} });
 });
 
 test('dry-run reports candidates and performs zero writes', async () => {
@@ -207,7 +207,7 @@ test('final postcondition scan prevents success after unrelated metadata becomes
   ], {
     onUpdate: async ({ collection: current, docs, filter, update }) => {
       const result = await current.defaultUpdate(filter, update);
-      docs[1].category = 'dessert';
+      docs[1].category = 'appetizer';
       return result;
     },
   });
@@ -220,7 +220,7 @@ test('final postcondition scan prevents success after unrelated metadata becomes
 test('unsupported metadata blocks apply before all writes', async () => {
   const collection = fakeCollection([
     { _id: 1, region: 'tondo' },
-    { _id: 2, region: 'cebu', category: 'dessert' },
+    { _id: 2, region: 'cebu', category: 'appetizer' },
   ]);
   await assert.rejects(
     () => runMigration({ collection, apply: true, environment: 'development', databaseName: 'wecooked-dev', logger: { log() {} } }),
@@ -249,7 +249,7 @@ test('summaries distinguish missing, canonical, legacy, and unsupported metadata
     ...productionLegacy(),
     { _id: 6, region: 'central-luzon', category: 'dinner' },
     { _id: 7 },
-    { _id: 8, region: 'cebu', category: 'dessert' },
+    { _id: 8, region: 'cebu', category: 'appetizer' },
   ]);
   assert.equal(summary.regionLegacy, 2);
   assert.equal(summary.categoryLegacy, 2);

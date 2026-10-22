@@ -114,7 +114,7 @@ test('region and category are optional exact canonical enums', async () => {
   for (const region of ['bicol', 'Filipino', 'Luzon', 'not/a/slug']) {
     await assert.rejects(() => baseRecipe({ region }).validate());
   }
-  for (const category of ['main-dish', 'dessert', 'medium']) {
+  for (const category of ['main-dish', 'appetizer', 'medium']) {
     await assert.rejects(() => baseRecipe({ category }).validate());
   }
 });

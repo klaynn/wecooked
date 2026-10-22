@@ -293,6 +293,10 @@ function getUserById(id) {
   return userRepository.findById(id);
 }
 
+function isMfaEnabled(id) {
+  return userRepository.isMfaEnabled(id);
+}
+
 async function getPublicUsersByIds(ids) {
   if (!Array.isArray(ids) || ids.length === 0) return [];
   const users = await userRepository.findPublicByIds([...new Set(ids.map(String))]);
@@ -901,6 +905,7 @@ module.exports = {
   getUserIfPasswordHashMatches,
   completeSocialLogin,
   getUserById,
+  isMfaEnabled,
   getPublicUsersByIds,
   getActivePublicUsersByIds,
   getUserByAuthIdentity,
